@@ -16,5 +16,11 @@ The three repository queries require a loaded archive. Handle resolution,
 historical reads and incremental sync remain unsupported. The harness uses
 the official [repository](https://github.com/bluesky-social/atproto/tree/c359beb45a1565b88ccae524c5ba6215e45d2bff/lexicons/com/atproto/repo)
 and [sync](https://github.com/bluesky-social/atproto/tree/c359beb45a1565b88ccae524c5ba6215e45d2bff/lexicons/com/atproto/sync)
-Lexicons for response shapes. Only describeServer and generic errors run
+Lexicons for response shapes. describeServer, generic errors and the shared record write workflow run
 against the disposable TypeScript HTTP server.
+
+The shared workflow checks create, read, conditional replacement, stale
+delete rejection, conditional delete and missing record responses. Both
+servers must compute identical record CIDs. Commit revisions must increase
+within each repository. The official test actor uses a disposable session.
+Cinch uses its local bearer token. Neither test exercises account signup.

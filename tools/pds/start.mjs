@@ -1,3 +1,5 @@
+import { Secp256k1Keypair, P256Keypair } from '@atproto/crypto'
+import { writeFile } from 'node:fs/promises'
 process.env.LOG_ENABLED = "false"
 import { PDS } from '@atproto/pds'
 import { randomBytes, createECDH } from 'node:crypto'
@@ -18,6 +20,21 @@ const pds = await PDS.fromEnv({
   plcRotationKeyK256PrivateKeyHex: rotation.getPrivateKey('hex'),
   blobstoreDiskLocation: join(dataDirectory, 'blobs'),
 })
+// Provision the test actor directly. The public creation route registers
+// a PLC operation and resolves a DID, neither of which belongs in this test.
+const did = 'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa'
+await pds.ctx.sequencer.start()
+const { actorStore, accountManager } = pds.ctx
+await actorStore.create(did, await Secp256k1Keypair.create({ exportable: true }),
+  await P256Keypair.create({ exportable: true }))
+const commit = await actorStore.transact(did, tx => tx.repo.createRepo([]))
+const session = await accountManager.createAccountAndSession({
+  did, handle: 'actor.test', email: 'actor@example.test',
+  password: randomBytes(32).toString('hex'), repoCid: commit.cid, repoRev: commit.rev,
+  deactivated: false, kemPublished: false,
+})
+await writeFile(join(dataDirectory, 'session.json'),
+  JSON.stringify({ did, token: session.accessJwt }), { mode: 0o600, flag: 'wx' })
 const listener = pds.app.listen(0, '127.0.0.1')
 await once(listener, 'listening')
 console.log('http://127.0.0.1:' + listener.address().port)

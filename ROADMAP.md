@@ -29,6 +29,7 @@
 - [x] 6. Serve getRecord, getLatestCommit and complete getRepo from a verified local snapshot.
 - [x] 6. Create, replace and delete records with a local write token. Verify signed exports with TypeScript.
 - [ ] 6. Generate Lexicon bindings and track XRPC endpoint compatibility.
+- [x] 7. Compare record CRUD, preconditions and record CIDs across both local servers.
 - [ ] 7. Exercise local account, session, OAuth and write workflows against both servers.
 - [ ] 8. Verify identity resolution, subscriptions, relay sync, proxying and migration in isolation.
 - [ ] 9. Review secrets, limits, backups, deployment, performance and security.

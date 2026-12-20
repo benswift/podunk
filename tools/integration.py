@@ -224,7 +224,35 @@ def post(
         conn.close()
 
 
-def writes() -> None:
+def workflow(url: str, did: str, token: str) -> tuple[str, str]:
+    collection = "app.example.record"
+    target = {"repo": did, "collection": collection, "rkey": "shared"}
+    first = {"$type": collection, "text": "first"}
+    second = {"$type": collection, "text": "second"}
+    made = post(url, "createRecord", token, target | {"record": first})
+    assert made["uri"] == f"at://{did}/{collection}/shared"
+    assert json.loads(query(url, "repo.getRecord", target)) == {
+        "uri": made["uri"],
+        "cid": made["cid"],
+        "value": first,
+    }
+    replaced = post(
+        url, "putRecord", token, target | {"record": second, "swapRecord": made["cid"]}
+    )
+    assert replaced["uri"] == made["uri"]
+    assert json.loads(query(url, "repo.getRecord", target))["value"] == second
+    stale = post(url, "deleteRecord", token, target | {"swapRecord": made["cid"]}, 400)
+    assert stale["error"] == "InvalidSwap"
+    deleted = post(url, "deleteRecord", token, target | {"swapRecord": replaced["cid"]})
+    assert deleted["commit"]["rev"] > replaced["commit"]["rev"] > made["commit"]["rev"]
+    assert (
+        json.loads(query(url, "repo.getRecord", target, 400))["error"]
+        == "RecordNotFound"
+    )
+    return made["cid"], replaced["cid"]
+
+
+def writes(expected: tuple[str, str]) -> None:
     did = "did:web:repository.test"
     owner = {"did": did}
     collection = "app.example.record"
@@ -253,6 +281,7 @@ def writes() -> None:
         subprocess.run(["sh", "tools/init-local.sh", account], check=True)
         token = (account / "access.token").read_text().strip()
         with launch(args, account) as url:
+            assert workflow(url, did, token) == expected
             start = capture(url, {})
             create = target | {"record": first}
             for bad in ["", "0" * 64]:
@@ -344,7 +373,9 @@ if __name__ == "__main__":
             launch(["node", "tools/pds/start.mjs", tmp]) as reference,
         ):
             exercise(reference)
+            session = json.loads((Path(tmp) / "session.json").read_bytes())
+            expected = workflow(reference, session["did"], session["token"])
         with launch([".work/server"]) as native:
             exercise(native)
         snapshots()
-        writes()
+        writes(expected)
