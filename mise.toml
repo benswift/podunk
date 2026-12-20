@@ -52,7 +52,10 @@ run = "echo 'UNSUPPORTED - no HTTP server yet' >&2; exit 2"
 run = "echo 'UNSUPPORTED - isolated two-account environment required' >&2; exit 2"
 
 [tasks.clean]
-run = "rm -rf src/build .work/syntax .work/syntax.ll*"
+run = "rm -rf src/build probes/build .work/syntax .work/syntax.ll*"
 
 [tasks."test:interop"]
 depends = ["conformance"]
+
+[tasks.probes]
+run = "sh tools/probes.sh"

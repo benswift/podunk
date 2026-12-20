@@ -1,12 +1,14 @@
 # Roadmap
 
 - [x] 0. Build and run native Cinch on Linux x86_64 with mise.
-- [ ] 0. Probe FFI, SQLite, network IO, binary codecs, concurrency, proofs and ARM Linux/macOS.
+- [x] 0. Run JSON, in-memory HTTP and SQLite rollback probes.
+- [ ] 0. Probe network IO, binary codecs, concurrency, proofs and ARM Linux/macOS.
 - [x] 1. Pin fixtures, inventory six categories and distinguish assertion failures from runner errors.
 - [ ] 1. Extend differential tests, enforce reasons for inapplicable cases and build isolated HTTP and WebSocket scenarios.
 - [x] 2. Validate and render record keys and TIDs.
 - [x] 2. Parse and render DIDs, handles and AT identifiers.
-- [ ] 2. Add NSIDs, AT URIs and repository paths.
+- [x] 2. Parse repository paths and strict public AT URIs without fragments.
+- [ ] 2. Resolve the NSID fixture conflict recorded in CONFORMANCE.md. Check normalisation and fragment support.
 - [ ] 3. Validate the data model and compare canonical DAG-CBOR, CID and CAR bytes.
 - [ ] 4. Verify MST roots across mutations and test signed repository exchange in both directions.
 - [ ] 5. Add SQLite migrations, blob lifecycle, rollback and restart tests.

@@ -1,0 +1,8 @@
+import data/machine
+
+foreign import ccall "probe_sqlite" probe-sqlite: [IO] I64
+
+main: [IO] Int
+main = do
+  status <- probe-sqlite
+  if status == 0 then 0 else 1

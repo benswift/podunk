@@ -1,0 +1,14 @@
+import data/bytes
+import data/string
+import data/result
+import effect/http/server
+
+#[diverges]
+main: [IO] Int
+main =
+  let wire = string-to-bytes "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" in
+  case http-serve-bytes http-server-config-default wire http-not-found-handler of
+    Err _ -> 1
+    Ok (response, count) -> do
+      ioWrite response
+      if count == 1 then 0 else 2

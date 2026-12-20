@@ -21,3 +21,11 @@ Plain type exports hide constructors. Validate byte length before unpacking boun
 [Data.Ascii](https://github.com/iand675/cinch/blob/44e0b091473d7a3303a4c1af2d6a868d49d09a18/packages/stdlib/data/ascii.cinch) defines an erased String refinement. The record key constructor now requires Ascii. Use to-ascii for runtime evidence and unrefine for rendering. Returning the payload directly as String produces a refinement mismatch. The compiler checks ASCII evidence, while the parser checks punctuation, reserved names and length.
 
 Text.Cookie scans one label at a time. Its leading-dot and numeric host rules differ from AT handles. The first parser called itself on the remainder of Data.List.break. The compiler could not prove that remainder smaller. Pattern matching on Cons and recurring on the tail establishes structural descent. The accumulator holds a reversed label, so its endpoints swap and the TLD check must inspect the original first character.
+
+## Executable probes
+
+Run `mise run probes` with SQLite development headers and a static archive installed. Set SQLITE_INCLUDE and SQLITE_ARCHIVE for a local unpacked development package.
+
+- Text.Json.parse-json rejected duplicate keys and trailing garbage. canonical-json sorted object keys and emitted 1e0 for both 1.0 and 1e0. It retained 9007199254740993 as an integer. Check the 64-bit protocol limit separately and distinguish it from the 53-bit JavaScript recommendation and retain the JSON number variant until validation.
+- The SQLite probe links an object and libsqlite3.a through two --native-object arguments. The IO entry point calls a C function that opens an in-memory database, creates a table and checks a rolled-back insert with a prepared query. SQLite 3.46.1 returned success. This establishes linking and basic transaction behaviour. The C probe owns all handles. Cinch resource ownership across the FFI still needs testing.
+- Effect.Http.Server.http-serve-bytes processed one HTTP/1.1 GET with Connection close. The standard not-found handler produced a 404 with a 19-byte body. This checks the in-memory wire path only. Compiling this probe with the debug seed took about two and a half minutes on the first build.
