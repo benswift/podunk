@@ -6,6 +6,9 @@
 | com.atproto.repo.getRecord | local DID, collection, rkey and optional CID | TypeScript records and cidForLex |
 | com.atproto.sync.getLatestCommit | local DID | TypeScript commit CID and revision |
 | com.atproto.sync.getRepo | full CAR only | byte comparison with TypeScript export |
+| com.atproto.repo.createRecord | local token, explicit or generated key, swapCommit | TypeScript CAR verification |
+| com.atproto.repo.putRecord | local token, swapRecord and swapCommit | TypeScript CAR verification |
+| com.atproto.repo.deleteRecord | local token and CID preconditions | rollback, restart and TypeScript CAR verification |
 
 All other XRPC methods remain unsupported. The [XRPC specification](https://atproto.com/specs/xrpc) defines the wire protocol. The HTTP harness checks status, media type, declared content length where present, required output fields and the official error shape for an incorrect verb and unknown query. It uses a disposable Express app from the official package, without background federation workers. The loopback service DIDs describe test configuration only.
 

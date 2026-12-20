@@ -1,5 +1,6 @@
 import base64
 import json
+import sqlite3
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -14,9 +15,9 @@ DESCRIBE = "/xrpc/com.atproto.server.describeServer"
 
 
 @contextmanager
-def launch(args: list[str]) -> Iterator[str]:
+def launch(args: list[str], cwd: Path | None = None) -> Iterator[str]:
     with subprocess.Popen(
-        args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        args, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
     ) as proc:
         assert proc.stdout and proc.stdin
         try:
@@ -198,6 +199,142 @@ def snapshots() -> None:
     )
 
 
+def post(
+    address: str, operation: str, token: str, data: dict[str, object], status: int = 200
+) -> dict:
+    url = urlsplit(address)
+    assert url.hostname == "127.0.0.1" and url.port
+    conn = HTTPConnection(url.hostname, url.port, timeout=5)
+    try:
+        headers = {"Content-Type": "application/json", "Connection": "close"}
+        if token:
+            headers["Authorization"] = "Bearer " + token
+        conn.request(
+            "POST", "/xrpc/com.atproto.repo." + operation, json.dumps(data), headers
+        )
+        response = conn.getresponse()
+        raw = response.read()
+        assert response.status == status, (operation, response.status, raw[:200])
+        assert response.headers.get_content_type() == "application/json"
+        result = json.loads(raw)
+        if status != 200:
+            assert result["error"] and result["message"]
+        return result
+    finally:
+        conn.close()
+
+
+def writes() -> None:
+    did = "did:web:repository.test"
+    owner = {"did": did}
+    collection = "app.example.record"
+    target = {"repo": did, "collection": collection, "rkey": "self"}
+    first = {"$type": collection, "text": "first"}
+    second = {"$type": collection, "text": "second"}
+    snapshots = []
+    args = [str(Path(".work/server").resolve()), "local", did]
+
+    def capture(url: str, records: dict) -> dict:
+        head = json.loads(query(url, "sync.getLatestCommit", owner))
+        archive = query(url, "sync.getRepo", owner, media="application/vnd.ipld.car")
+        if snapshots:
+            assert head["rev"] > snapshots[-1]["head"]["rev"]
+        snapshots.append(
+            {
+                "head": head,
+                "archive": base64.b64encode(archive).decode(),
+                "records": records,
+            }
+        )
+        return head
+
+    with TemporaryDirectory() as tmp:
+        account = Path(tmp) / "account"
+        subprocess.run(["sh", "tools/init-local.sh", account], check=True)
+        token = (account / "access.token").read_text().strip()
+        with launch(args, account) as url:
+            start = capture(url, {})
+            create = target | {"record": first}
+            for bad in ["", "0" * 64]:
+                assert (
+                    post(url, "createRecord", bad, create, 401)["error"]
+                    == "AuthenticationRequired"
+                )
+            assert json.loads(query(url, "sync.getLatestCommit", owner)) == start
+            made = post(
+                url, "createRecord", token, create | {"swapCommit": start["cid"]}
+            )
+            assert made["uri"] == f"at://{did}/{collection}/self"
+            assert capture(url, {collection + "/self": first}) == made["commit"]
+            post(url, "createRecord", token, create, 400)
+            post(url, "putRecord", token, create | {"validate": True}, 400)
+            for stale in [{"swapCommit": start["cid"]}, {"swapRecord": None}]:
+                assert (
+                    post(url, "putRecord", token, create | stale, 400)["error"]
+                    == "InvalidSwap"
+                )
+            updated = post(
+                url,
+                "putRecord",
+                token,
+                target | {"record": second, "swapRecord": made["cid"]},
+            )
+            assert made["cid"] != updated["cid"]
+            assert capture(url, {collection + "/self": second}) == updated["commit"]
+            with sqlite3.connect(account / "repo.sqlite") as db:
+                db.execute(
+                    "CREATE TRIGGER abort_write AFTER UPDATE ON head_v1 BEGIN SELECT RAISE(ABORT, 'rollback'); END"
+                )
+            post(url, "deleteRecord", token, target, 500)
+            assert (
+                json.loads(query(url, "sync.getLatestCommit", owner))
+                == updated["commit"]
+            )
+            with db:
+                db.execute("DROP TRIGGER abort_write")
+            db.close()
+        with launch(args, account) as url:
+            assert json.loads(query(url, "repo.getRecord", target))["value"] == second
+            assert (
+                json.loads(query(url, "sync.getLatestCommit", owner))
+                == updated["commit"]
+            )
+            deleted = post(
+                url, "deleteRecord", token, target | {"swapRecord": updated["cid"]}
+            )
+            assert capture(url, {}) == deleted["commit"]
+        with launch(args, account) as url:
+            assert (
+                json.loads(query(url, "repo.getRecord", target, 400))["error"]
+                == "RecordNotFound"
+            )
+            auto = post(
+                url,
+                "createRecord",
+                token,
+                {"repo": did, "collection": collection, "record": first},
+            )
+            assert auto["uri"].endswith("/" + auto["commit"]["rev"])
+            capture(url, {collection + "/" + auto["commit"]["rev"]: first})
+        subprocess.run(
+            ["node", "tools/reference/local.mjs", account / "signing.pem", did],
+            input=json.dumps(snapshots).encode(),
+            check=True,
+            timeout=20,
+        )
+        wrong = subprocess.run(
+            [*args[:-1], "did:web:wrong.test"],
+            cwd=account,
+            check=False,
+            capture_output=True,
+            timeout=5,
+        )
+        assert wrong.returncode == 4 and not wrong.stdout
+    print(
+        "Authenticated writes, swaps, SQLite rollback, restarts and five independent CAR verifications passed"
+    )
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1:
         exercise(sys.argv[1])
@@ -210,3 +347,4 @@ if __name__ == "__main__":
         with launch([".work/server"]) as native:
             exercise(native)
         snapshots()
+        writes()

@@ -7,4 +7,15 @@ case "$(uname -s)" in
 esac
 clang -Wall -Wextra -Werror -I"$(pkg-config --variable=includedir libcrypto)" -c native/ecdsa.c -o ".work/$1-ecdsa.o"
 clang -Wall -Wextra -Werror -I"$(pkg-config --variable=includedir libcrypto)" -c native/sign.c -o ".work/$1-sign.o"
-cinch build "src/$1.cinch" --native-object ".work/$1-ecdsa.o" --native-object ".work/$1-sign.o" --native-object "$(pkg-config --variable=libdir libcrypto)/libcrypto.$extension" -o ".work/$1"
+target=$1
+set -- --native-object ".work/$target-ecdsa.o" --native-object ".work/$target-sign.o" --native-object "$(pkg-config --variable=libdir libcrypto)/libcrypto.$extension"
+if [ "$target" = server ]; then
+    clang -Wall -Wextra -Werror -I"$(pkg-config --variable=includedir libcrypto)" -I"${SQLITE_INCLUDE:-.work/sqlite/usr/include}" -c native/storage.c -o .work/storage.o
+    if pkg-config --exists sqlite3; then
+        sqlite="$(pkg-config --variable=libdir sqlite3)/libsqlite3.$extension"
+    else
+        sqlite=$(clang -print-file-name=libsqlite3.so.0)
+    fi
+    set -- "$@" --native-object .work/storage.o --native-object "${SQLITE_ARCHIVE:-$sqlite}"
+fi
+cinch build "src/$target.cinch" "$@" -o ".work/$target"

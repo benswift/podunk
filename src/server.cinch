@@ -1,3 +1,5 @@
+import storage
+import writes
 import repository
 import signatures
 import path
@@ -25,6 +27,7 @@ problem code name message =
 
 data State
   | Empty: State
+  | Local: Did -> PublicKey -> State
   | Loaded: VerifiedRepo -> Bytes -> State
 
 read-record: VerifiedRepo -> HttpWireRequest -> HttpWireResponse
@@ -56,11 +59,45 @@ dispatch service state request =
   else if route == "/xrpc/com.atproto.server.describeServer" then
     reply 200 (JObj "did" (JStr (render-did service)) (JObj "availableUserDomains" JArrEnd JObjEnd))
   else case state of
+    Local _ _ -> problem 500 "InternalServerError" "Repository not loaded"
     Empty -> problem 400 "InvalidRequest" "Unknown method"
     Loaded repo archive ->
       if route == "/xrpc/com.atproto.repo.getRecord" then read-record repo request
       else if route == "/xrpc/com.atproto.sync.getRepo" || route == "/xrpc/com.atproto.sync.getLatestCommit" then sync-read repo archive request
       else problem 400 "InvalidRequest" "Unknown method"
+
+write-action: String -> Option String
+write-action route =
+  if route == "/xrpc/com.atproto.repo.createRecord" then Some "create"
+  else if route == "/xrpc/com.atproto.repo.putRecord" then Some "put"
+  else if route == "/xrpc/com.atproto.repo.deleteRecord" then Some "delete"
+  else None
+
+#[diverges]
+handle-request: Did -> State -> HttpWireRequest -> [IO] HttpWireResponse
+handle-request service state request = case state of
+  Local owner key -> do
+    loaded <- current owner key
+    case loaded of
+      None -> problem 500 "InternalServerError" "Cannot verify stored repository"
+      Some (repo, bytes) ->
+        if req-method request /= "POST" then dispatch service (Loaded repo bytes) request else
+        case write-action (req-path request) of
+          None -> problem 400 "InvalidRequest" "Unknown method"
+          Some action -> do
+            ok <- case req-header-values request "Authorization" of
+              Cons token Nil -> authorised token
+              _ -> False
+            if not ok then problem 401 "AuthenticationRequired" "Expected local bearer token" else case req-header request "Content-Type" of
+              Some "application/json" -> do
+                result <- write-request action (req-body request) repo key bytes
+                case result of
+                  Written value -> reply 200 value
+                  Invalid -> problem 400 "InvalidRequest" "Invalid write"
+                  Conflict -> problem 400 "InvalidSwap" "Repository or record changed"
+                  Unavailable -> problem 500 "InternalServerError" "Cannot commit repository"
+              _ -> problem 400 "InvalidRequest" "Expected application/json"
+  _ -> dispatch service state request
 
 #[diverges]
 serve: State -> Listener -> String -> [IO] Int
@@ -70,7 +107,7 @@ serve state listener address =
     None -> 2
     Some did -> do
       ioWrite (string-to-bytes (string-concat-all ["http://", address, "\n"]))
-      result <- http-serve-listener listener (http-handler-pure (dispatch did state))
+      result <- http-serve-listener listener (http-handler-func (handle-request did state))
       case result of
         Ok _ -> 0
         Err _ -> 1
@@ -92,6 +129,13 @@ listen state = case net-listen "127.0.0.1" 0 of
 main: [IO] Int
 main = case process-args of
   Ok Nil -> listen Empty
+  Ok (Cons "local" (Cons did Nil)) -> case parse-did did of
+    None -> 2
+    Some owner -> do
+      ready <- startup owner
+      case ready of
+        None -> 4
+        Some key -> listen (Local owner key)
   Ok (Cons did (Cons key (Cons file Nil))) -> case (parse-did did, parse-did-key key) of
     (Some owner, Some pub) -> case fs-read (path-from-string file) of
       Err _ -> 3

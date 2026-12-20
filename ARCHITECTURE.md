@@ -46,3 +46,23 @@ DID, signature, MST and record payloads and rejects unrelated blocks.
 The handler retains both the verified index and original bytes so a full
 export preserves the CAR exactly. A restart verifies the file again.
 The operator supplies the public key until DID resolution is available.
+
+## Local write path
+
+The local entry point takes a DID and runs in a private account directory.
+OpenSSL loads the same signing key on each write. Startup derives the
+public key by signing an empty repository, conditionally initialises the
+head and verifies the stored CAR against that public key and DID.
+
+The effectful HTTP handler reads the current verified head. For writes it
+checks a single bearer header using the local token file, then parses the
+JSON request and validates the target path and optional swap constraints.
+The writer checks the record type against the collection. It rejects
+requests that require Lexicon validation. A new TID uses the current
+microsecond and clock identifier zero. A clock reading that would repeat
+or decrease the revision fails the write.
+
+The writer rebuilds the tree, signs the commit and imports the result
+through the same verifier used by read-only mode. Only then can a
+[conditional SQLite update](docs/decisions/002-local-snapshots.md)
+replace the stored snapshot. The commit response follows the update.

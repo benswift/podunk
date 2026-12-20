@@ -59,3 +59,15 @@ Text.Time.Iso caps fractions at nine digits and accepts some additional offset f
 ## Signing key lifetime
 
 The local signing experiment wraps the OpenSSL allocation in a linear Lease. A using binding invokes release on scope exit. The native key pointer remains a machine word inside the module. Linearity applies to the release obligation. Pointer validity still depends on the adapter and on keeping the address private. Only the compressed public key and compact signature cross back into Cinch.
+
+## Stateful HTTP
+
+The standard library accepts an effectful handler via `http-handler-func`.
+The server keeps the DID and public key in the handler closure and loads a
+verified snapshot per request. The current standard library accept loop
+serves one socket at a time. A slow client can delay other requests.
+
+The native storage bridge exposes byte lengths as I64. The reader uses
+`checked-nat-from-i64` before allocating a buffer. It checks the second
+read against the first length because another process can change the head
+between calls. The SQL predicate on the previous bytes protects writes.

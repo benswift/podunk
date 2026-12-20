@@ -23,9 +23,11 @@
 - [x] 4. Create disposable P-256 and secp256k1 initial commits and verify the complete archives with TypeScript.
 - [x] 4. Compare every intermediate root of a 100-edit history with independently rebuilt trees.
 - [ ] 4. Resolve the incremental TypeScript MST discrepancy after emptying a tree.
-- [ ] 5. Add SQLite migrations, blob lifecycle, rollback and restart tests.
+- [x] 5. Persist one signed snapshot and test rollback, stale writes and restart.
+- [ ] 5. Add migrations, block storage, blob lifecycle and durable events.
 - [x] 6. Exercise describeServer and XRPC errors over loopback against Cinch and the official PDS.
 - [x] 6. Serve getRecord, getLatestCommit and complete getRepo from a verified local snapshot.
+- [x] 6. Create, replace and delete records with a local write token. Verify signed exports with TypeScript.
 - [ ] 6. Generate Lexicon bindings and track XRPC endpoint compatibility.
 - [ ] 7. Exercise local account, session, OAuth and write workflows against both servers.
 - [ ] 8. Verify identity resolution, subscriptions, relay sync, proxying and migration in isolation.

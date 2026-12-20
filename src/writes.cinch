@@ -1,0 +1,135 @@
+import storage
+import syntax
+import path
+import model
+import repository
+import initial
+import signatures
+import data/json
+import data/option
+import data/list
+import data/bytes
+import data/string
+import text/json (parse-json)
+import text/parse (ParseOutcome, Parsed, Failed)
+
+export WriteResult (..), write-request, startup, current
+
+data WriteResult
+  | Written: Json -> WriteResult
+  | Invalid: WriteResult
+  | Conflict: WriteResult
+  | Unavailable: WriteResult
+
+current: Did -> PublicKey -> [IO] Option (VerifiedRepo, Bytes)
+current owner key = do
+  loaded <- load-head 0
+  case loaded of
+    None -> None
+    Some bytes -> do
+      checked <- verify-repo owner key bytes
+      case checked of
+        None -> None
+        Some repo -> Some (repo, bytes)
+
+startup: Did -> [IO] Option PublicKey
+startup owner = do
+  stamp <- revision-now 0
+  case (stamp, check-document JObjEnd) of
+    (Some rev, Some empty) -> do
+      result <- local-repo owner rev empty
+      case result of
+        None -> None
+        Some (pub, bytes) -> case local-public pub of
+          None -> None
+          Some key -> do
+            status <- save-head (bytes-new 0) bytes
+            if status < 0 then None else do
+              loaded <- current owner key
+              case loaded of
+                None -> None
+                Some _ -> Some key
+    _ -> None
+
+drop-record: String -> Json -> Json
+drop-record name records = case records of
+  JObj k value rest -> if name == k then rest else JObj k value (drop-record name rest)
+  _ -> JObjEnd
+
+matches: Option Json -> Option Json -> Bool
+matches expected actual = case (expected, actual) of
+  (None, _) -> True
+  (Some JNull, None) -> True
+  (Some (JStr a), Some (JStr b)) -> a == b
+  _ -> False
+
+check-swap: Json -> VerifiedRepo -> RepoPath -> Bool
+check-swap input repo path =
+  let previous = case get-record repo path None of None -> None; Some value -> field "cid" value in
+  matches (field "swapCommit" input) (field "cid" (repo-head repo)) && matches (field "swapRecord" input) previous
+
+output: VerifiedRepo -> RepoPath -> Bool -> Option Json
+output repo path deleting =
+  let metadata = JObj "commit" (repo-head repo) JObjEnd in
+  if deleting then Some metadata else case get-record repo path None of
+    None -> None
+    Some record -> case (field "uri" record, field "cid" record) of
+      (Some uri, Some cid) -> Some (JObj "uri" uri (JObj "cid" cid metadata))
+      _ -> None
+
+persist: Did -> PublicKey -> Bytes -> Tid -> RepoPath -> Bool -> Json -> [IO] WriteResult
+persist owner key old rev path deleting records = case check-document records of
+  None -> Invalid
+  Some doc -> do
+    generated <- local-repo owner rev doc
+    case generated of
+      None -> Unavailable
+      Some (_, bytes) -> do
+        checked <- verify-repo owner key bytes
+        case checked of
+          None -> Unavailable
+          Some next -> case output next path deleting of
+            None -> Unavailable
+            Some response -> do
+              status <- save-head old bytes
+              if status == 1 then Written response else if status == 0 then Conflict else Unavailable
+
+change: String -> String -> RepoPath -> Json -> VerifiedRepo -> PublicKey -> Bytes -> Tid -> [IO] WriteResult
+change action collection path input repo key old rev =
+  let name = render-path path in
+  let owner = repo-owner repo in
+  if not (check-swap input repo path) then Conflict else
+  case (field "records" (repo-json repo), field "rev" (repo-head repo)) of
+    (Some records, Some (JStr previous)) ->
+      let rest = drop-record name records in
+      if render-tid rev <= previous then Unavailable
+      else if action == "delete" then persist owner key old rev path True rest
+      else case (field "record" input, field "validate" input) of
+        (Some record, validation) ->
+          let allowed = case validation of None -> True; Some (JBool False) -> True; _ -> False in
+          let duplicate = case field name records of None -> False; Some _ -> True in
+          if not allowed || (action == "create" && duplicate) then Invalid else
+          case field "$type" record of
+            Some (JStr tag) -> if tag /= collection then Invalid else persist owner key old rev path False (JObj name record rest)
+            _ -> Invalid
+        _ -> Invalid
+    _ -> Unavailable
+
+#[diverges]
+write-request: String -> Bytes -> VerifiedRepo -> PublicKey -> Bytes -> [IO] WriteResult
+write-request action body repo key old =
+  if bytes-len body > 65536 then Invalid else
+  case parse-json "write" body of
+    Failed _ -> Invalid
+    Parsed input _ -> case (field "repo" input, field "collection" input) of
+      (Some (JStr actor), Some (JStr collection)) ->
+        if actor /= render-did (repo-owner repo) then Invalid else do
+          stamp <- revision-now 0
+          case stamp of
+            None -> Unavailable
+            Some rev ->
+              let rkey = case field "rkey" input of Some (JStr text) -> text; None -> if action == "create" then render-tid rev else ""; _ -> "" in
+              case parse-path (string-concat-all [collection, "/", rkey]) of
+                None -> Invalid
+                Some path -> change action collection path input repo key old rev
+      _ -> Invalid

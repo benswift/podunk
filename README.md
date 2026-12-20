@@ -1,8 +1,8 @@
 # cinch-pds
 
-An independent single-account AT Protocol PDS in development. The executable validates identifiers and JSON, encodes and decodes canonical DAG-CBOR and computes CIDs. The loopback server can serve a verified, read-only repository.
+An independent single-account AT Protocol PDS in development. The executable validates identifiers and JSON, encodes and decodes canonical DAG-CBOR and computes CIDs. The loopback server supports read-only snapshots and a writable local test account.
 
-On x86_64 Linux install Git, mise, pkg-config, OpenSSL 3 development headers and libraries, a C toolchain and Clang 21 (as clang on PATH). Setup fetches pinned Cinch and TypeScript sources. Allow time for the first compiler and standard library builds.
+On x86_64 Linux install Git, mise, pkg-config, OpenSSL 3 and SQLite development headers and libraries, a C toolchain and Clang 21 (as clang on PATH). Setup fetches pinned Cinch and TypeScript sources. Allow time for the first compiler and standard library builds.
 
 ```sh
 mise trust
@@ -56,3 +56,32 @@ To serve a trusted local snapshot, run `mise run server-build` and then
 expected owner and public signing key independently of the archive. The
 server verifies the complete file before printing its loopback URL. It
 keeps the archive in memory. Use small test repositories only.
+
+## Writable local account
+
+Use a new, private directory and a disposable DID. The init script creates a
+P-256 signing key and a random bearer token. The server stores both files
+unencrypted, so keep the directory private and outside any shared folder.
+
+```sh
+mise run server-build
+sh tools/init-local.sh .work/account
+(cd .work/account && ../server local did:web:repository.test)
+```
+
+Copy the printed loopback address into `base` in a second shell. From the
+project directory, create a record and read it back.
+
+```sh
+base=http://127.0.0.1:PORT
+sed 's/^/Authorization: Bearer /' .work/account/access.token |
+  curl --fail-with-body -H @- -H 'Content-Type: application/json' \
+    --data '{"repo":"did:web:repository.test","collection":"app.example.record","rkey":"self","record":{"$type":"app.example.record","text":"hello"}}' \
+    "$base/xrpc/com.atproto.repo.createRecord"
+curl --fail-with-body "$base/xrpc/com.atproto.repo.getRecord?repo=did:web:repository.test&collection=app.example.record&rkey=self"
+```
+
+Restart with the same server command and update the port. Initialisation
+runs once. Reuse the directory and DID. Reads are public to local processes.
+Only use this mode for testing. The token grants all writes and has no expiry.
+The server has no session login, OAuth, blob store or federation yet.
