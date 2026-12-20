@@ -1,0 +1,89 @@
+import data/string
+import data/list
+import data/char
+import data/option
+import data/nat
+
+export Language, parse-language, render-language
+
+data Language
+  | Tag: String -> Language
+
+render-language: Language -> String
+render-language language = case language of
+  Tag text -> text
+
+subtags: List Char -> List Char -> List (List Char)
+subtags chars acc = case chars of
+  Nil -> Cons (reverse acc) Nil
+  Cons c rest -> if c == '-' then Cons (reverse acc) (subtags rest Nil)
+    else subtags rest (Cons c acc)
+
+part-ok: List Char -> Bool
+part-ok part = length part >= 1 && length part <= 8 && all is-ascii-alpha-numeric part
+
+fold-case: List Char -> String
+fold-case part = pack (map to-lower-ascii part)
+
+extlangs: Nat -> List (List Char) -> List (List Char)
+extlangs left parts = case parts of
+  Nil -> Nil
+  Cons part rest -> if left > 0 && length part == 3 && all is-ascii-alpha part
+    then extlangs (left - 1) rest else parts
+
+after-script: List (List Char) -> List (List Char)
+after-script parts = case parts of
+  Nil -> Nil
+  Cons part rest -> if length part == 4 && all is-ascii-alpha part then rest else parts
+
+after-region: List (List Char) -> List (List Char)
+after-region parts = case parts of
+  Nil -> Nil
+  Cons part rest -> if (length part == 2 && all is-ascii-alpha part) || (length part == 3 && all is-ascii-digit part)
+    then rest else parts
+
+variant: List Char -> Bool
+variant part = case part of
+  Nil -> False
+  Cons first _ -> length part >= 5 || (length part == 4 && is-ascii-digit first)
+
+data Phase
+  | Variants: Phase
+  | NeedValue: Phase
+  | Extension: Phase
+
+can-end: Phase -> Bool
+can-end phase = case phase of
+  NeedValue -> False
+  _ -> True
+
+suffix: Phase -> List String -> List (List Char) -> Bool
+suffix phase seen parts = case parts of
+  Nil -> can-end phase
+  Cons part rest ->
+    let tag = fold-case part in
+    if tag == "x" then can-end phase && not (is-empty rest)
+    else if length part == 1 then can-end phase && not (elem tag seen) && suffix NeedValue (Cons tag seen) rest
+    else case phase of
+      Variants -> variant part && not (elem tag seen) && suffix Variants (Cons tag seen) rest
+      _ -> suffix Extension seen rest
+
+-- RFC 5646 section 2.1 irregular tags outside the normal production.
+irregular: String -> Bool
+irregular text = elem text [
+  "en-GB-oed", "i-ami", "i-bnn", "i-default", "i-enochian", "i-hak",
+  "i-klingon", "i-lux", "i-mingo", "i-navajo", "i-pwn", "i-tao",
+  "i-tay", "i-tsu", "sgn-BE-FR", "sgn-BE-NL", "sgn-CH-DE"]
+
+valid: List (List Char) -> Bool
+valid parts = case parts of
+  Nil -> False
+  Cons primary rest ->
+    if fold-case primary == "x" then not (is-empty rest)
+    else (length primary == 2 || length primary == 3) && all is-ascii-lower primary &&
+      suffix Variants Nil (after-region (after-script (extlangs 3 rest)))
+
+parse-language: String -> Option Language
+parse-language text =
+  let parts = subtags (unpack text) Nil in
+  if all part-ok parts && (irregular text || valid parts) then Some (Tag text) else None

@@ -1,3 +1,4 @@
+import {isDatetimeString, parseLanguageString, isValidUri} from "@atproto/syntax"
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 
@@ -10,6 +11,9 @@ registerHooks({
 })
 
 const validators = {}
+validators.datetime = isDatetimeString
+validators.language = text => parseLanguageString(text) !== null
+validators.uri = isValidUri
 for (const [file, name] of Object.entries({
   recordkey: 'RecordKey',
   tid: 'Tid',
@@ -18,10 +22,10 @@ for (const [file, name] of Object.entries({
   nsid: 'Nsid',
   'at-identifier': 'AtIdentifier',
 })) {
-  const source = await import(`../.work/atproto/packages/syntax/src/${file}.ts`)
+  const source = await import(`../../.work/atproto/packages/syntax/src/${file}.ts`)
   validators[name.toLowerCase()] = source['isValid' + name]
 }
-const { isAtUriString } = await import("../.work/atproto/packages/syntax/src/aturi_validation.ts")
+const { isAtUriString } = await import("../../.work/atproto/packages/syntax/src/aturi_validation.ts")
 validators.aturi = text => isAtUriString(text, { strict: true })
 validators.path = text => {
   const parts = text.split("/")

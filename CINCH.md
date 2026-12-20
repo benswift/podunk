@@ -51,3 +51,7 @@ The verifier follows Effect.Watch's non-inlined buffer retention idiom around by
 ## HTTP
 
 Effect.Net can bind to 127.0.0.1 port zero and report the actual socket address. The checker rejected discarding net-listener-close's Result with a wildcard binding. The listener entry point now checks the close result. Effect.Http.Server's default listener processes connections sequentially. A slow client can occupy the only handler. Establish connection limits, timeouts and cancellation before allowing external access.
+
+## String formats
+
+Text.Time.Iso caps fractions at nine digits and accepts some additional offset forms. Check the zone and all fractional digits separately, parse the whole second for calendar validity and retain the input string. This preserves precision beyond nanoseconds. Text.Uri parses relative references too, so require a scheme explicitly. The pinned seed reports that character literal patterns are unsupported. Bind the character and use equality in the branch.

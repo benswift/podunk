@@ -1,0 +1,89 @@
+import data/string
+import data/option
+import data/list
+import data/result
+import data/char
+import text/time/iso (timestamp-from-string, timestamp-to-string)
+import text/uri (uri-parse, uri-scheme)
+
+export Datetime, parse-datetime, render-datetime
+export AbsoluteUri, parse-absolute, render-absolute
+export CidCandidate, parse-candidate, render-candidate
+
+data Datetime
+  | InstantText: String -> Datetime
+
+data AbsoluteUri
+  | UriText: String -> AbsoluteUri
+
+render-datetime: Datetime -> String
+render-datetime timestamp = case timestamp of
+  InstantText text -> text
+
+render-absolute: AbsoluteUri -> String
+render-absolute uri = case uri of
+  UriText text -> text
+
+zone-ok: List Char -> Bool
+zone-ok zone = case zone of
+  Cons z Nil -> z == 'Z'
+  Cons sign (Cons a (Cons b (Cons colon (Cons c (Cons d Nil))))) ->
+    colon == ':' && (sign == '+' || sign == '-') && pack zone /= "-00:00" && all is-ascii-digit [a,b,c,d]
+  _ -> False
+
+zone-after-fraction: List Char -> Option (List Char)
+zone-after-fraction chars = case chars of
+  Cons sep rest -> if sep /= '.' then Some chars else case span is-ascii-digit rest of
+    (Nil, _) -> None
+    (_, zone) -> Some zone
+  _ -> Some chars
+
+-- Fractional precision is arbitrary. Check the calendar at whole seconds
+-- and retain the original digits instead of converting through nanoseconds.
+parse-datetime: String -> Option Datetime
+parse-datetime text =
+  let n = string-byte-length text in
+  if n < 20 || n > 64 then None else
+  let chars = unpack text in
+  let civil = take 19 chars in
+  if pack (take 1 (drop 10 civil)) /= "T" then None else
+  case zone-after-fraction (drop 19 chars) of
+    None -> None
+    Some zone -> if not (zone-ok zone) then None else
+      case timestamp-from-string (string-concat (pack civil) (pack zone)) of
+        Err _ -> None
+        Ok instant ->
+          let utc = unpack (timestamp-to-string instant) in
+          if all is-ascii-digit (take 4 utc) then Some (InstantText text) else None
+
+uri-symbol: Char -> Bool
+uri-symbol c = is-ascii-alpha-numeric c || elem c (unpack "-._~:/?#[]@!$&'()*+,;=%")
+
+parse-absolute: String -> Option AbsoluteUri
+parse-absolute text =
+  if string-byte-length text > 8192 then None else
+  let chars = unpack text in
+  if not (all uri-symbol chars) then None else
+  case uri-parse text of
+    Err _ -> None
+    Ok uri -> case uri-scheme uri of
+      None -> None
+      Some scheme -> if string-byte-length text > string-byte-length scheme + 1 then Some (UriText text) else None
+
+-- Lexical pass-through only. AT data links must also pass parse-cid.
+data CidCandidate
+  | Candidate: String -> CidCandidate
+
+render-candidate: CidCandidate -> String
+render-candidate value = case value of
+  Candidate text -> text
+
+candidate-symbol: Char -> Bool
+candidate-symbol c = is-ascii-alpha-numeric c || c == '+' || c == '='
+
+parse-candidate: String -> Option CidCandidate
+parse-candidate text =
+  let n = string-byte-length text in
+  if n < 8 || n > 256 then None else
+  let chars = unpack text in
+  if pack (take 2 chars) /= "Qm" && all candidate-symbol chars then Some (Candidate text) else None

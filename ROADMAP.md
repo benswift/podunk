@@ -8,6 +8,7 @@
 - [x] 2. Validate and render record keys and TIDs.
 - [x] 2. Parse and render DIDs, handles and AT identifiers.
 - [x] 2. Parse repository paths and strict public AT URIs without fragments.
+- [x] 2. Run every syntax fixture, including CID candidates, URIs, timestamps and language tags.
 - [ ] 2. Resolve the NSID fixture conflict recorded in CONFORMANCE.md. Check normalisation and fragment support.
 - [x] 3. Parse and generate canonical raw and DAG-CBOR content addresses from supplied bytes.
 - [x] 3. Check the upstream data-model cases and compare encoded CBOR and CIDs with TypeScript.

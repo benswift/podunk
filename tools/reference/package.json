@@ -1,1 +1,1 @@
-{"private":true,"dependencies":{"@atproto/car":"0.1.2","@atproto/crypto":"0.5.9","@atproto/lex-cbor":"0.1.13","@atproto/lex-data":"0.1.13","@atproto/repo":"0.13.0"}}
+{"private":true,"dependencies":{"@atproto/car":"0.1.2","@atproto/crypto":"0.5.9","@atproto/lex-cbor":"0.1.13","@atproto/lex-data":"0.1.13","@atproto/repo":"0.13.0","@atproto/syntax":"0.8.0"}}

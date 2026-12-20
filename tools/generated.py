@@ -35,11 +35,19 @@ for _ in range(40):
     ]:
         cases.extend([(kind, text), (kind, text + "/")])
 
+for i in range(1, 29):
+    for kind, text in [
+        ("datetime", f"2024-02-{i:02}T12:34:56." + ("9" * i) + "Z"),
+        ("language", f"en-GB-x-test-{i}"),
+        ("uri", f"https://example.test/{i}?q=ok"),
+    ]:
+        cases.extend([(kind, text), (kind, text + " ")])
+
 expected = [i % 2 == 0 for i in range(len(cases))]
 if sys.argv[1] == "differential":
     expected = json.loads(
         subprocess.check_output(
-            ["node", "tools/reference.mjs"], input=json.dumps(cases).encode()
+            ["node", "tools/reference/syntax.mjs"], input=json.dumps(cases).encode()
         )
     )
 for (kind, text), valid in zip(cases, expected, strict=True):

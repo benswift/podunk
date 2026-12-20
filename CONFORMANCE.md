@@ -11,8 +11,8 @@ One case per JSON array element or non-comment, non-empty text line. The manifes
 | firehose | 6 | 0 | 0 | 6 | 0 | 0 |
 | lexicon | 63 | 0 | 0 | 63 | 0 | 0 |
 | mst | 178 | 178 | 0 | 0 | 0 | 0 |
-| syntax | 536 | 380 | 1 | 155 | 0 | 0 |
-| Total | 815 | 584 | 1 | 230 | 0 | 0 |
+| syntax | 536 | 535 | 1 | 0 | 0 | 0 |
+| Total | 815 | 739 | 1 | 75 | 0 | 0 |
 
 ## Cases requiring review
 
@@ -44,25 +44,25 @@ NSID valid line 4 has a 283-character authority. The [NSID specification](https:
 | [syntax/atidentifier_syntax_valid.txt](vendor/interop/syntax/atidentifier_syntax_valid.txt) | 11 | 11 | 0 | 0 | 0 | 0 |
 | [syntax/aturi_syntax_invalid.txt](vendor/interop/syntax/aturi_syntax_invalid.txt) | 72 | 72 | 0 | 0 | 0 | 0 |
 | [syntax/aturi_syntax_valid.txt](vendor/interop/syntax/aturi_syntax_valid.txt) | 23 | 23 | 0 | 0 | 0 | 0 |
-| [syntax/cid_syntax_invalid.txt](vendor/interop/syntax/cid_syntax_invalid.txt) | 10 | 0 | 0 | 10 | 0 | 0 |
-| [syntax/cid_syntax_valid.txt](vendor/interop/syntax/cid_syntax_valid.txt) | 8 | 0 | 0 | 8 | 0 | 0 |
-| [syntax/datetime_parse_invalid.txt](vendor/interop/syntax/datetime_parse_invalid.txt) | 7 | 0 | 0 | 7 | 0 | 0 |
-| [syntax/datetime_syntax_invalid.txt](vendor/interop/syntax/datetime_syntax_invalid.txt) | 45 | 0 | 0 | 45 | 0 | 0 |
-| [syntax/datetime_syntax_valid.txt](vendor/interop/syntax/datetime_syntax_valid.txt) | 35 | 0 | 0 | 35 | 0 | 0 |
+| [syntax/cid_syntax_invalid.txt](vendor/interop/syntax/cid_syntax_invalid.txt) | 10 | 10 | 0 | 0 | 0 | 0 |
+| [syntax/cid_syntax_valid.txt](vendor/interop/syntax/cid_syntax_valid.txt) | 8 | 8 | 0 | 0 | 0 | 0 |
+| [syntax/datetime_parse_invalid.txt](vendor/interop/syntax/datetime_parse_invalid.txt) | 7 | 7 | 0 | 0 | 0 | 0 |
+| [syntax/datetime_syntax_invalid.txt](vendor/interop/syntax/datetime_syntax_invalid.txt) | 45 | 45 | 0 | 0 | 0 | 0 |
+| [syntax/datetime_syntax_valid.txt](vendor/interop/syntax/datetime_syntax_valid.txt) | 35 | 35 | 0 | 0 | 0 | 0 |
 | [syntax/did_syntax_invalid.txt](vendor/interop/syntax/did_syntax_invalid.txt) | 18 | 18 | 0 | 0 | 0 | 0 |
 | [syntax/did_syntax_valid.txt](vendor/interop/syntax/did_syntax_valid.txt) | 24 | 24 | 0 | 0 | 0 | 0 |
 | [syntax/handle_syntax_invalid.txt](vendor/interop/syntax/handle_syntax_invalid.txt) | 48 | 48 | 0 | 0 | 0 | 0 |
 | [syntax/handle_syntax_valid.txt](vendor/interop/syntax/handle_syntax_valid.txt) | 71 | 71 | 0 | 0 | 0 | 0 |
-| [syntax/language_parse_invalid.txt](vendor/interop/syntax/language_parse_invalid.txt) | 4 | 0 | 0 | 4 | 0 | 0 |
-| [syntax/language_syntax_invalid.txt](vendor/interop/syntax/language_syntax_invalid.txt) | 7 | 0 | 0 | 7 | 0 | 0 |
-| [syntax/language_syntax_valid.txt](vendor/interop/syntax/language_syntax_valid.txt) | 18 | 0 | 0 | 18 | 0 | 0 |
+| [syntax/language_parse_invalid.txt](vendor/interop/syntax/language_parse_invalid.txt) | 4 | 4 | 0 | 0 | 0 | 0 |
+| [syntax/language_syntax_invalid.txt](vendor/interop/syntax/language_syntax_invalid.txt) | 7 | 7 | 0 | 0 | 0 | 0 |
+| [syntax/language_syntax_valid.txt](vendor/interop/syntax/language_syntax_valid.txt) | 18 | 18 | 0 | 0 | 0 | 0 |
 | [syntax/nsid_syntax_invalid.txt](vendor/interop/syntax/nsid_syntax_invalid.txt) | 27 | 27 | 0 | 0 | 0 | 0 |
 | [syntax/nsid_syntax_valid.txt](vendor/interop/syntax/nsid_syntax_valid.txt) | 25 | 24 | 1 | 0 | 0 | 0 |
 | [syntax/recordkey_syntax_invalid.txt](vendor/interop/syntax/recordkey_syntax_invalid.txt) | 11 | 11 | 0 | 0 | 0 | 0 |
 | [syntax/recordkey_syntax_valid.txt](vendor/interop/syntax/recordkey_syntax_valid.txt) | 16 | 16 | 0 | 0 | 0 | 0 |
 | [syntax/tid_syntax_invalid.txt](vendor/interop/syntax/tid_syntax_invalid.txt) | 9 | 9 | 0 | 0 | 0 | 0 |
 | [syntax/tid_syntax_valid.txt](vendor/interop/syntax/tid_syntax_valid.txt) | 4 | 4 | 0 | 0 | 0 | 0 |
-| [syntax/uri_syntax_invalid.txt](vendor/interop/syntax/uri_syntax_invalid.txt) | 12 | 0 | 0 | 12 | 0 | 0 |
-| [syntax/uri_syntax_valid.txt](vendor/interop/syntax/uri_syntax_valid.txt) | 9 | 0 | 0 | 9 | 0 | 0 |
+| [syntax/uri_syntax_invalid.txt](vendor/interop/syntax/uri_syntax_invalid.txt) | 12 | 12 | 0 | 0 | 0 | 0 |
+| [syntax/uri_syntax_valid.txt](vendor/interop/syntax/uri_syntax_valid.txt) | 9 | 9 | 0 | 0 | 0 | 0 |
 
 The totals cover the pinned fixture suite. [Reference comparisons](docs/specs/README.md) and [HTTP scenarios](docs/specs/endpoints.md) run separately.

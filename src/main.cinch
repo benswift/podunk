@@ -1,3 +1,5 @@
+import language
+import formats
 import restore
 import car
 import tree
@@ -34,6 +36,10 @@ validate: String -> String -> Option String
 validate kind text =
   if kind == "recordkey" then Some (answer render-key (parse-key text))
   else if kind == "tid" then Some (answer render-tid (parse-tid text))
+  else if kind == "uri" then Some (answer render-absolute (parse-absolute text))
+  else if kind == "cid" then Some (answer render-candidate (parse-candidate text))
+  else if kind == "language" then Some (answer render-language (parse-language text))
+  else if kind == "datetime" then Some (answer render-datetime (parse-datetime text))
   else if kind == "did" then Some (answer render-did (parse-did text))
   else if kind == "handle" then Some (answer render-handle (parse-handle text))
   else if kind == "nsid" then Some (answer render-nsid (parse-nsid text))
