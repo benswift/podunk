@@ -1,0 +1,57 @@
+[tools]
+tree-sitter = "0.27.2"
+rust = "1.100.1"
+node = "26.15.1"
+uv = "latest"
+ruff = "latest"
+
+[env]
+_.path = [".work/llvm/usr/lib/llvm-21/bin", ".work/cinch/seed/target/debug"]
+
+[tasks.setup]
+run = "sh tools/setup.sh"
+
+[tasks.build]
+run = "cinch build src/main.cinch -o .work/syntax"
+sources = ["src/*.cinch", "tools/setup.sh"]
+outputs = [".work/syntax"]
+
+[tasks.run]
+depends = ["build"]
+run = ".work/syntax"
+
+[tasks.fmt]
+run = "ruff format tools"
+
+[tasks.check]
+run = ["ruff check tools", "ruff format --check tools", "cinch check src/main.cinch"]
+
+[tasks."test:unit"]
+run = "uv run --no-project python -B -m unittest discover -s tools"
+
+[tasks."test:property"]
+depends = ["build"]
+run = "uv run --no-project python -B tools/generated.py property"
+
+[tasks."test:differential"]
+depends = ["build"]
+run = "uv run --no-project python -B tools/generated.py differential"
+
+[tasks.conformance]
+depends = ["build"]
+run = "uv run --no-project python -B tools/conformance.py"
+
+[tasks.test]
+depends = ["test:unit", "conformance", "test:property", "test:differential"]
+
+[tasks."test:integration"]
+run = "echo 'UNSUPPORTED - no HTTP server yet' >&2; exit 2"
+
+[tasks."test:smoke"]
+run = "echo 'UNSUPPORTED - isolated two-account environment required' >&2; exit 2"
+
+[tasks.clean]
+run = "rm -rf src/build .work/syntax .work/syntax.ll*"
+
+[tasks."test:interop"]
+depends = ["conformance"]

@@ -1,0 +1,40 @@
+import data/string
+import data/list
+import data/option
+import data/char
+
+export RecordKey, parse-key, render-key
+export Tid, parse-tid, render-tid
+
+data RecordKey
+  | Key: String -> RecordKey
+
+data Tid
+  | TimestampId: String -> Tid
+
+render-key: RecordKey -> String
+render-key key = case key of
+  Key text -> text
+
+render-tid: Tid -> String
+render-tid tid = case tid of
+  TimestampId text -> text
+
+key-char: Char -> Bool
+key-char c = is-ascii-alpha-numeric c || elem c (unpack ".-_:~")
+
+parse-key: String -> Option RecordKey
+parse-key text =
+  let n = string-byte-length text in
+  if n > 0 && n <= 512 && text /= "." && text /= ".." && all key-char (unpack text)
+  then Some (Key text) else None
+
+tid-char: Char -> Bool
+tid-char c = (c >= '2' && c <= '7') || (c >= 'a' && c <= 'z')
+
+parse-tid: String -> Option Tid
+parse-tid text =
+  if string-byte-length text /= 13 then None else
+  case unpack text of
+    Nil -> None
+    Cons first rest -> if first <= 'j' && tid-char first && all tid-char rest then Some (TimestampId text) else None

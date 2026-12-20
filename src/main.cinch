@@ -1,0 +1,23 @@
+import syntax
+import data/string
+import data/list
+import data/option
+import data/result
+import effect/process
+
+validate: String -> String -> String
+validate kind text =
+  if kind == "recordkey" then case parse-key text of
+    Some key -> string-concat "valid:" (render-key key)
+    None -> "invalid"
+  else case parse-tid text of
+    Some tid -> string-concat "valid:" (render-tid tid)
+    None -> "invalid"
+
+main: [IO] Int
+main = case process-args of
+  Ok (Cons kind (Cons text Nil)) ->
+    if kind == "recordkey" || kind == "tid" then
+      do { ioWrite (string-to-bytes (validate kind text)); 0 }
+    else 2
+  other -> 2

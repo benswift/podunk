@@ -11,7 +11,7 @@ One case per JSON array element or non-comment, non-empty text line. The manifes
 | firehose | 6 | 0 | 0 | 6 | 0 | 0 |
 | lexicon | 63 | 0 | 0 | 63 | 0 | 0 |
 | mst | 178 | 0 | 0 | 178 | 0 | 0 |
-| syntax | 536 | 0 | 0 | 536 | 0 | 0 |
-| Total | 815 | 0 | 0 | 815 | 0 | 0 |
+| syntax | 536 | 40 | 0 | 496 | 0 | 0 |
+| Total | 815 | 40 | 0 | 775 | 0 | 0 |
 
 No known specification discrepancies in implemented cases.

@@ -1,0 +1,17 @@
+# Cinch field notes
+
+## Compiler and native builds
+
+On Linux x86_64 the [nightly](https://github.com/iand675/cinch/releases/tag/nightly-20261219-2b438d11fc70-50551929362) and the [bootstrap CLI](https://github.com/iand675/cinch/tree/44e0b091473d7a3303a4c1af2d6a868d49d09a18/seed) have different interfaces. Reproduce with a two-line file containing `main: Int` and `main = 42`. The nightly exits 1 without output for `cinch build a.cinch -o a` and `cinch --help`. Its installer probe `cinch --check a.cinch check` exits 0. Documenting these interfaces separately would help. This project builds the Rust seed with Cargo and Tree-sitter. Rust 1.100.1 emits warnings in upstream code.
+
+Even `cinch check src/main.cinch` compiles the base library on a cold cache. Clang 18 rejects the LLVM return attribute `range(i64 -1, 2)` in base.ll. Use Clang 21 on PATH. The cache lives outside the project. The seed help lists no fmt command.
+
+## Standard library survey
+
+The [source tree](https://github.com/iand675/cinch/tree/44e0b091473d7a3303a4c1af2d6a868d49d09a18/packages/stdlib) includes Data.Bytes, Data.NonEmpty, Text.Json, Effect.Http, Effect.Http.Server, Effect.Tls, Effect.Concurrent, Effect.Fs and Effect.Test.Quick. Effect.Sql defines a backend protocol. SQLite and WebSocket support remain unverified. Test the C ABI, ownership across callbacks, refinement proofs, HTTP cancellation and cross-target builds before relying on them.
+
+## Effects and identifiers
+
+The string-scalars benchmark uses `with (io = newIO ()) in case process-args () of`. The pinned seed rejects newIO as retired. Use `case process-args of` inside an IO computation. Binding ioWrite with an ordinary let also fails because let requires purity. The driver sequences output with do.
+
+Plain type exports hide constructors. Validate byte length before unpacking bounded ASCII identifiers. The 512-byte boundary passed through process arguments, unpack, validation and rendering. A warm test run with an unchanged executable took about 0.3 seconds on the development host.
