@@ -1,3 +1,4 @@
+import edits
 import language
 import formats
 import restore
@@ -75,6 +76,11 @@ validate kind text =
     Ok bytes -> case read-car bytes of
       None -> Some "invalid"
       Some (cid, _) -> Some (render-cid cid)
+  else if kind == "history" then case parse-document text of
+    None -> Some "invalid"
+    Some doc -> case history doc of
+      None -> Some "invalid"
+      Some roots -> Some (print-json roots)
   else if kind == "root" then case parse-document text of
     Some doc -> case tree-root doc of
       Some cid -> Some (render-cid cid)

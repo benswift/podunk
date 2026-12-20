@@ -21,6 +21,7 @@ One case per JSON array element or non-comment, non-empty text line. The manifes
 ## Specification discrepancies
 
 NSID valid line 4 has a 283-character authority. The [NSID specification](https://atproto.com/specs/nsid) limits it to 253. The pinned TypeScript validator checks total and label lengths only.
+The [MST history comparison](docs/specs/README.md#empty-tree-regression) found different roots in @atproto/repo 0.13.0 after deleting the last key and inserting a lower-layer key. Fresh TypeScript trees agree with Cinch.
 
 ## Coverage by fixture
 

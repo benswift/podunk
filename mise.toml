@@ -36,16 +36,23 @@ depends = ["build"]
 run = "uv run --no-project python -B tools/generated.py property"
 
 [tasks."test:differential"]
+run = "mise run --continue-on-error test:reference ::: test:trees"
+
+[tasks."test:trees"]
+depends = ["build"]
+run = "uv run --no-project python -B tools/trees.py"
+
+[tasks."test:reference"]
 depends = ["build","verify-build"]
-run = ["uv run --no-project python -B tools/generated.py differential", "uv run --no-project python -B tools/trees.py", "node tools/reference/signatures.mjs", "uv run --no-project python -B tools/repositories.py", "node tools/reference/import.mjs"]
+run = ["uv run --no-project python -B tools/generated.py differential", "node tools/reference/signatures.mjs", "uv run --no-project python -B tools/repositories.py", "node tools/reference/import.mjs"]
 
 [tasks.conformance]
 depends = ["build", "verify-build"]
 run = "uv run --no-project python -B tools/conformance.py"
 
 [tasks.test]
-depends = ["test:unit", "test:property", "test:differential"]
-run = "mise run conformance"
+depends = ["build", "verify-build"]
+run = "mise run --continue-on-error test:unit ::: test:property ::: test:differential ::: conformance"
 
 [tasks."test:integration"]
 depends = ["server-build"]

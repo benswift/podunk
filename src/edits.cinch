@@ -1,0 +1,66 @@
+import content
+import model
+import path
+import tree
+import data/json
+import data/option
+
+export Edit, Insert, Replace, Remove, apply-edit, history
+
+data Edit
+  | Insert: RepoPath -> Cid -> Edit
+  | Replace: RepoPath -> Cid -> Edit
+  | Remove: RepoPath -> Edit
+
+without: String -> Json -> Option Json
+without name entries = case entries of
+  JObj key value rest -> if key == name then Some rest else case without name rest of
+    None -> None
+    Some tail -> Some (JObj key value tail)
+  _ -> None
+
+apply-edit: Edit -> Document -> Option Document
+apply-edit edit index =
+  let entries = document-json index in
+  case edit of
+    Insert path cid -> case field (render-path path) entries of
+      Some _ -> None
+      None -> check-document (JObj (render-path path) (JStr (render-cid cid)) entries)
+    Replace path cid -> case without (render-path path) entries of
+      None -> None
+      Some rest -> check-document (JObj (render-path path) (JStr (render-cid cid)) rest)
+    Remove path -> case without (render-path path) entries of
+      None -> None
+      Some rest -> check-document rest
+
+parse-edit: String -> RepoPath -> Json -> Option Edit
+parse-edit action path args = case args of
+  JArrEnd -> if action == "delete" then Some (Remove path) else None
+  JArr (JStr value) JArrEnd -> case parse-cid value of
+    None -> None
+    Some cid -> if action == "add" then Some (Insert path cid)
+      else if action == "update" then Some (Replace path cid) else None
+  _ -> None
+
+steps: Document -> Json -> Option Json
+steps index edits = case edits of
+  JArrEnd -> Some JArrEnd
+  JArr (JArr (JStr action) (JArr (JStr name) args)) rest -> case parse-path name of
+    None -> None
+    Some path -> case parse-edit action path args of
+      None -> None
+      Some edit -> case apply-edit edit index of
+        None -> None
+        Some next -> case tree-root next of
+          None -> None
+          Some root -> case steps next rest of
+            None -> None
+            Some roots -> Some (JArr (JStr (render-cid root)) roots)
+  _ -> None
+
+history: Document -> Option Json
+history edits = case check-document JObjEnd of
+  None -> None
+  Some empty -> case document-json edits of
+    JObj "edits" items JObjEnd -> steps empty items
+    _ -> None

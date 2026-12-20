@@ -29,3 +29,20 @@ tools/trees.py adapts the four known maps from [Indigo TestInteropKnownMaps](htt
 The signed import harness calls Repo.formatInitCommit with a fixed revision, an isolated did:web name, and disposable keys from both supported curves. It checks the DID, revision, root and recovered documents. Import with a different expected DID or a different public key must fail.
 
 For the reverse direction tools/reference/import.mjs calls Cinch with disposable record maps, verifies the CAR using the official verifyRepoCar, opens the resulting repository and compares all records, DID and revision. These are fresh version-3 commits with null prev, under both supported algorithms.
+
+## Empty tree regression
+
+Run `mise run test:differential`. The seeded history in tools/trees.py
+compares each edit with both a newly constructed TypeScript tree and
+a long-lived one. A minimal example uses the same CID for all writes.
+
+1. Insert `app.example.record/5`.
+2. Delete it.
+3. Insert `app.example.record/11`.
+
+In @atproto/repo 0.13.0, MST.newTree copies the old layer and trimTop
+only descends through a sole child. An empty tree has no such child.
+The retained layer can add a parent above the new leaf. The
+[repository specification](https://atproto.com/specs/repository)
+requires deterministic roots for identical contents. The test keeps
+the incremental comparison separate from the fixture totals.

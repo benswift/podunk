@@ -91,3 +91,58 @@ for records, root, archive, other in zip(
         if restored != root:
             raise SystemExit(f"CAR root {restored} != {root}")
 print(len(maps), "CAR block sets and bidirectional tree traversals passed")
+
+keys = [f"app.example.record/{n}" for n in range(20)]
+rng.shuffle(keys)
+inserts = [["add", key, cids[0]] for key in keys]
+updates = [["update", key, cids[1]] for key in keys]
+deletes = [["delete", key] for key in reversed(keys)]
+edits = inserts + updates + deletes + inserts[::-1] + deletes[::-1]
+payload = json.dumps(edits)
+expected = json.loads(
+    subprocess.check_output(
+        ["node", "tools/reference/history.mjs"], input=payload.encode(), timeout=30
+    )
+)
+actual = json.loads(
+    subprocess.check_output(
+        [".work/syntax", "history", json.dumps({"edits": edits})], timeout=30
+    )
+)
+assert len(actual) == len(edits)
+states: list[dict[str, str]] = []
+state: dict[str, str] = {}
+for action, name, *values in edits:
+    if action == "delete":
+        del state[name]
+    else:
+        state[name] = values[0]
+    states.append(state.copy())
+canonical = json.loads(
+    subprocess.check_output(
+        ["node", "tools/reference/trees.mjs"],
+        input=json.dumps(states).encode(),
+        timeout=30,
+    )
+)
+assert actual == canonical
+assert actual[19] == actual[79] and actual[59] == actual[99]
+assert actual[60:79] == actual[80:99][::-1]
+for invalid in [[updates[0]], [deletes[0]], [inserts[0]] * 2, [["delete", "bad"]]]:
+    assert (
+        subprocess.check_output(
+            [".work/syntax", "history", json.dumps({"edits": invalid})], timeout=5
+        )
+        == b"invalid"
+    )
+print(len(actual), "fresh-tree comparisons and mutation preconditions passed")
+
+differences = [
+    i
+    for i, (root, reference) in enumerate(zip(actual, expected, strict=True))
+    if root != reference
+]
+if differences:
+    raise SystemExit(
+        f"FAIL @atproto/repo incremental roots differ at zero-based edits {differences}. Fresh TypeScript trees agree with Cinch."
+    )

@@ -21,6 +21,8 @@ A valid identifier prints `valid:` followed by its original spelling. Rejection 
 
 The default tests run offline after setup and the first build. Run `mise run conformance` to regenerate [the report](CONFORMANCE.md) and conformance.json. To update the CC0 snapshot from a clean vendor tree run `mise exec -- sh tools/update-interop.sh FULL_COMMIT_SHA` and review both diffs. The formatter covers Python tooling. The smoke task exits 2 until an isolated two-account environment exists.
 
+The default task currently exits non-zero for two discrepancies. The NSID fixture exceeds the specified authority limit. The incremental TypeScript MST differs from both Cinch and fresh TypeScript trees after deleting the last key. See [the reproducer](docs/specs/README.md#empty-tree-regression).
+
 See [roadmap](ROADMAP.md), [architecture](ARCHITECTURE.md), [Cinch notes](CINCH.md) and [spec coverage](docs/specs/README.md).
 
 `mise run probes` exercises the standard library and SQLite FFI separately from the identifier suite. See [Cinch notes](CINCH.md) for dependencies. The suite reports an upstream NSID disagreement, so the raw conformance task exits nonzero.

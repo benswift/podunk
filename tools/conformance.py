@@ -218,6 +218,9 @@ def report() -> int:
             discrepancies.append(
                 f"NSID valid line {line} has a {len(authority)}-character authority. The [NSID specification](https://atproto.com/specs/nsid) limits it to 253. The pinned TypeScript validator checks total and label lengths only."
             )
+    discrepancies.append(
+        "The [MST history comparison](docs/specs/README.md#empty-tree-regression) found different roots in @atproto/repo 0.13.0 after deleting the last key and inserting a lower-layer key. Fresh TypeScript trees agree with Cinch."
+    )
     if discrepancies:
         rows += ["", "## Specification discrepancies", "", *discrepancies]
     rows += [
