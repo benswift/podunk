@@ -1,0 +1,60 @@
+import base64
+import hashlib
+import json
+import random
+import subprocess
+import unittest
+
+from conformance import ROOT
+
+
+def invoke(kind: str, text: str) -> bytes:
+    return subprocess.check_output([".work/syntax", kind, text], timeout=3)
+
+
+def expected(header: bytes, block: bytes) -> str:
+    return "b" + base64.b32encode(
+        header + hashlib.sha256(block).digest()
+    ).decode().lower().rstrip("=")
+
+
+class Content(unittest.TestCase):
+    def test_reference_blocks(self) -> None:
+        for item in json.loads(
+            (ROOT / "data-model/data-model-fixtures.json").read_bytes()
+        ):
+            with self.subTest(cid=item["cid"]):
+                encoded = item["cbor_base64"]
+                block = base64.b64decode(encoded + "===")
+                self.assertEqual(expected(bytes([1, 113, 18, 32]), block), item["cid"])
+                self.assertEqual(
+                    invoke("cbor-id", base64.b64encode(block).decode()),
+                    item["cid"].encode(),
+                )
+                self.assertEqual(
+                    invoke("link", item["cid"]), b"valid:" + item["cid"].encode()
+                )
+
+    def test_random_binary(self) -> None:
+        rng = random.Random(4020)
+        for size in (0, 1, 55, 56, 63, 64, 65, 1024, 8192):
+            block = rng.randbytes(size)
+            for command, codec in [("raw-id", 85), ("cbor-id", 113)]:
+                with self.subTest(size=size, codec=codec):
+                    cid = expected(bytes([1, codec, 18, 32]), block)
+                    self.assertEqual(
+                        invoke(command, base64.b64encode(block).decode()), cid.encode()
+                    )
+                    self.assertEqual(invoke("link", cid), b"valid:" + cid.encode())
+
+    def test_reject_invalid_links(self) -> None:
+        cid = expected(bytes([1, 85, 18, 32]), b"")
+        for invalid in [
+            cid.upper(),
+            cid + "=",
+            cid[1:],
+            cid[:-1] + "b",
+            expected(bytes([1, 112, 18, 32]), b""),
+            expected(bytes([0, 85, 18, 32]), b""),
+        ]:
+            self.assertEqual(invoke("link", invalid), b"invalid")

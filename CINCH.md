@@ -29,3 +29,9 @@ Run `mise run probes` with SQLite development headers and a static archive insta
 - Text.Json.parse-json rejected duplicate keys and trailing garbage. canonical-json sorted object keys and emitted 1e0 for both 1.0 and 1e0. It retained 9007199254740993 as an integer. Check the 64-bit protocol limit separately and distinguish it from the 53-bit JavaScript recommendation and retain the JSON number variant until validation.
 - The SQLite probe links an object and libsqlite3.a through two --native-object arguments. The IO entry point calls a C function that opens an in-memory database, creates a table and checks a rolled-back insert with a prepared query. SQLite 3.46.1 returned success. This establishes linking and basic transaction behaviour. The C probe owns all handles. Cinch resource ownership across the FFI still needs testing.
 - Effect.Http.Server.http-serve-bytes processed one HTTP/1.1 GET with Connection close. The standard not-found handler produced a 404 with a 19-byte body. This checks the in-memory wire path only. Compiling this probe with the debug seed took about two and a half minutes on the first build.
+
+## Content addresses
+
+Data.Bytes.sha256-bytes calls the existing Cinch runtime implementation. We checked the Linux implementation against Python hashlib, including SHA-256 padding boundaries, and against three official CBOR blocks. This establishes interoperability on those inputs. The runtime's portable backend has no audit evidence here. Review it or use a vetted system provider before deployment. No signing primitive is implemented.
+
+Data.Bytes is mutable. The CID module keeps its 36-byte buffer private and copies on export. Parsing decodes standard raw Base32 and requires exact re-encoding to exclude noncanonical padding and case.

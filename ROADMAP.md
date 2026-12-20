@@ -9,6 +9,7 @@
 - [x] 2. Parse and render DIDs, handles and AT identifiers.
 - [x] 2. Parse repository paths and strict public AT URIs without fragments.
 - [ ] 2. Resolve the NSID fixture conflict recorded in CONFORMANCE.md. Check normalisation and fragment support.
+- [x] 3. Parse and generate canonical raw and DAG-CBOR content addresses from supplied bytes.
 - [ ] 3. Validate the data model and compare canonical DAG-CBOR, CID and CAR bytes.
 - [ ] 4. Verify MST roots across mutations and test signed repository exchange in both directions.
 - [ ] 5. Add SQLite migrations, blob lifecycle, rollback and restart tests.

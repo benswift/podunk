@@ -1,0 +1,63 @@
+import data/bytes
+import data/string
+import data/char
+import data/list
+import data/option
+import data/result
+import text/base32
+
+export Cid, Codec (..), parse-cid, render-cid, identify, cid-bytes, cid-codec
+
+data Codec
+  | Raw: Codec
+  | DagCbor: Codec
+
+data Cid
+  | ContentId: Codec -> Bytes -> Cid
+
+cid-codec: Cid -> Codec
+cid-codec value = case value of
+  ContentId codec _ -> codec
+
+cid-bytes: Cid -> Bytes
+cid-bytes value = case value of
+  ContentId _ bytes ->
+    let out = bytes-new (bytes-len bytes) in
+    let copied = bytes-copy-range out bytes 0 0 (bytes-len bytes) in out
+
+render-cid: Cid -> String
+render-cid value = case value of
+  ContentId _ bytes ->
+    let encoded = base32-raw-encode Base32Standard bytes in
+    pack (Cons 'b' (map to-lower-ascii (unpack encoded)))
+
+decode-cid: Bytes -> Option Cid
+decode-cid bytes =
+  if bytes-len bytes == 36 then
+    if bytes-get bytes 0 /= 1 || bytes-get bytes 2 /= 18 || bytes-get bytes 3 /= 32 then None
+    else if bytes-get bytes 1 == 85 then Some (ContentId Raw bytes)
+    else if bytes-get bytes 1 == 113 then Some (ContentId DagCbor bytes)
+    else None
+  else None
+
+parse-cid: String -> Option Cid
+parse-cid text =
+  if string-byte-length text /= 59 then None else
+  case base32-raw-decode Base32Standard (pack (map to-upper-ascii (drop 1 (unpack text)))) of
+    Err _ -> None
+    Ok bytes -> case decode-cid bytes of
+      None -> None
+      Some value -> if render-cid value == text then Some value else None
+
+identify: Codec -> Bytes -> Option Cid
+identify codec block =
+  let digest = sha256-bytes block in
+  if bytes-len digest == 32 then
+    let bytes = bytes-new 36 in
+    let version = bytes-set bytes 0 1 in
+    let format = case codec of Raw -> bytes-set bytes 1 85; DagCbor -> bytes-set bytes 1 113 in
+    let hash = bytes-set bytes 2 18 in
+    let size = bytes-set bytes 3 32 in
+    let copied = bytes-copy-range bytes digest 4 0 32 in
+    Some (ContentId codec bytes)
+  else None

@@ -1,3 +1,5 @@
+import content
+import text/base64 (base64-decode)
 import path
 import syntax
 import data/string
@@ -11,6 +13,13 @@ answer render parsed = case parsed of
   Some value -> string-concat "valid:" (render value)
   None -> "invalid"
 
+block-id: Codec -> String -> Option String
+block-id codec text = case base64-decode text of
+  Err _ -> None
+  Ok block -> case identify codec block of
+    Some cid -> Some (render-cid cid)
+    None -> None
+
 validate: String -> String -> Option String
 validate kind text =
   if kind == "recordkey" then Some (answer render-key (parse-key text))
@@ -20,6 +29,9 @@ validate kind text =
   else if kind == "nsid" then Some (answer render-nsid (parse-nsid text))
   else if kind == "aturi" then Some (answer render-uri (parse-uri text))
   else if kind == "path" then Some (answer render-path (parse-path text))
+  else if kind == "link" then Some (answer render-cid (parse-cid text))
+  else if kind == "raw-id" then block-id Raw text
+  else if kind == "cbor-id" then block-id DagCbor text
   else if kind == "atidentifier" then Some (answer render-identifier (parse-identifier text))
   else None
 
