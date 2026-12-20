@@ -1,3 +1,4 @@
+import data/machine (wrapping-neg-i64)
 import storage
 import syntax
 import path
@@ -21,19 +22,19 @@ data WriteResult
   | Conflict: WriteResult
   | Unavailable: WriteResult
 
-current: Did -> PublicKey -> [IO] Option (VerifiedRepo, Bytes)
+current: Did -> PublicKey -> [IO] Option (VerifiedRepo, Bytes, Bytes, Bytes)
 current owner key = do
   loaded <- load-head 0
   case loaded of
     None -> None
-    Some bytes -> do
+    Some (packed, bytes, sig) -> do
       checked <- verify-repo owner key bytes
       case checked of
         None -> None
-        Some repo -> Some (repo, bytes)
+        Some repo -> Some (repo, packed, bytes, sig)
 
-startup: Did -> [IO] Option PublicKey
-startup owner = do
+startup: Did -> Bool -> [IO] Option PublicKey
+startup owner upgrading = do
   stamp <- revision-now 0
   case (stamp, check-document JObjEnd) of
     (Some rev, Some empty) -> do
@@ -43,7 +44,7 @@ startup owner = do
         Some (pub, bytes) -> case local-public pub of
           None -> None
           Some key -> do
-            status <- save-head (bytes-new 0) bytes
+            status <- if upgrading then upgrade-head owner key else save-head (bytes-new 0) bytes
             if status < 0 then None else do
               loaded <- current owner key
               case loaded of
@@ -133,3 +134,15 @@ write-request action body repo key old =
                 None -> Invalid
                 Some path -> change action collection path input repo key old rev
       _ -> Invalid
+
+-- Only an explicit offline upgrade may attest a previously unsigned CAR.
+upgrade-head: Did -> PublicKey -> [IO] I64
+upgrade-head owner key = case load-packed 0 of
+  None -> wrapping-neg-i64 1
+  Some archive -> do
+    verified <- verify-repo owner key archive
+    case verified of
+      None -> wrapping-neg-i64 1
+      Some _ -> do
+        changed <- save-head archive archive
+        if changed == 1 then 1 else wrapping-neg-i64 1

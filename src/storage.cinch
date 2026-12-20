@@ -1,3 +1,9 @@
+import attestation
+import data/bytes/build (bytes-concat)
+import data/path (path-from-string)
+import effect/fs (fs-read)
+import data/result
+import decode (slice)
 import data/bytes
 import data/machine
 import data/nat
@@ -6,7 +12,7 @@ import data/list
 import data/option
 import syntax
 
-export authorised, load-head, save-head, revision-now
+export authorised, load-packed, load-head, save-head, revision-now
 
 foreign import ccall "pds_store" store-raw: I64 -> I64 -> I64 -> I64 -> [IO] I64
 foreign import ccall "pds_read" read-raw: I64 -> I64 -> [IO] I64
@@ -24,10 +30,16 @@ authorised text = do
   status == 1
 
 save-head: Bytes -> Bytes -> [IO] I64
-save-head old new = retain old (retain new (store-raw (bytes-data old) (bytes-len-i64 old) (bytes-data new) (bytes-len-i64 new)))
+save-head old archive = do
+  signed <- attest archive
+  case signed of
+    None -> wrapping-neg-i64 1
+    Some sig ->
+      let new = bytes-concat [sig, archive] in
+      retain old (retain new (store-raw (bytes-data old) (bytes-len-i64 old) (bytes-data new) (bytes-len-i64 new)))
 
-load-head: I64 -> [IO] Option Bytes
-load-head ignored = do
+load-packed: I64 -> [IO] Option Bytes
+load-packed ignored = do
   size <- read-raw 0 0
   case checked-nat-from-i64 size of
     None -> None
@@ -35,6 +47,18 @@ load-head ignored = do
       let out = bytes-new n
       count <- retain out (read-raw (bytes-data out) size)
       if count == size then Some out else None
+
+load-head: I64 -> [IO] Option (Bytes, Bytes, Bytes)
+load-head ignored = case load-packed ignored of
+  None -> None
+  Some out ->
+    let n = bytes-len out in
+    if n <= proof-size then None else
+    case (slice out 0 proof-size, slice out proof-size (n - proof-size)) of
+      (Some sig, Some archive) -> case fs-read (path-from-string "mldsa.pub") of
+        Err _ -> None
+        Ok trusted -> if authentic trusted archive sig then Some (out, archive, sig) else None
+      _ -> None
 
 digits: Nat -> Nat -> List Char -> List Char
 digits n left acc =

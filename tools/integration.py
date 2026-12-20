@@ -252,6 +252,104 @@ def workflow(url: str, did: str, token: str) -> tuple[str, str]:
     return made["cid"], replaced["cid"]
 
 
+def check_attestation(url: str, account: Path, archive: bytes) -> None:
+    address = urlsplit(url)
+    assert address.hostname == "127.0.0.1" and address.port
+    conn = HTTPConnection(address.hostname, address.port, timeout=5)
+    try:
+        conn.request("GET", "/local/archive.mldsa65", headers={"Connection": "close"})
+        response = conn.getresponse()
+        assert response.status == 200
+        assert response.headers.get_content_type() == "application/octet-stream"
+        sig = response.read()
+    finally:
+        conn.close()
+    assert len(sig) == 3309
+    pk = account / "mldsa.pub"
+    assert pk.stat().st_size == 1952
+    car = account / "backup.car"
+    sidecar = account / "backup.sig"
+    car.write_bytes(archive)
+    sidecar.write_bytes(sig)
+    command = [".work/pq", "verify", pk, car, sidecar]
+    subprocess.run(command, check=True, timeout=5)
+    # DER SubjectPublicKeyInfo for id-ml-dsa-65 and a 1952-byte BIT STRING.
+    der = (
+        bytes.fromhex("308207b2300b0609608648016503040312038207a100") + pk.read_bytes()
+    )
+    spki = account / "mldsa.der"
+    spki.write_bytes(der)
+    subprocess.run(
+        [
+            "openssl",
+            "pkeyutl",
+            "-verify",
+            "-pubin",
+            "-keyform",
+            "DER",
+            "-inkey",
+            spki,
+            "-rawin",
+            "-in",
+            car,
+            "-sigfile",
+            sidecar,
+            "-pkeyopt",
+            "context-string:cinch-pds/car-v1",
+        ],
+        stdout=subprocess.PIPE,
+        check=True,
+        timeout=5,
+    )
+    car.write_bytes(archive[:-1])
+    assert subprocess.run(command, check=False, timeout=5).returncode == 1
+    car.write_bytes(archive)
+    sidecar.write_bytes(bytes([sig[0] ^ 1]) + sig[1:])
+    assert subprocess.run(command, check=False, timeout=5).returncode == 1
+    sidecar.write_bytes(sig)
+
+
+def hybrid_tls(url: str, account: Path) -> None:
+    address = urlsplit(url)
+    assert (
+        address.scheme == "https" and address.hostname == "127.0.0.1" and address.port
+    )
+    for group in ("X25519", "X25519MLKEM768"):
+        proc = subprocess.run(
+            [
+                "openssl",
+                "s_client",
+                "-brief",
+                "-ign_eof",
+                "-connect",
+                address.netloc,
+                "-verify_ip",
+                "127.0.0.1",
+                "-verify_return_error",
+                "-CAfile",
+                account / "tls.crt",
+                "-tls1_3",
+                "-groups",
+                group,
+            ],
+            input=f"GET {DESCRIBE} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".encode(),
+            capture_output=True,
+            check=False,
+            timeout=10,
+        )
+        if group == "X25519":
+            assert proc.returncode and not proc.stdout, proc.stderr
+        else:
+            assert proc.returncode == 0, proc.stderr
+            assert b"Verification: OK" in proc.stderr and b"TLSv1.3" in proc.stderr, (
+                proc.stderr
+            )
+            assert (
+                b"200 OK" in proc.stdout and b"availableUserDomains" in proc.stdout
+            ), proc.stdout
+    print("Hybrid-only TLS 1.3 with an independently verified certificate passed")
+
+
 def writes(expected: tuple[str, str]) -> None:
     did = "did:web:repository.test"
     owner = {"did": did}
@@ -265,6 +363,7 @@ def writes(expected: tuple[str, str]) -> None:
     def capture(url: str, records: dict) -> dict:
         head = json.loads(query(url, "sync.getLatestCommit", owner))
         archive = query(url, "sync.getRepo", owner, media="application/vnd.ipld.car")
+        check_attestation(url, account, archive)
         if snapshots:
             assert head["rev"] > snapshots[-1]["head"]["rev"]
         snapshots.append(
@@ -359,6 +458,61 @@ def writes(expected: tuple[str, str]) -> None:
             timeout=5,
         )
         assert wrong.returncode == 4 and not wrong.stdout
+        with launch([args[0], "secure", did], account) as url:
+            hybrid_tls(url, account)
+        with sqlite3.connect(account / "repo.sqlite") as db:
+            packed = db.execute("SELECT archive FROM head_v1").fetchone()[0]
+            assert (
+                packed
+                == (account / "backup.sig").read_bytes()
+                + (account / "backup.car").read_bytes()
+            )
+            db.execute(
+                "UPDATE head_v1 SET archive=?", (bytes([packed[0] ^ 1]) + packed[1:],)
+            )
+        db.close()
+        rejected = subprocess.run(
+            args, cwd=account, check=False, timeout=5, capture_output=True
+        )
+        assert rejected.returncode == 4 and not rejected.stdout
+        # Changing the trusted key must also prevent startup on intact bytes.
+        with sqlite3.connect(account / "repo.sqlite") as db:
+            db.execute("UPDATE head_v1 SET archive=?", (packed,))
+        db.close()
+        pin = account / "mldsa.pub"
+        original = pin.read_bytes()
+        pin.write_bytes(bytes([original[0] ^ 1]) + original[1:])
+        assert subprocess.run(args, cwd=account, check=False, timeout=5).returncode == 4
+        pin.write_bytes(original)
+        # Simulate an existing installation with a valid classical snapshot.
+        with sqlite3.connect(account / "repo.sqlite") as db:
+            legacy = (account / "backup.car").read_bytes()
+            db.execute("UPDATE head_v1 SET archive=?", (legacy,))
+        db.close()
+        assert subprocess.run(args, cwd=account, check=False, timeout=5).returncode == 4
+        upgrade = [args[0], "upgrade", did]
+        assert (
+            subprocess.run(
+                [*upgrade[:-1], "did:web:wrong.test"],
+                cwd=account,
+                check=False,
+                timeout=5,
+            ).returncode
+            == 4
+        )
+        subprocess.run(upgrade, cwd=account, check=True, timeout=5)
+        assert (
+            subprocess.run(upgrade, cwd=account, check=False, timeout=5).returncode == 4
+        )
+        with launch(args, account) as url:
+            assert (
+                query(url, "sync.getRepo", owner, media="application/vnd.ipld.car")
+                == legacy
+            )
+            check_attestation(url, account, legacy)
+        print(
+            "Explicit upgrade preserved the original CAR and added a verified ML-DSA signature"
+        )
     print(
         "Authenticated writes, swaps, SQLite rollback, restarts and five independent CAR verifications passed"
     )

@@ -2,6 +2,6 @@
 set -eu
 umask 077
 mkdir -m 700 -- "$1"
-cd -- "$1"
-openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1 -out signing.pem
-openssl rand -hex 32 >access.token
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1 >"$1/signing.pem"
+openssl rand -hex 32 >"$1/access.token"
+sh "$(dirname "$0")/init-pq.sh" "$1"
