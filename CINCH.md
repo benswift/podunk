@@ -39,3 +39,7 @@ Data.Bytes is mutable. The CID module keeps its 36-byte buffer private and copie
 ## Canonical encoding
 
 Text.Binary supplies big-endian fixed-width integers. Sorting map entries by UTF-8 byte length then string-compare matched the official vectors and generated TypeScript cases. The encoder currently concatenates child buffers at each level. Data.BytesBuilder offers linear buffers for a future measured comparison.
+
+## Decoder termination
+
+The first decoder counted depth upwards. The checker could not prove termination through the mutually recursive value, array and map readers. Passing remaining depth downwards let it verify the nested calls. List tails consume the remaining declared length. This required no divergence annotation on the CBOR reader.

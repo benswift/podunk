@@ -11,7 +11,8 @@
 - [ ] 2. Resolve the NSID fixture conflict recorded in CONFORMANCE.md. Check normalisation and fragment support.
 - [x] 3. Parse and generate canonical raw and DAG-CBOR content addresses from supplied bytes.
 - [x] 3. Check the upstream data-model cases and compare encoded CBOR and CIDs with TypeScript.
-- [ ] 3. Decode canonical CBOR, harden JSON limits, handle CAR files and test general CID syntax.
+- [x] 3. Decode canonical CBOR and test invalid lengths, map order and signed integer edges.
+- [ ] 3. Harden JSON limits, handle CAR files and test general CID syntax.
 - [ ] 4. Verify MST roots across mutations and test signed repository exchange in both directions.
 - [ ] 5. Add SQLite migrations, blob lifecycle, rollback and restart tests.
 - [ ] 6. Generate Lexicon bindings and track XRPC endpoint compatibility.

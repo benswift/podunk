@@ -1,3 +1,5 @@
+import decode
+import text/json (print-json)
 import cbor
 import model
 import content
@@ -32,6 +34,11 @@ validate kind text =
   else if kind == "nsid" then Some (answer render-nsid (parse-nsid text))
   else if kind == "aturi" then Some (answer render-uri (parse-uri text))
   else if kind == "path" then Some (answer render-path (parse-path text))
+  else if kind == "decode" then case base64-decode text of
+    Err _ -> Some "invalid"
+    Ok bytes -> case decode-document bytes of
+      None -> Some "invalid"
+      Some doc -> Some (print-json (document-json doc))
   else if kind == "cbor" then case parse-document text of
     Some doc -> case encode-document doc of
       Some bytes -> Some (base64-encode bytes)

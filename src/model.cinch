@@ -11,7 +11,7 @@ import text/json (parse-json)
 import text/parse (ParseOutcome, Parsed, Failed)
 import text/base64/encoding (base64-decode-bytes, base64-encode-bytes, base64-raw-standard-encoding)
 
-export Document, parse-document, integer, binary, document-json
+export Document, parse-document, integer, binary, document-json, check-document
 
 data Document
   | Checked: Json -> Document
@@ -96,7 +96,10 @@ valid-fields fields = case fields of
 parse-document: String -> Option Document
 parse-document text = case parse-json "document" (string-to-bytes text) of
   Failed _ -> None
-  Parsed value _ -> case value of
-    JObj _ _ _ -> if valid value then Some (Checked value) else None
-    JObjEnd -> Some (Checked value)
-    _ -> None
+  Parsed value _ -> check-document value
+
+check-document: Json -> Option Document
+check-document value = case value of
+  JObj _ _ _ -> if valid value then Some (Checked value) else None
+  JObjEnd -> Some (Checked value)
+  _ -> None

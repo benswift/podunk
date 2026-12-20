@@ -26,6 +26,10 @@ class Content(unittest.TestCase):
             with self.subTest(cid=item["cid"]):
                 encoded = item["cbor_base64"]
                 block = base64.b64decode(encoded + "===")
+                self.assertEqual(
+                    json.loads(invoke("decode", base64.b64encode(block).decode())),
+                    item["json"],
+                )
                 self.assertEqual(expected(bytes([1, 113, 18, 32]), block), item["cid"])
                 self.assertEqual(
                     invoke("cbor-id", base64.b64encode(block).decode()),
@@ -58,3 +62,36 @@ class Content(unittest.TestCase):
             expected(bytes([0, 85, 18, 32]), b""),
         ]:
             self.assertEqual(invoke("link", invalid), b"invalid")
+
+    def test_malformed_cbor(self) -> None:
+        for invalid in [
+            "",
+            "a0ff",
+            "a16161",
+            "a161611801",
+            "a16161ff",
+            "a1616161ff",
+            "a2616101616102",
+            "a2616201616102",
+            "bf616101ff",
+            "a10100",
+            "a16161fa3f800000",
+            "a161611b8000000000000000",
+            "a16161d82a4100",
+            "a161615bffffffffffffffff",
+            "a16161" + "81" * 70 + "00",
+        ]:
+            with self.subTest(invalid=invalid):
+                self.assertEqual(
+                    invoke("decode", base64.b64encode(bytes.fromhex(invalid)).decode()),
+                    b"invalid",
+                )
+
+    def test_signed_edges(self) -> None:
+        for n in [-(2**63), 2**63 - 1]:
+            text = json.dumps({"n": n})
+            self.assertEqual(
+                json.loads(invoke("decode", invoke("cbor", text).decode())), {"n": n}
+            )
+        for n in [-(2**63) - 1, 2**63]:
+            self.assertEqual(invoke("model", json.dumps({"n": n})), b"invalid")

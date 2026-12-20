@@ -76,6 +76,11 @@ if sys.argv[1] == "differential":
             encoded = subprocess.check_output(
                 [".work/syntax", "cbor", json.dumps(doc, ensure_ascii=False)], timeout=3
             ).decode()
+            decoded = json.loads(
+                subprocess.check_output([".work/syntax", "decode", block], timeout=3)
+            )
+            if decoded != doc:
+                raise SystemExit(f"decode mismatch for {doc!r}")
             actual = subprocess.check_output(
                 [".work/syntax", "cbor-id", encoded], timeout=3
             ).decode()

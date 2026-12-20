@@ -29,6 +29,11 @@ def check_block(item: dict[str, object]) -> str:
             expected + "=" * (-len(expected) % 4), validate=True
         ):
             return "FAIL"
+        decoded = subprocess.check_output(
+            [".work/syntax", "decode", encoded.decode("ascii")], timeout=3
+        )
+        if decoded == b"invalid" or json.loads(decoded) != item["json"]:
+            return "FAIL"
         cid = subprocess.check_output(
             [".work/syntax", "cbor-id", encoded.decode("ascii")], timeout=3
         )
