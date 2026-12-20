@@ -1,0 +1,17 @@
+# cinch-pds
+
+Read [the roadmap](ROADMAP.md), [conformance report](CONFORMANCE.md) and
+[development guide](docs/development.md). Check the current implementation
+and run the relevant tests before choosing the next increment.
+
+- Keep protocol logic in Cinch. Check idioms against `.work/cinch/packages/stdlib`
+  and compile examples with the pinned compiler. Use established crypto libraries.
+- Start with the specification and upstream tests. Preserve fixtures and
+  assertions. Document discrepancies and keep failures visible.
+- Use `mise exec --` for project commands and `uv` for Python. Run
+  `mise run check`, `mise run test` and, for server changes, `mise run test:integration`.
+- Use disposable local accounts. Get explicit approval before live network tests.
+  Never commit credentials.
+- Regenerate conformance results with `mise run conformance`. Update the roadmap
+  and record significant compiler findings in [CINCH.md](CINCH.md).
+- Commit small increments locally with scoped subjects. Leave pushing to Ben.
