@@ -1,0 +1,64 @@
+import json
+import random
+import subprocess
+
+from conformance import ROOT
+
+proofs = json.loads((ROOT / "firehose/commit-proof-fixtures.json").read_bytes())
+maps: list[dict[str, str]] = []
+expected_roots: list[str | None] = []
+
+
+def add(records: dict[str, str], root: str | None = None) -> None:
+    maps.append(records.copy())
+    expected_roots.append(root)
+
+
+for case in proofs:
+    records = dict.fromkeys(case["keys"], case["leafValue"])
+    add(records, case["rootBeforeCommit"])
+    for deleted in case["dels"]:
+        del records[deleted]
+    records.update(dict.fromkeys(case["adds"], case["leafValue"]))
+    add(records, case["rootAfterCommit"])
+
+# Known maps from TestInteropKnownMaps in Indigo and the TypeScript MST suite.
+for suffixes in (
+    [],
+    ["3jqfcqzm3fo2j"],
+    ["3jqfcqzm3fx2j"],
+    [
+        "3jqfcqzm3fp2j",
+        "3jqfcqzm3fr2j",
+        "3jqfcqzm3fs2j",
+        "3jqfcqzm3ft2j",
+        "3jqfcqzm4fc2j",
+    ],
+):
+    add({"com.example.record/" + key: proofs[0]["leafValue"] for key in suffixes})
+
+rng = random.Random(4020)
+cids = [case["rootBeforeCommit"] for case in proofs]
+for n in [1, 2, 5, 25, 100]:
+    entries = [(f"app.example.record/{i}", rng.choice(cids)) for i in range(n)]
+    add(dict(entries))
+    rng.shuffle(entries)
+    add(dict(entries))
+
+roots = json.loads(
+    subprocess.check_output(
+        ["node", "tools/reference/trees.mjs"],
+        input=json.dumps(maps).encode(),
+        timeout=30,
+    )
+)
+for records, root, official in zip(maps, roots, expected_roots, strict=True):
+    if official is not None and official != root:
+        raise SystemExit(f"Upstream mismatch {root} != {official}")
+    for order in (records, dict(reversed(records.items()))):
+        actual = subprocess.check_output(
+            [".work/syntax", "root", json.dumps(order)], timeout=5
+        ).decode()
+        if actual != root:
+            raise SystemExit(f"{order}: {actual} != {root}")
+print(len(maps) * 2, "MST root comparisons passed")

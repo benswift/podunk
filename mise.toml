@@ -36,7 +36,7 @@ run = "uv run --no-project python -B tools/generated.py property"
 
 [tasks."test:differential"]
 depends = ["build"]
-run = "uv run --no-project python -B tools/generated.py differential"
+run = ["uv run --no-project python -B tools/generated.py differential", "uv run --no-project python -B tools/trees.py"]
 
 [tasks.conformance]
 depends = ["build"]

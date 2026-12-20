@@ -14,6 +14,7 @@
 - [x] 3. Decode canonical CBOR and test invalid lengths, map order and signed integer edges.
 - [ ] 3. Harden JSON limits, handle CAR files and test general CID syntax.
 - [x] 4. Check key heights and shared byte prefixes against all MST utility fixtures.
+- [x] 4. Compare tree roots from reordered key maps with the TypeScript MST implementation.
 - [ ] 4. Verify MST roots across mutations and test signed repository exchange in both directions.
 - [ ] 5. Add SQLite migrations, blob lifecycle, rollback and restart tests.
 - [ ] 6. Generate Lexicon bindings and track XRPC endpoint compatibility.

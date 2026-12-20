@@ -17,3 +17,9 @@ The path module pairs an NSID with a record key. The URI sum type distinguishes 
 Text.Json parses data into a typed tree. The model module checks object shape, special fields, integer bounds, links and blob references before constructing a Document. A Document has passed data-model checks only. Record and Lexicon validation are separate concerns. Text.Json represents fractional spellings as F64, so extreme inputs can round before the integer test. Bound depth and input size and review numeric token handling before exposing this parser to a network.
 
 The binary reader requires a complete top-level document. It bounds-checks declared lengths before copying and rejects adjacent duplicate keys. Re-encoding must reproduce the entire input, which also rejects unsorted keys, nonadjacent duplicates and non-minimal integers. The current local limits are 64 nesting steps and 1024 entries per container. These limits are provisional. Malformed input and resource-limit errors share an Option result at present.
+
+## Tree construction
+
+The initial tree builder sorts a complete key-to-CID map and partitions it at the maximum key height. Pivots stay at that layer. Each intervening span becomes a child exactly one level down, including intermediate nodes without pivots. Prefix compression resets at each node. The same canonical encoder and CID functions used for records serialise nodes.
+
+The test interface accepts the MST key grammar used by the official fixtures. The repository write boundary must additionally parse collection and record key. A complete rebuild provides a simple reference for incremental edits.
