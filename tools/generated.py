@@ -47,3 +47,38 @@ for (kind, text), valid in zip(cases, expected, strict=True):
     if status != "PASS":
         raise SystemExit(f"{status} {kind} {text!r}, expected valid={valid}")
 print(len(cases), sys.argv[1], "checks passed")
+
+if sys.argv[1] == "differential":
+    values = [
+        {
+            "z": i,
+            "aa": [i, -1 - i, None, True, False],
+            "é": {"a": "🚲" * rng.randint(0, 80)},
+            "a": "x" * rng.randint(0, 512),
+        }
+        for i in (0, 1, 23, 24, 255, 256, 65535, 65536, 2**32 - 1, 2**32, 2**53 - 2)
+    ]
+    values += [
+        {
+            "z": [rng.randint(-1000000, 1000000) for _ in range(n)],
+            "a": {},
+            "ab": ["abc"],
+        }
+        for n in range(30)
+    ]
+    reference = json.loads(
+        subprocess.check_output(
+            ["node", "tools/reference/blocks.mjs"], input=json.dumps(values).encode()
+        )
+    )
+    for value, (block, cid) in zip(values, reference, strict=True):
+        for doc in (value, dict(reversed(value.items()))):
+            encoded = subprocess.check_output(
+                [".work/syntax", "cbor", json.dumps(doc, ensure_ascii=False)], timeout=3
+            ).decode()
+            actual = subprocess.check_output(
+                [".work/syntax", "cbor-id", encoded], timeout=3
+            ).decode()
+            if (encoded, actual) != (block, cid):
+                raise SystemExit(f"block or CID mismatch for {doc!r}")
+    print(len(values) * 2, "CBOR and CID comparisons passed")

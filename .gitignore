@@ -1,3 +1,4 @@
 .work/
 src/build/
 probes/build/
+tools/reference/node_modules/

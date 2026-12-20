@@ -20,9 +20,9 @@
       "0": "UNSUPPORTED"
     },
     "data-model/data-model-fixtures.json": {
-      "0": "UNSUPPORTED",
-      "1": "UNSUPPORTED",
-      "2": "UNSUPPORTED"
+      "0": "PASS",
+      "1": "PASS",
+      "2": "PASS"
     },
     "data-model/data-model-invalid.json": {
       "0": "PASS",

@@ -1,0 +1,85 @@
+import model
+import content
+import data/bytes
+import data/bytes/build
+import data/json
+import data/int
+import data/nat
+import data/list
+import data/option
+import data/string
+import data/ordering
+import data/machine
+import text/binary
+
+export encode-document
+
+octet: Nat -> Bytes
+octet n = bytes-from-list [nat-rem n 256]
+
+header: Nat -> Nat -> Bytes
+header base n =
+  if n < 24 then octet (base + n)
+  else if n < 256 then bytes-concat [octet (base + 24), octet n]
+  else if n < 65536 then bytes-concat [octet (base + 25), binary-u16 BigEndian (wrapping-i64-to-u16 (nat-to-i64 n))]
+  else if n < 4294967296 then bytes-concat [octet (base + 26), binary-u32 BigEndian (wrapping-i64-to-u32 (nat-to-i64 n))]
+  else if n <= 9223372036854775807 then bytes-concat [octet (base + 27), binary-u64 BigEndian (wrapping-i64-to-u64 (nat-to-i64 n))]
+  else bytes-new 0
+
+encode-text: String -> Bytes
+encode-text text = bytes-concat [header 96 (string-byte-length text), string-to-bytes text]
+
+data Entry
+  | Field: String -> Bytes -> Entry
+
+key-order: Entry -> Entry -> Ordering
+key-order left right = case left of
+  Field a _ -> case right of
+    Field b _ ->
+      let x = string-byte-length a in
+      let y = string-byte-length b in
+      if x < y then LT else if x > y then GT
+      else if a == b then EQ else if lt-i64 (string-compare a b) 0 then LT else GT
+
+emit: Entry -> Bytes
+emit entry = case entry of
+  Field name bytes -> bytes-concat [encode-text name, bytes]
+
+encode: Json -> Option Bytes
+encode value = case value of
+  JNull -> Some (octet 246)
+  JBool b -> Some (octet (if b then 245 else 244))
+  JStr text -> Some (encode-text text)
+  JObj "$link" (JStr text) JObjEnd -> case parse-cid text of
+    None -> None
+    Some cid -> Some (bytes-concat [bytes-from-list [216,42,88,37,0], cid-bytes cid])
+  JObj "$bytes" (JStr text) JObjEnd -> case binary text of
+    None -> None
+    Some bytes -> Some (bytes-concat [header 64 (bytes-len bytes), bytes])
+  JObj _ _ _ -> fields value Nil
+  JObjEnd -> Some (octet 160)
+  JArr _ _ -> items value Nil
+  JArrEnd -> Some (octet 128)
+  _ -> case integer value of
+    None -> None
+    Some n -> if n >= 0 then Some (header 0 (nat-from-int n))
+      else Some (header 32 (nat-from-int (0 - n - 1)))
+
+items: Json -> List Bytes -> Option Bytes
+items value acc = case value of
+  JArrEnd -> Some (bytes-concat (Cons (header 128 (list-length acc)) (reverse acc)))
+  JArr x rest -> case encode x of
+    None -> None
+    Some bytes -> items rest (Cons bytes acc)
+  _ -> None
+
+fields: Json -> List Entry -> Option Bytes
+fields value acc = case value of
+  JObjEnd -> Some (bytes-concat (Cons (header 160 (list-length acc)) (map emit (sort-by key-order acc))))
+  JObj key x rest -> case encode x of
+    None -> None
+    Some bytes -> fields rest (Cons (Field key bytes) acc)
+  _ -> None
+
+encode-document: Document -> Option Bytes
+encode-document doc = encode (document-json doc)

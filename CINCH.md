@@ -35,3 +35,7 @@ Run `mise run probes` with SQLite development headers and a static archive insta
 Data.Bytes.sha256-bytes calls the existing Cinch runtime implementation. We checked the Linux implementation against Python hashlib, including SHA-256 padding boundaries, and against three official CBOR blocks. This establishes interoperability on those inputs. The runtime's portable backend has no audit evidence here. Review it or use a vetted system provider before deployment. No signing primitive is implemented.
 
 Data.Bytes is mutable. The CID module keeps its 36-byte buffer private and copies on export. Parsing decodes standard raw Base32 and requires exact re-encoding to exclude noncanonical padding and case.
+
+## Canonical encoding
+
+Text.Binary supplies big-endian fixed-width integers. Sorting map entries by UTF-8 byte length then string-compare matched the official vectors and generated TypeScript cases. The encoder currently concatenates child buffers at each level. Data.BytesBuilder offers linear buffers for a future measured comparison.

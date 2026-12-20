@@ -1,3 +1,4 @@
+import base64
 import json
 import subprocess
 from collections import Counter
@@ -16,6 +17,24 @@ SUPPORTED = {
     "model",
 }
 STATES = ["PASS", "FAIL", "UNSUPPORTED", "INAPPLICABLE", "ERROR"]
+
+
+def check_block(item: dict[str, object]) -> str:
+    text = json.dumps(item["json"], ensure_ascii=False)
+    expected = str(item["cbor_base64"])
+    try:
+        encoded = subprocess.check_output([".work/syntax", "cbor", text], timeout=3)
+        actual = base64.b64decode(encoded, validate=True)
+        if actual != base64.b64decode(
+            expected + "=" * (-len(expected) % 4), validate=True
+        ):
+            return "FAIL"
+        cid = subprocess.check_output(
+            [".work/syntax", "cbor-id", encoded.decode("ascii")], timeout=3
+        )
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return "ERROR"
+    return "PASS" if cid == str(item["cid"]).encode() else "FAIL"
 
 
 def classify(kind: str, value: str, valid: bool) -> str:
@@ -55,6 +74,8 @@ def inventory() -> dict[str, dict[int, str]]:
             data = json.loads(path.read_bytes())
             assert isinstance(data, list)
             cases = dict.fromkeys(range(len(data)), "UNSUPPORTED")
+            if name == "data-model/data-model-fixtures.json":
+                cases = {i: check_block(item) for i, item in enumerate(data)}
             if name in {
                 "data-model/data-model-valid.json",
                 "data-model/data-model-invalid.json",
