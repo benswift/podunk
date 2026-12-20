@@ -19,6 +19,21 @@ SUPPORTED = {
 STATES = ["PASS", "FAIL", "UNSUPPORTED", "INAPPLICABLE", "ERROR"]
 
 
+def check_number(operation: str, args: list[str], expected: int) -> str:
+    try:
+        result = subprocess.check_output([".work/syntax", operation, *args], timeout=3)
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return "ERROR"
+    if not result.isdigit():
+        return "ERROR"
+    return "PASS" if result == str(expected).encode() else "FAIL"
+
+
+def example_height(line: str) -> str:
+    name, _ = line.split("/")
+    return check_number("height", [line], int(name[1:]))
+
+
 def check_block(item: dict[str, object]) -> str:
     text = json.dumps(item["json"], ensure_ascii=False)
     expected = str(item["cbor_base64"])
@@ -79,6 +94,23 @@ def inventory() -> dict[str, dict[int, str]]:
             data = json.loads(path.read_bytes())
             assert isinstance(data, list)
             cases = dict.fromkeys(range(len(data)), "UNSUPPORTED")
+            if name == "mst/key_heights.json":
+                cases = {
+                    i: check_number("height", [item["key"]], item["height"])
+                    for i, item in enumerate(data)
+                }
+            if name == "mst/common_prefix.json":
+                cases = {
+                    i: check_number(
+                        "prefix",
+                        [
+                            base64.b64encode(item[key].encode()).decode()
+                            for key in ("left", "right")
+                        ],
+                        item["len"],
+                    )
+                    for i, item in enumerate(data)
+                }
             if name == "data-model/data-model-fixtures.json":
                 cases = {i: check_block(item) for i, item in enumerate(data)}
             if name in {
@@ -96,7 +128,9 @@ def inventory() -> dict[str, dict[int, str]]:
         elif path.suffix == ".txt":
             kind = path.stem.split("_")[0]
             cases = {
-                i: classify(kind, line, path.stem.endswith("_valid"))
+                i: example_height(line)
+                if name == "mst/example_keys.txt"
+                else classify(kind, line, path.stem.endswith("_valid"))
                 for i, line in enumerate(path.read_text().split("\n"), 1)
                 if line and not line.startswith("#")
             }
@@ -114,7 +148,7 @@ def report() -> int:
         "",
         f"[Official interop fixtures](https://github.com/bluesky-social/atproto-interop-tests/tree/{revision})",
         "",
-        "One case per JSON array element or non-comment, non-empty text line. The manifest uses zero-based JSON indices and one-based line numbers. Lexicon catalogues and the MST generator support the tests. Each example MST key counts as an unsupported input.",
+        "One case per JSON array element or non-comment, non-empty text line. The manifest uses zero-based JSON indices and one-based line numbers. Lexicon catalogues and the MST generator support the tests. Example key heights come from the levels encoded by the upstream generator.",
         "",
         "| Component | Total | " + " | ".join(STATES) + " |",
         "|---|" + "---:|" * 6,

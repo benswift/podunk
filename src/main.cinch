@@ -1,3 +1,5 @@
+import mst
+import text/show (nat-to-string)
 import decode
 import text/json (print-json)
 import cbor
@@ -44,6 +46,7 @@ validate kind text =
       Some bytes -> Some (base64-encode bytes)
       None -> None
     None -> None
+  else if kind == "height" then Some (nat-to-string (key-height (string-to-bytes text)))
   else if kind == "model" then case parse-document text of
     Some _ -> Some "valid"
     None -> Some "invalid"
@@ -56,6 +59,9 @@ validate kind text =
 #[diverges]
 main: [IO] Int
 main = case process-args of
+  Ok (Cons kind (Cons a (Cons b Nil))) -> if kind == "prefix" then (case (base64-decode a, base64-decode b) of
+    (Ok left, Ok right) -> do { ioWrite (string-to-bytes (nat-to-string (common-prefix left right))); 0 }
+    _ -> 2) else 2
   Ok (Cons kind (Cons text Nil)) -> case validate kind text of
     Some output -> do { ioWrite (string-to-bytes output); 0 }
     None -> 2
