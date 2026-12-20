@@ -1,3 +1,5 @@
+import initial
+import model
 import data/bytes
 import data/string
 import data/list
@@ -18,6 +20,13 @@ import text/base64 (base64-decode)
 #[diverges]
 main: [IO] Int
 main = case process-args of
+  Ok (Cons "init" (Cons alg (Cons owner (Cons revision (Cons text Nil))))) -> case (parse-did owner, parse-tid revision, parse-document text) of
+    (Some did, Some rev, Some doc) -> do
+      result <- initial-repo alg did rev doc
+      case result of
+        Some archive -> do { ioWrite (string-to-bytes (print-json archive)); 0 }
+        None -> 1
+    _ -> 2
   Ok (Cons operation (Cons owner (Cons alg (Cons did (Cons multibase (Cons input Nil)))))) ->
     if operation /= "repo" then 2 else case (parse-did owner, parse-public-key alg did multibase, base64-decode input) of
       (Some expected, Some key, Ok archive) -> do

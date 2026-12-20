@@ -55,3 +55,7 @@ Effect.Net can bind to 127.0.0.1 port zero and report the actual socket address.
 ## String formats
 
 Text.Time.Iso caps fractions at nine digits and accepts some additional offset forms. Check the zone and all fractional digits separately, parse the whole second for calendar validity and retain the input string. This preserves precision beyond nanoseconds. Text.Uri parses relative references too, so require a scheme explicitly. The pinned seed reports that character literal patterns are unsupported. Bind the character and use equality in the branch.
+
+## Signing key lifetime
+
+The local signing experiment wraps the OpenSSL allocation in a linear Lease. A using binding invokes release on scope exit. The native key pointer remains a machine word inside the module. Linearity applies to the release obligation. Pointer validity still depends on the adapter and on keeping the address private. Only the compressed public key and compact signature cross back into Cinch.

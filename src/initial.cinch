@@ -1,0 +1,72 @@
+import content
+import tree
+import path
+import syntax
+import model
+import signer
+import cbor
+import car
+import data/json
+import data/list
+import data/bytes
+import data/string
+import data/option
+import text/base64/encoding (base64-raw-standard-encoding, base64-encode-text)
+import text/base64 (base64-encode)
+
+export initial-repo
+
+as-block: Json -> Option Block
+as-block value = case check-document value of
+  None -> None
+  Some doc -> case encode-document doc of
+    None -> None
+    Some bytes -> seal DagCbor bytes
+
+record-blocks: Json -> Json -> List Block -> Option (Block, List Block)
+record-blocks records index blocks = case records of
+  JObjEnd -> case check-document index of
+    None -> None
+    Some doc -> case tree-blocks doc of
+      None -> None
+      Some (root, nodes) -> Some (root, concat [nodes, blocks])
+  JObj name value rest -> case parse-path name of
+    None -> None
+    Some path -> case as-block value of
+      None -> None
+      Some block ->
+        let cid = render-cid (block-cid block) in
+        record-blocks rest (JObj (render-path path) (JStr cid) index) (Cons block blocks)
+  _ -> None
+
+commit: Did -> Tid -> Block -> Json
+commit owner rev root =
+  let link = JObj "$link" (JStr (render-cid (block-cid root))) JObjEnd in
+  JObj "did" (JStr (render-did owner)) (JObj "rev" (JStr (render-tid rev))
+    (JObj "version" (JNum 3) (JObj "data" link (JObj "prev" JNull JObjEnd))))
+
+archive: Json -> Bytes -> Bytes -> List Block -> Option Json
+archive fields pub sig blocks = case base64-encode-text base64-raw-standard-encoding sig of
+  None -> None
+  Some encoded ->
+    let signed = JObj "sig" (JObj "$bytes" (JStr encoded) JObjEnd) fields in
+    case as-block signed of
+      None -> None
+      Some root -> case write-car root blocks of
+        None -> None
+        Some bytes -> Some (JObj "publicKey" (JStr (base64-encode pub)) (JObj "car" (JStr (base64-encode bytes)) JObjEnd))
+
+initial-repo: String -> Did -> Tid -> Document -> [IO] Option Json
+initial-repo alg owner rev doc = case record-blocks (document-json doc) JObjEnd Nil of
+  None -> None
+  Some (root, children) ->
+    let fields = commit owner rev root in
+    case check-document fields of
+      None -> None
+      Some unsigned -> case encode-document unsigned of
+        None -> None
+        Some bytes -> do
+          result <- sign-once alg bytes
+          case result of
+            None -> None
+            Some (pub, sig) -> archive fields pub sig (Cons root children)

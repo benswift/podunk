@@ -37,7 +37,7 @@ run = "uv run --no-project python -B tools/generated.py property"
 
 [tasks."test:differential"]
 depends = ["build","verify-build"]
-run = ["uv run --no-project python -B tools/generated.py differential", "uv run --no-project python -B tools/trees.py", "node tools/reference/signatures.mjs", "uv run --no-project python -B tools/repositories.py"]
+run = ["uv run --no-project python -B tools/generated.py differential", "uv run --no-project python -B tools/trees.py", "node tools/reference/signatures.mjs", "uv run --no-project python -B tools/repositories.py", "node tools/reference/import.mjs"]
 
 [tasks.conformance]
 depends = ["build", "verify-build"]
@@ -55,7 +55,7 @@ run = "LOG_ENABLED=false uv run --no-project python -B tools/integration.py"
 run = "echo 'UNSUPPORTED - isolated two-account environment required' >&2; exit 2"
 
 [tasks.clean]
-run = "rm -rf .work/server .work/server.ll* src/build probes/build .work/verify .work/verify.ll* .work/ecdsa.o .work/syntax .work/syntax.ll*"
+run = "rm -rf .work/server .work/server.ll* src/build probes/build .work/verify .work/verify.ll* .work/ecdsa.o .work/sign.o .work/syntax .work/syntax.ll*"
 
 [tasks."test:interop"]
 depends = ["conformance"]
@@ -65,7 +65,7 @@ run = "sh tools/probes.sh"
 
 [tasks.verify-build]
 run = "sh tools/build-verify.sh"
-sources = ["src/*.cinch", "native/ecdsa.c", "tools/build-verify.sh"]
+sources = ["src/*.cinch", "native/*.c", "tools/build-verify.sh"]
 outputs = [".work/verify"]
 
 [tasks.server-build]

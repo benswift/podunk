@@ -39,3 +39,12 @@ The input maps MST keys to record CIDs. These archives contain tree nodes only.
 Run `mise run serve` to listen on an ephemeral loopback port. Append `/xrpc/com.atproto.server.describeServer` to the printed URL. The [endpoint matrix](docs/specs/endpoints.md) records coverage.
 
 Run `mise run setup:integration` once, then `mise run test:integration` to launch both the official TypeScript app and the Cinch server. To test an existing local instance pass its loopback base URL as an argument to the integration task. No account or public identity is created.
+
+## Signed repository experiment
+
+```sh
+mise run verify-build
+.work/verify init ES256 did:web:repository.test 3jzfcijpj2z2a '{"app.example.record/self":{"$type":"app.example.record","text":"hello"}}'
+```
+
+This local experiment returns a public key and CAR in Base64. It generates a fresh signing key for one commit and discards the key. It cannot update an existing identity. The integration tests use disposable identities and never register them.
