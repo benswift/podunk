@@ -2,7 +2,7 @@
 
 An independent single-account AT Protocol PDS in development. The executable validates identifiers and JSON, encodes and decodes canonical DAG-CBOR and computes CIDs. There is no network service yet.
 
-On x86_64 Linux install Git, mise, a C toolchain and Clang 21 (as clang on PATH). Setup fetches pinned Cinch and TypeScript sources. Allow time for the first compiler and standard library builds.
+On x86_64 Linux install Git, mise, pkg-config, OpenSSL 3 development headers and libraries, a C toolchain and Clang 21 (as clang on PATH). Setup fetches pinned Cinch and TypeScript sources. Allow time for the first compiler and standard library builds.
 
 ```sh
 mise trust

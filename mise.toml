@@ -24,6 +24,7 @@ run = ".work/syntax"
 run = "ruff format tools"
 
 [tasks.check]
+depends = ["verify-build"]
 run = ["ruff check tools", "ruff format --check tools", "cinch check src/main.cinch"]
 
 [tasks."test:unit"]
@@ -35,15 +36,16 @@ depends = ["build"]
 run = "uv run --no-project python -B tools/generated.py property"
 
 [tasks."test:differential"]
-depends = ["build"]
-run = ["uv run --no-project python -B tools/generated.py differential", "uv run --no-project python -B tools/trees.py"]
+depends = ["build","verify-build"]
+run = ["uv run --no-project python -B tools/generated.py differential", "uv run --no-project python -B tools/trees.py", "node tools/reference/signatures.mjs"]
 
 [tasks.conformance]
-depends = ["build"]
+depends = ["build", "verify-build"]
 run = "uv run --no-project python -B tools/conformance.py"
 
 [tasks.test]
-depends = ["test:unit", "conformance", "test:property", "test:differential"]
+depends = ["test:unit", "test:property", "test:differential"]
+run = "mise run conformance"
 
 [tasks."test:integration"]
 run = "echo 'UNSUPPORTED - no HTTP server yet' >&2; exit 2"
@@ -52,10 +54,15 @@ run = "echo 'UNSUPPORTED - no HTTP server yet' >&2; exit 2"
 run = "echo 'UNSUPPORTED - isolated two-account environment required' >&2; exit 2"
 
 [tasks.clean]
-run = "rm -rf src/build probes/build .work/syntax .work/syntax.ll*"
+run = "rm -rf src/build probes/build .work/verify .work/verify.ll* .work/ecdsa.o .work/syntax .work/syntax.ll*"
 
 [tasks."test:interop"]
 depends = ["conformance"]
 
 [tasks.probes]
 run = "sh tools/probes.sh"
+
+[tasks.verify-build]
+run = "sh tools/build-verify.sh"
+sources = ["src/verify.cinch", "native/ecdsa.c", "tools/build-verify.sh"]
+outputs = [".work/verify"]

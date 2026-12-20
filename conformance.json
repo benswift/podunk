@@ -2,12 +2,12 @@
   "revision": "056e5741bb330757205d6b16db5266fffcae937b",
   "files": {
     "crypto/signature-fixtures.json": {
-      "0": "UNSUPPORTED",
-      "1": "UNSUPPORTED",
-      "2": "UNSUPPORTED",
-      "3": "UNSUPPORTED",
-      "4": "UNSUPPORTED",
-      "5": "UNSUPPORTED"
+      "0": "PASS",
+      "1": "PASS",
+      "2": "PASS",
+      "3": "PASS",
+      "4": "PASS",
+      "5": "PASS"
     },
     "crypto/w3c_didkey_K256.json": {
       "0": "UNSUPPORTED",

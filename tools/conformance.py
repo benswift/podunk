@@ -19,6 +19,28 @@ SUPPORTED = {
 STATES = ["PASS", "FAIL", "UNSUPPORTED", "INAPPLICABLE", "ERROR"]
 
 
+def verify_signature(item: dict[str, str | bool]) -> str:
+    args = [
+        str(item[key])
+        for key in (
+            "algorithm",
+            "publicKeyDid",
+            "publicKeyMultibase",
+            "messageBase64",
+            "signatureBase64",
+        )
+    ]
+    try:
+        result = subprocess.run(
+            [".work/verify", *args], timeout=3, check=False, capture_output=True
+        )
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return "ERROR"
+    if result.returncode not in (0, 1) or result.stderr or result.stdout:
+        return "ERROR"
+    return "PASS" if (result.returncode == 0) is item["validSignature"] else "FAIL"
+
+
 def check_number(operation: str, args: list[str], expected: int) -> str:
     try:
         result = subprocess.check_output([".work/syntax", operation, *args], timeout=3)
@@ -94,6 +116,8 @@ def inventory() -> dict[str, dict[int, str]]:
             data = json.loads(path.read_bytes())
             assert isinstance(data, list)
             cases = dict.fromkeys(range(len(data)), "UNSUPPORTED")
+            if name == "crypto/signature-fixtures.json":
+                cases = {i: verify_signature(item) for i, item in enumerate(data)}
             if name == "mst/key_heights.json":
                 cases = {
                     i: check_number("height", [item["key"]], item["height"])

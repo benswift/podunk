@@ -43,3 +43,7 @@ Text.Binary supplies big-endian fixed-width integers. Sorting map entries by UTF
 ## Decoder termination
 
 The first decoder counted depth upwards. The checker could not prove termination through the mutually recursive value, array and map readers. Passing remaining depth downwards let it verify the nested calls. List tails consume the remaining declared length. This required no divergence annotation on the CBOR reader.
+
+## OpenSSL 3
+
+The verifier follows Effect.Watch's non-inlined buffer retention idiom around bytes-data. The C call only borrows addresses. OpenSSL owns the imported public key and the ECDSA signature owns its components after ECDSA_SIG_set0 succeeds. The wrapper frees resources on every return path. The native link step uses pkg-config to find libcrypto. Ubuntu's static archive also needs jitterentropy and compression libraries. The shared library linked successfully without those additional build inputs.
