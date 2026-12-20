@@ -23,6 +23,15 @@ for kind, alphabet, sizes in [
             [(kind, text), (kind, text[:pos] + rng.choice("/?# é\n") + text[pos + 1 :])]
         )
 
+for _ in range(40):
+    label = "".join(rng.choices(string.ascii_letters, k=rng.randint(1, 63)))
+    for kind, text in [
+        ("did", "did:web:" + label),
+        ("handle", label + ".test"),
+        ("atidentifier", rng.choice([label + ".test", "did:web:" + label])),
+    ]:
+        cases.extend([(kind, text), (kind, text + "/")])
+
 expected = [i % 2 == 0 for i in range(len(cases))]
 if sys.argv[1] == "differential":
     expected = json.loads(

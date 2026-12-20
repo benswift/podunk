@@ -15,3 +15,9 @@ The [source tree](https://github.com/iand675/cinch/tree/44e0b091473d7a3303a4c1af
 The string-scalars benchmark uses `with (io = newIO ()) in case process-args () of`. The pinned seed rejects newIO as retired. Use `case process-args of` inside an IO computation. Binding ioWrite with an ordinary let also fails because let requires purity. The driver sequences output with do.
 
 Plain type exports hide constructors. Validate byte length before unpacking bounded ASCII identifiers. The 512-byte boundary passed through process arguments, unpack, validation and rendering. A warm test run with an unchanged executable took about 0.3 seconds on the development host.
+
+## Using stdlib patterns
+
+[Data.Ascii](https://github.com/iand675/cinch/blob/44e0b091473d7a3303a4c1af2d6a868d49d09a18/packages/stdlib/data/ascii.cinch) defines an erased String refinement. The record key constructor now requires Ascii. Use to-ascii for runtime evidence and unrefine for rendering. Returning the payload directly as String produces a refinement mismatch. The compiler checks ASCII evidence, while the parser checks punctuation, reserved names and length.
+
+Text.Cookie scans one label at a time. Its leading-dot and numeric host rules differ from AT handles. The first parser called itself on the remainder of Data.List.break. The compiler could not prove that remainder smaller. Pattern matching on Cons and recurring on the tail establishes structural descent. The accumulator holds a reversed label, so its endpoints swap and the TLD check must inspect the original first character.

@@ -1,3 +1,4 @@
+import data/ascii
 import data/string
 import data/list
 import data/option
@@ -5,16 +6,19 @@ import data/char
 
 export RecordKey, parse-key, render-key
 export Tid, parse-tid, render-tid
+export Did, parse-did, render-did
+export Handle, parse-handle, render-handle
+export AtIdentifier, parse-identifier, render-identifier
 
 data RecordKey
-  | Key: String -> RecordKey
+  | Key: Ascii -> RecordKey
 
 data Tid
   | TimestampId: String -> Tid
 
 render-key: RecordKey -> String
 render-key key = case key of
-  Key text -> text
+  Key text -> unrefine text
 
 render-tid: Tid -> String
 render-tid tid = case tid of
@@ -27,7 +31,10 @@ parse-key: String -> Option RecordKey
 parse-key text =
   let n = string-byte-length text in
   if n > 0 && n <= 512 && text /= "." && text /= ".." && all key-char (unpack text)
-  then Some (Key text) else None
+  then case to-ascii text of
+    Some ascii -> Some (Key ascii)
+    None -> None
+  else None
 
 tid-char: Char -> Bool
 tid-char c = (c >= '2' && c <= '7') || (c >= 'a' && c <= 'z')
@@ -38,3 +45,85 @@ parse-tid text =
   case unpack text of
     Nil -> None
     Cons first rest -> if first <= 'j' && tid-char first && all tid-char rest then Some (TimestampId text) else None
+
+
+data Did
+  | DidText: String -> Did
+
+data Handle
+  | HandleText: String -> Handle
+
+data AtIdentifier
+  | ByDid: Did -> AtIdentifier
+  | ByHandle: Handle -> AtIdentifier
+
+render-did: Did -> String
+render-did value = case value of
+  DidText text -> text
+
+render-handle: Handle -> String
+render-handle value = case value of
+  HandleText text -> text
+
+
+render-identifier: AtIdentifier -> String
+render-identifier value = case value of
+  ByDid did -> render-did did
+  ByHandle h -> render-handle h
+
+did-end: Char -> Bool
+did-end c = is-ascii-alpha-numeric c || c == '.' || c == '_' || c == '-'
+
+did-char: Char -> Bool
+did-char c = did-end c || c == ':' || c == '%'
+
+did-body: List Char -> Bool
+did-body chars = case span is-ascii-lower chars of
+  (Nil, _) -> False
+  (_, Cons separator suffix) -> case last suffix of
+    Some final -> separator == ':' && did-end final && all did-char suffix
+    None -> False
+  (_, Nil) -> False
+
+parse-did: String -> Option Did
+parse-did text =
+  if string-byte-length text > 2048 then None else
+  let chars = unpack text in
+  if pack (take 4 chars) == "did:" && did-body (drop 4 chars)
+  then Some (DidText text) else None
+
+label-char: Char -> Bool
+label-char c = is-ascii-alpha-numeric c || c == '-'
+
+dot: Char -> Bool
+dot c = c == '.'
+
+label-ok: List Char -> Bool
+label-ok chars = case chars of
+  Nil -> False
+  Cons first rest -> case last chars of
+    None -> False
+    Some final -> is-ascii-alpha-numeric first && is-ascii-alpha-numeric final && length chars <= 63 && all label-char rest
+
+starts-alpha: List Char -> Bool
+starts-alpha chars = case chars of
+  Nil -> False
+  Cons first _ -> is-ascii-alpha first
+
+domain: Bool -> List Char -> List Char -> Bool
+domain seen label chars = case chars of
+  Nil -> seen && label-ok label && starts-alpha (reverse label)
+  Cons c rest -> if dot c then label-ok label && domain True Nil rest
+    else domain seen (Cons c label) rest
+
+parse-handle: String -> Option Handle
+parse-handle text =
+  if string-byte-length text <= 253 && domain False Nil (unpack text)
+  then Some (HandleText text) else None
+
+parse-identifier: String -> Option AtIdentifier
+parse-identifier text = case parse-handle text of
+  Some h -> Some (ByHandle h)
+  None -> case parse-did text of
+    Some did -> Some (ByDid did)
+    None -> None

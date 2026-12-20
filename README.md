@@ -11,6 +11,7 @@ mise run setup
 mise run build
 mise run run -- recordkey self
 mise run run -- tid 3jzfcijpj2z2a
+mise run run -- atidentifier did:web:example.com
 mise run check
 mise run test
 ```

@@ -5,7 +5,8 @@
 - [x] 1. Pin fixtures, inventory six categories and distinguish assertion failures from runner errors.
 - [ ] 1. Extend differential tests, enforce reasons for inapplicable cases and build isolated HTTP and WebSocket scenarios.
 - [x] 2. Validate and render record keys and TIDs.
-- [ ] 2. Add DIDs, handles, AT identifiers, NSIDs, AT URIs and repository paths.
+- [x] 2. Parse and render DIDs, handles and AT identifiers.
+- [ ] 2. Add NSIDs, AT URIs and repository paths.
 - [ ] 3. Validate the data model and compare canonical DAG-CBOR, CID and CAR bytes.
 - [ ] 4. Verify MST roots across mutations and test signed repository exchange in both directions.
 - [ ] 5. Add SQLite migrations, blob lifecycle, rollback and restart tests.

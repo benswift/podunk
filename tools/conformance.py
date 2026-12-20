@@ -4,7 +4,7 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path("vendor/interop")
-SUPPORTED = {"recordkey", "tid"}
+SUPPORTED = {"recordkey", "tid", "did", "handle", "atidentifier"}
 STATES = ["PASS", "FAIL", "UNSUPPORTED", "INAPPLICABLE", "ERROR"]
 
 

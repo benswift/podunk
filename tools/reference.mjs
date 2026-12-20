@@ -1,7 +1,24 @@
-import { isValidRecordKey } from '../.work/atproto/packages/syntax/src/recordkey.ts'
-import { isValidTid } from '../.work/atproto/packages/syntax/src/tid.ts'
 import { readFileSync } from 'node:fs'
+import { registerHooks } from 'node:module'
 
-const validators = { recordkey: isValidRecordKey, tid: isValidTid }
+// Upstream TypeScript uses .js specifiers for sibling source modules.
+registerHooks({
+  resolve(specifier, context, next) {
+    const local = specifier.startsWith('.') && specifier.endsWith('.js')
+    return next(local ? specifier.slice(0, -3) + '.ts' : specifier, context)
+  },
+})
+
+const validators = {}
+for (const [file, name] of Object.entries({
+  recordkey: 'RecordKey',
+  tid: 'Tid',
+  handle: 'Handle',
+  did: 'Did',
+  'at-identifier': 'AtIdentifier',
+})) {
+  const source = await import(`../.work/atproto/packages/syntax/src/${file}.ts`)
+  validators[name.toLowerCase()] = source['isValid' + name]
+}
 const cases = JSON.parse(readFileSync(0, 'utf8'))
 console.log(JSON.stringify(cases.map(([kind, text]) => validators[kind](text))))
