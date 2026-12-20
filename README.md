@@ -1,6 +1,6 @@
 # cinch-pds
 
-An independent single-account AT Protocol PDS in development. The executable validates identifiers and JSON, encodes and decodes canonical DAG-CBOR and computes CIDs. There is no network service yet.
+An independent single-account AT Protocol PDS in development. The executable validates identifiers and JSON, encodes and decodes canonical DAG-CBOR and computes CIDs. The loopback server currently supports only describeServer.
 
 On x86_64 Linux install Git, mise, pkg-config, OpenSSL 3 development headers and libraries, a C toolchain and Clang 21 (as clang on PATH). Setup fetches pinned Cinch and TypeScript sources. Allow time for the first compiler and standard library builds.
 
@@ -19,7 +19,7 @@ mise run test
 
 A valid identifier prints `valid:` followed by its original spelling. Rejection prints `invalid`. Both exit successfully. The cbor operation returns padded Base64. An unknown operation or wrong argument count exits 2.
 
-The default tests run offline after setup and the first build. Run `mise run conformance` to regenerate [the report](CONFORMANCE.md) and conformance.json. To update the CC0 snapshot from a clean vendor tree run `mise exec -- sh tools/update-interop.sh FULL_COMMIT_SHA` and review both diffs. The formatter covers Python tooling. Integration and smoke tasks exit 2 until implemented.
+The default tests run offline after setup and the first build. Run `mise run conformance` to regenerate [the report](CONFORMANCE.md) and conformance.json. To update the CC0 snapshot from a clean vendor tree run `mise exec -- sh tools/update-interop.sh FULL_COMMIT_SHA` and review both diffs. The formatter covers Python tooling. The smoke task exits 2 until an isolated two-account environment exists.
 
 See [roadmap](ROADMAP.md), [architecture](ARCHITECTURE.md), [Cinch notes](CINCH.md) and [spec coverage](docs/specs/README.md).
 
@@ -33,3 +33,9 @@ archive=$(.work/syntax tree-car '{}')
 ```
 
 The input maps MST keys to record CIDs. These archives contain tree nodes only.
+
+## Loopback HTTP
+
+Run `mise run serve` to listen on an ephemeral loopback port. Append `/xrpc/com.atproto.server.describeServer` to the printed URL. The [endpoint matrix](docs/specs/endpoints.md) records coverage.
+
+Run `mise run setup:integration` once, then `mise run test:integration` to launch both the official TypeScript app and the Cinch server. To test an existing local instance pass its loopback base URL as an argument to the integration task. No account or public identity is created.

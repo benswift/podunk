@@ -48,13 +48,14 @@ depends = ["test:unit", "test:property", "test:differential"]
 run = "mise run conformance"
 
 [tasks."test:integration"]
-run = "echo 'UNSUPPORTED - no HTTP server yet' >&2; exit 2"
+depends = ["server-build"]
+run = "LOG_ENABLED=false uv run --no-project python -B tools/integration.py"
 
 [tasks."test:smoke"]
 run = "echo 'UNSUPPORTED - isolated two-account environment required' >&2; exit 2"
 
 [tasks.clean]
-run = "rm -rf src/build probes/build .work/verify .work/verify.ll* .work/ecdsa.o .work/syntax .work/syntax.ll*"
+run = "rm -rf .work/server .work/server.ll* src/build probes/build .work/verify .work/verify.ll* .work/ecdsa.o .work/syntax .work/syntax.ll*"
 
 [tasks."test:interop"]
 depends = ["conformance"]
@@ -66,3 +67,15 @@ run = "sh tools/probes.sh"
 run = "sh tools/build-verify.sh"
 sources = ["src/verify.cinch", "native/ecdsa.c", "tools/build-verify.sh"]
 outputs = [".work/verify"]
+
+[tasks.server-build]
+run = "cinch build src/server.cinch -o .work/server"
+sources = ["src/server.cinch", "src/syntax.cinch", "tools/setup.sh"]
+outputs = [".work/server"]
+
+[tasks.serve]
+depends = ["server-build"]
+run = ".work/server"
+
+[tasks."setup:integration"]
+run = ["npm ci --prefix tools/pds --ignore-scripts --no-audit --no-fund", "npm rebuild --prefix tools/pds better-sqlite3"]

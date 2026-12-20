@@ -2,9 +2,9 @@
 
 - [x] 0. Build and run native Cinch on Linux x86_64 with mise.
 - [x] 0. Run JSON, in-memory HTTP and SQLite rollback probes.
-- [ ] 0. Probe network IO, binary codecs, concurrency, proofs and ARM Linux/macOS.
+- [ ] 0. Probe concurrency, resource management, cross-compilation and ARM Linux/macOS.
 - [x] 1. Pin fixtures, inventory six categories and distinguish assertion failures from runner errors.
-- [ ] 1. Extend differential tests, enforce reasons for inapplicable cases and build isolated HTTP and WebSocket scenarios.
+- [ ] 1. Extend differential tests and add WebSocket and account workflows.
 - [x] 2. Validate and render record keys and TIDs.
 - [x] 2. Parse and render DIDs, handles and AT identifiers.
 - [x] 2. Parse repository paths and strict public AT URIs without fragments.
@@ -20,6 +20,7 @@
 - [x] 4. Verify compact P-256 and secp256k1 signatures via OpenSSL.
 - [ ] 4. Verify MST roots across mutations and test signed repository exchange in both directions.
 - [ ] 5. Add SQLite migrations, blob lifecycle, rollback and restart tests.
+- [x] 6. Exercise describeServer and XRPC errors over loopback against Cinch and the official PDS.
 - [ ] 6. Generate Lexicon bindings and track XRPC endpoint compatibility.
 - [ ] 7. Exercise local account, session, OAuth and write workflows against both servers.
 - [ ] 8. Verify identity resolution, subscriptions, relay sync, proxying and migration in isolation.

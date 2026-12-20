@@ -47,3 +47,7 @@ The first decoder counted depth upwards. The checker could not prove termination
 ## OpenSSL 3
 
 The verifier follows Effect.Watch's non-inlined buffer retention idiom around bytes-data. The C call only borrows addresses. OpenSSL owns the imported public key and the ECDSA signature owns its components after ECDSA_SIG_set0 succeeds. The wrapper frees resources on every return path. The native link step uses pkg-config to find libcrypto. Ubuntu's static archive also needs jitterentropy and compression libraries. The shared library linked successfully without those additional build inputs.
+
+## HTTP
+
+Effect.Net can bind to 127.0.0.1 port zero and report the actual socket address. The checker rejected discarding net-listener-close's Result with a wildcard binding. The listener entry point now checks the close result. Effect.Http.Server's default listener processes connections sequentially. A slow client can occupy the only handler. Establish connection limits, timeouts and cancellation before allowing external access.

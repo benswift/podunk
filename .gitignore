@@ -2,3 +2,4 @@
 src/build/
 probes/build/
 tools/reference/node_modules/
+tools/pds/node_modules/

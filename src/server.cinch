@@ -1,0 +1,51 @@
+import syntax
+import data/string
+import data/list
+import data/option
+import data/result
+import data/json
+import text/json (print-json)
+import text/http
+import effect/net
+import effect/http/server
+
+reply: Nat -> Json -> HttpWireResponse
+reply code value = http-response-bytes code "application/json" (string-to-bytes (print-json value))
+
+problem: Nat -> String -> String -> HttpWireResponse
+problem code name message =
+  reply code (JObj "error" (JStr name) (JObj "message" (JStr message) JObjEnd))
+
+dispatch: Did -> HttpWireRequest -> HttpWireResponse
+dispatch service request =
+  if req-path request /= "/xrpc/com.atproto.server.describeServer" then
+    problem 400 "InvalidRequest" "Unknown method"
+  else if req-method request /= "GET" then
+    problem 400 "InvalidRequest" "Expected GET"
+  else reply 200 (JObj "did" (JStr (render-did service)) (JObj "availableUserDomains" JArrEnd JObjEnd))
+
+#[diverges]
+serve: Listener -> String -> [IO] Int
+serve listener address =
+  let port = pack (drop 10 (unpack address)) in
+  case parse-did (string-concat "did:web:localhost%3A" port) of
+    None -> 2
+    Some did -> do
+      ioWrite (string-to-bytes (string-concat-all ["http://", address, "\n"]))
+      result <- http-serve-listener listener (http-handler-pure (dispatch did))
+      case result of
+        Ok _ -> 0
+        Err _ -> 1
+
+#[diverges]
+main: [IO] Int
+main = case net-listen "127.0.0.1" 0 of
+  Err _ -> 1
+  Ok listener -> do
+    status <- case net-listener-addr listener of
+      Err _ -> 1
+      Ok address -> serve listener address
+    closed <- net-listener-close listener
+    case closed of
+      Ok _ -> status
+      Err _ -> 1
