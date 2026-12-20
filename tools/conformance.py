@@ -189,17 +189,62 @@ def report() -> int:
             + " | ".join(str(counts[s]) for s in STATES)
             + " |"
         )
-    discrepancy = "syntax/nsid_syntax_valid.txt line 4 marks a 283-character authority as valid. The [NSID specification](https://atproto.com/specs/nsid) limits it to 253. Cinch rejects it. The pinned TypeScript validator accepts it. The upstream result remains FAIL."
-    rows += ["", discrepancy, ""]
-    Path("CONFORMANCE.md").write_text("\n".join(rows))
-    Path("conformance.json").write_text(
-        json.dumps(
-            {"revision": revision, "files": files, "discrepancies": [discrepancy]},
-            indent=2,
+    print(rows[-1])
+    reasons: dict[str, str] = {}
+    issues = []
+    for name, cases in files.items():
+        for position, status in cases.items():
+            case_id = f"{name}:{position}"
+            if status not in STATES:
+                raise ValueError(f"Unknown status at {case_id}")
+            if status == "INAPPLICABLE" and not reasons.get(case_id, "").strip():
+                raise ValueError(f"Missing reason for {case_id}")
+            if status in {"FAIL", "ERROR", "INAPPLICABLE"}:
+                issues.append(
+                    f"- {status} `{case_id}` {reasons.get(case_id, '')}".rstrip()
+                )
+    if issues:
+        rows += ["", "## Cases requiring review", "", *issues]
+    discrepancies = []
+    nsids = (ROOT / "syntax/nsid_syntax_valid.txt").read_text().splitlines()
+    for line in files.get("syntax/nsid_syntax_valid.txt", {}):
+        value = nsids[line - 1]
+        authority = value.rsplit(".", 1)[0]
+        if len(authority) > 253:
+            discrepancies.append(
+                f"NSID valid line {line} has a {len(authority)}-character authority. The [NSID specification](https://atproto.com/specs/nsid) limits it to 253. The pinned TypeScript validator checks total and label lengths only."
+            )
+    if discrepancies:
+        rows += ["", "## Specification discrepancies", "", *discrepancies]
+    rows += [
+        "",
+        "## Coverage by fixture",
+        "",
+        "| File | Total | " + " | ".join(STATES) + " |",
+        "|---|" + "---:|" * 6,
+    ]
+    for name, cases in files.items():
+        summary = Counter(cases.values())
+        rows.append(
+            f"| [{name}](vendor/interop/{name}) | {len(cases)} | "
+            + " | ".join(str(summary[s]) for s in STATES)
+            + " |"
         )
-        + "\n"
-    )
-    print(rows[-4])
+    rows += [
+        "",
+        "The totals cover the pinned fixture suite. [Reference comparisons](docs/specs/README.md) and [HTTP scenarios](docs/specs/endpoints.md) run separately.",
+        "",
+    ]
+    Path("CONFORMANCE.md").write_text("\n".join(rows))
+    manifest = {
+        "source": "bluesky-social/atproto-interop-tests",
+        "revision": revision,
+        "totals": {s: counts[s] for s in STATES},
+        "files": files,
+        "inapplicable_reasons": reasons,
+        "discrepancies": discrepancies,
+    }
+    Path("conformance.json").write_text(json.dumps(manifest, indent=2) + "\n")
     return int(bool(counts["FAIL"] or counts["ERROR"]))
 
 

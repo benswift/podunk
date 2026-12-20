@@ -1,5 +1,13 @@
 {
+  "source": "bluesky-social/atproto-interop-tests",
   "revision": "056e5741bb330757205d6b16db5266fffcae937b",
+  "totals": {
+    "PASS": 584,
+    "FAIL": 1,
+    "UNSUPPORTED": 230,
+    "INAPPLICABLE": 0,
+    "ERROR": 0
+  },
   "files": {
     "crypto/signature-fixtures.json": {
       "0": "PASS",
@@ -893,7 +901,8 @@
       "13": "UNSUPPORTED"
     }
   },
+  "inapplicable_reasons": {},
   "discrepancies": [
-    "syntax/nsid_syntax_valid.txt line 4 marks a 283-character authority as valid. The [NSID specification](https://atproto.com/specs/nsid) limits it to 253. Cinch rejects it. The pinned TypeScript validator accepts it. The upstream result remains FAIL."
+    "NSID valid line 4 has a 283-character authority. The [NSID specification](https://atproto.com/specs/nsid) limits it to 253. The pinned TypeScript validator checks total and label lengths only."
   ]
 }
