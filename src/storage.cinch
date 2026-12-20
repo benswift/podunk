@@ -1,0 +1,51 @@
+import data/bytes
+import data/machine
+import data/nat
+import data/string
+import data/list
+import data/option
+import syntax
+
+export authorised, load-head, save-head, revision-now
+
+foreign import ccall "pds_store" store-raw: I64 -> I64 -> I64 -> I64 -> [IO] I64
+foreign import ccall "pds_read" read-raw: I64 -> I64 -> [IO] I64
+foreign import ccall "pds_clock" micros: I64 -> [IO] I64
+foreign import ccall "pds_authorised" check-token: I64 -> I64 -> [IO] I64
+
+#[inline(never)]
+retain: Bytes -> I64 -> I64
+retain bytes result = let _ = bytes-len bytes in result
+
+authorised: String -> [IO] Bool
+authorised text = do
+  let bytes = string-to-bytes text
+  status <- retain bytes (check-token (bytes-data bytes) (bytes-len-i64 bytes))
+  status == 1
+
+save-head: Bytes -> Bytes -> [IO] I64
+save-head old new = retain old (retain new (store-raw (bytes-data old) (bytes-len-i64 old) (bytes-data new) (bytes-len-i64 new)))
+
+load-head: I64 -> [IO] Option Bytes
+load-head ignored = do
+  size <- read-raw 0 0
+  case checked-nat-from-i64 size of
+    None -> None
+    Some n -> do
+      let out = bytes-new n
+      count <- retain out (read-raw (bytes-data out) size)
+      if count == size then Some out else None
+
+digits: Nat -> Nat -> List Char -> List Char
+digits n left acc =
+  if left == 0 then acc else
+  case drop (nat-rem n 32) (unpack "234567abcdefghijklmnopqrstuvwxyz") of
+    Nil -> Nil
+    Cons c _ -> digits (nat-div n 32) (left - 1) (Cons c acc)
+
+revision-now: I64 -> [IO] Option Tid
+revision-now ignored = do
+  now <- micros 0
+  case checked-nat-from-i64 now of
+    None -> None
+    Some n -> parse-tid (pack (digits (n * 1024) 13 Nil))

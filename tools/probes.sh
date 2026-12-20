@@ -15,3 +15,14 @@ clang -Wall -Wextra -Werror -I"${SQLITE_INCLUDE:-/usr/include}" -c probes/sqlite
 cinch build probes/sqlite.cinch --native-object .work/sqlite.o \
     --native-object "${SQLITE_ARCHIVE:-$(clang -print-file-name=libsqlite3.a)}" -o .work/sqlite-test
 .work/sqlite-test
+clang -Wall -Wextra -Werror -I"${SQLITE_INCLUDE:-/usr/include}" \
+    -I"$(pkg-config --variable=includedir libcrypto)" probes/storage.c native/storage.c \
+    "${SQLITE_ARCHIVE:-$(clang -print-file-name=libsqlite3.a)}" \
+    -L"$(pkg-config --variable=libdir libcrypto)" -lcrypto -lm -o .work/storage-test
+(
+    probe="$PWD/.work/storage-test"
+    dir=$(mktemp -d)
+    trap 'rm -f "$dir/repo.sqlite"; rmdir "$dir"' EXIT
+    cd "$dir"
+    "$probe"
+)
