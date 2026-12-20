@@ -24,3 +24,12 @@ The default tests run offline after setup and the first build. Run `mise run con
 See [roadmap](ROADMAP.md), [architecture](ARCHITECTURE.md), [Cinch notes](CINCH.md) and [spec coverage](docs/specs/README.md).
 
 `mise run probes` exercises the standard library and SQLite FFI separately from the identifier suite. See [Cinch notes](CINCH.md) for dependencies. The suite reports an upstream NSID disagreement, so the raw conformance task exits nonzero.
+
+To exercise the tree builder and restore its node archive, run the following after building.
+
+```sh
+archive=$(.work/syntax tree-car '{}')
+.work/syntax restore "$archive"
+```
+
+The input maps MST keys to record CIDs. These archives contain tree nodes only.

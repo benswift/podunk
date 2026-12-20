@@ -76,11 +76,18 @@ reference_archives = json.loads(
         timeout=30,
     )
 )
-for root, archive, other in zip(roots, archives, reference_archives, strict=True):
+for records, root, archive, other in zip(
+    maps, roots, archives, reference_archives, strict=True
+):
     for payload in (archive, other):
+        recovered = json.loads(
+            subprocess.check_output([".work/syntax", "restore", payload], timeout=5)
+        )
+        if records != recovered:
+            raise SystemExit(f"record mismatch after restoring {root}")
         restored = subprocess.check_output(
             [".work/syntax", "car-root", payload], timeout=5
         ).decode()
         if restored != root:
             raise SystemExit(f"CAR root {restored} != {root}")
-print(len(maps), "CAR block sets and TypeScript tree traversals passed")
+print(len(maps), "CAR block sets and bidirectional tree traversals passed")

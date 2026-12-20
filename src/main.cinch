@@ -1,3 +1,4 @@
+import restore
 import car
 import tree
 import mst
@@ -56,6 +57,13 @@ validate kind text =
         None -> None
       None -> None
     None -> None
+  else if kind == "restore" then case base64-decode text of
+    Err _ -> Some "invalid"
+    Ok bytes -> case read-car bytes of
+      None -> Some "invalid"
+      Some (cid, blocks) -> case restore-tree cid blocks of
+        Some doc -> Some (print-json (document-json doc))
+        None -> Some "invalid"
   else if kind == "car-root" then case base64-decode text of
     Err _ -> Some "invalid"
     Ok bytes -> case read-car bytes of

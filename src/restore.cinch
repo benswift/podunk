@@ -1,0 +1,84 @@
+import content
+import model
+import tree
+import decode
+import data/string
+import data/bytes
+import data/json
+import data/list
+import data/nat
+import data/option
+
+export restore-tree
+
+data Walk
+  | Remaining: List Block -> Json -> Walk
+
+extract: String -> List Block -> Option (Block, List Block)
+extract target blocks = case blocks of
+  Nil -> None
+  Cons first rest ->
+    if render-cid (block-cid first) == target then Some (first, rest)
+    else case extract target rest of
+      None -> None
+      Some (block, others) -> Some (block, Cons first others)
+
+link-target: Json -> Option String
+link-target value = case value of
+  JObj "$link" (JStr text) JObjEnd -> Some text
+  _ -> None
+
+greater: String -> Json -> Bool
+greater name records = case records of
+  JObj previous _ _ -> previous < name
+  JObjEnd -> True
+  _ -> False
+
+expand-key: String -> Int -> String -> Option String
+expand-key previous shared encoded =
+  if shared < 0 || shared > length (unpack previous) then None else
+  case binary encoded of
+    None -> None
+    Some suffix -> case string-from-bytes suffix of
+      None -> None
+      Some text -> Some (string-concat (pack (take (nat-from-int shared) (unpack previous))) text)
+
+visit: Nat -> Json -> Walk -> Option Walk
+visit depth link state = case link of
+  JNull -> Some state
+  _ -> if depth == 0 then None else case link-target link of
+    None -> None
+    Some target -> case state of
+      Remaining blocks records -> case extract target blocks of
+        None -> None
+        Some (block, rest) -> case decode-document (block-bytes block) of
+          None -> None
+          Some doc -> case document-json doc of
+            JObj "e" entries (JObj "l" left JObjEnd) -> case visit (depth - 1) left (Remaining rest records) of
+              None -> None
+              Some next -> walk-entries (depth - 1) "" entries next
+            _ -> None
+
+walk-entries: Nat -> String -> Json -> Walk -> Option Walk
+walk-entries depth previous entries state = case entries of
+  JArrEnd -> Some state
+  JArr (JObj "k" (JObj "$bytes" (JStr suffix) JObjEnd) (JObj "p" (JNum shared) (JObj "t" right (JObj "v" value JObjEnd)))) rest ->
+    case (expand-key previous shared suffix, link-target value, state) of
+      (Some name, Some cid, Remaining blocks records) ->
+        if not (greater name records) then None else
+        case visit depth right (Remaining blocks (JObj name (JStr cid) records)) of
+          None -> None
+          Some next -> walk-entries depth name rest next
+      _ -> None
+  _ -> None
+
+restore-tree: Cid -> List Block -> Option Document
+restore-tree root blocks =
+  let link = JObj "$link" (JStr (render-cid root)) JObjEnd in
+  case visit 129 link (Remaining blocks JObjEnd) of
+    Some (Remaining Nil records) -> case check-document records of
+      None -> None
+      Some doc -> case tree-root doc of
+        None -> None
+        Some rebuilt -> if render-cid rebuilt == render-cid root then Some doc else None
+    _ -> None

@@ -110,3 +110,10 @@ class Content(unittest.TestCase):
                 self.assertEqual(
                     invoke("car-root", base64.b64encode(damaged).decode()), b"invalid"
                 )
+
+    def test_tree_requires_more_than_valid_hashes(self) -> None:
+        empty = base64.b64decode(invoke("tree-car", "{}"))
+        duplicate = empty + empty[empty[0] + 1 :]
+        encoded = base64.b64encode(duplicate).decode()
+        self.assertEqual(invoke("car-root", encoded), invoke("root", "{}"))
+        self.assertEqual(invoke("restore", encoded), b"invalid")

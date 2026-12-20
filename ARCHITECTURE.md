@@ -27,3 +27,5 @@ The test interface accepts the MST key grammar used by the official fixtures. Th
 ## Block storage and CAR
 
 A Block seals a copy of a payload with its computed CID. Accessors return copies of mutable buffers. The CAR writer emits a canonical v1 header and length-prefixed sections. The reader currently requires one root present in the archive, a canonical header and correct hashes for every section. It accepts raw and DAG-CBOR sections. Hash verification alone does not validate node structure, reachability or commit signatures.
+
+Tree restoration consumes blocks once, checks prefix lengths and strictly ascending keys during traversal, and rejects unconsumed nodes. Rebuilding the map must reproduce the original root. The current importer expects a complete archive of MST nodes only. It does not accept record payloads or a signed commit as the archive root.
