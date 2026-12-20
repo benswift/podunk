@@ -12,7 +12,8 @@
 - [x] 3. Parse and generate canonical raw and DAG-CBOR content addresses from supplied bytes.
 - [x] 3. Check the upstream data-model cases and compare encoded CBOR and CIDs with TypeScript.
 - [x] 3. Decode canonical CBOR and test invalid lengths, map order and signed integer edges.
-- [ ] 3. Harden JSON limits, handle CAR files and test general CID syntax.
+- [x] 3. Exchange single-root CAR v1 tree archives with TypeScript.
+- [ ] 3. Harden JSON limits, handle sync archive profiles and test general CID syntax.
 - [x] 4. Check key heights and shared byte prefixes against all MST utility fixtures.
 - [x] 4. Compare tree roots from reordered key maps with the TypeScript MST implementation.
 - [ ] 4. Verify MST roots across mutations and test signed repository exchange in both directions.

@@ -1,3 +1,4 @@
+import car
 import tree
 import mst
 import text/show (nat-to-string)
@@ -48,6 +49,18 @@ validate kind text =
       None -> None
     None -> None
   else if kind == "height" then Some (nat-to-string (key-height (string-to-bytes text)))
+  else if kind == "tree-car" then case parse-document text of
+    Some doc -> case tree-blocks doc of
+      Some (root, children) -> case write-car root children of
+        Some bytes -> Some (base64-encode bytes)
+        None -> None
+      None -> None
+    None -> None
+  else if kind == "car-root" then case base64-decode text of
+    Err _ -> Some "invalid"
+    Ok bytes -> case read-car bytes of
+      None -> Some "invalid"
+      Some (cid, _) -> Some (render-cid cid)
   else if kind == "root" then case parse-document text of
     Some doc -> case tree-root doc of
       Some cid -> Some (render-cid cid)

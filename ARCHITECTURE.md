@@ -23,3 +23,7 @@ The binary reader requires a complete top-level document. It bounds-checks decla
 The initial tree builder sorts a complete key-to-CID map and partitions it at the maximum key height. Pivots stay at that layer. Each intervening span becomes a child exactly one level down, including intermediate nodes without pivots. Prefix compression resets at each node. The same canonical encoder and CID functions used for records serialise nodes.
 
 The test interface accepts the MST key grammar used by the official fixtures. The repository write boundary must additionally parse collection and record key. A complete rebuild provides a simple reference for incremental edits.
+
+## Block storage and CAR
+
+A Block seals a copy of a payload with its computed CID. Accessors return copies of mutable buffers. The CAR writer emits a canonical v1 header and length-prefixed sections. The reader currently requires one root present in the archive, a canonical header and correct hashes for every section. It accepts raw and DAG-CBOR sections. Hash verification alone does not validate node structure, reachability or commit signatures.

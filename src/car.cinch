@@ -1,0 +1,96 @@
+import content
+import model
+import cbor
+import decode
+import data/json
+import data/nat
+import data/bytes
+import data/bytes/build
+import data/list
+import data/option
+import data/result
+import data/machine
+import text/binary
+
+export write-car, read-car
+
+frame: Bytes -> Option Bytes
+frame bytes = case checked-nat-to-i64 (bytes-len bytes) of
+  None -> None
+  Some size -> Some (bytes-concat [binary-uvarint (wrapping-i64-to-u64 size), bytes])
+
+sections: List Block -> List Bytes -> Option Bytes
+sections blocks acc = case blocks of
+  Nil -> Some (bytes-concat (reverse acc))
+  Cons block rest ->
+    let bytes = bytes-concat [cid-bytes (block-cid block), block-bytes block] in
+    case frame bytes of
+      None -> None
+      Some chunk -> sections rest (Cons chunk acc)
+
+write-car: Block -> List Block -> Option Bytes
+write-car root children =
+  let link = JObj "$link" (JStr (render-cid (block-cid root))) JObjEnd in
+  let header = JObj "roots" (JArr link JArrEnd) (JObj "version" (JNum 1) JObjEnd) in
+  case check-document header of
+    None -> None
+    Some doc -> case encode-document doc of
+      None -> None
+      Some bytes -> case frame bytes of
+        None -> None
+        Some chunk -> sections (Cons root children) [chunk]
+
+read-frame: Bytes -> Nat -> Option (Bytes, Nat)
+read-frame input pos = case binary-read-uvarint input pos of
+  Err _ -> None
+  Ok (size, width) -> case checked-u64-to-i64 size of
+    None -> None
+    Some raw -> case checked-nat-from-i64 raw of
+      None -> None
+      Some n ->
+        let start = pos + width in
+        if n == 0 || bytes-len (binary-uvarint size) /= width then None else
+        case slice input start n of
+          None -> None
+          Some bytes -> Some (bytes, start + n)
+
+read-block: Bytes -> Option Block
+read-block section =
+  if bytes-len section < 36 then None else
+  case slice section 0 36 of
+    None -> None
+    Some prefix -> case parse-binary-cid prefix of
+      None -> None
+      Some cid -> case slice section 36 (bytes-len section - 36) of
+        None -> None
+        Some payload -> case seal (cid-codec cid) payload of
+          None -> None
+          Some block -> if render-cid cid == render-cid (block-cid block) then Some block else None
+
+read-sections: Bytes -> Nat -> List Block -> Option (List Block)
+read-sections input pos acc =
+  if pos == bytes-len input then Some (reverse acc)
+  else if pos < bytes-len input then case read-frame input pos of
+    None -> None
+    Some (bytes, next) -> if next <= pos || next > bytes-len input then None else case read-block bytes of
+      None -> None
+      Some block -> read-sections input next (Cons block acc)
+  else None
+
+contains: Cid -> List Block -> Bool
+contains root blocks = case blocks of
+  Nil -> False
+  Cons block rest -> render-cid root == render-cid (block-cid block) || contains root rest
+
+read-car: Bytes -> Option (Cid, List Block)
+read-car input = case read-frame input 0 of
+  None -> None
+  Some (header, next) -> case decode-document header of
+    None -> None
+    Some doc -> case document-json doc of
+      JObj "roots" (JArr (JObj "$link" (JStr text) JObjEnd) JArrEnd) (JObj "version" (JNum 1) JObjEnd) -> case parse-cid text of
+        None -> None
+        Some root -> case read-sections input next Nil of
+          None -> None
+          Some blocks -> if contains root blocks then Some (root, blocks) else None
+      _ -> None

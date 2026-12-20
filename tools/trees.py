@@ -62,3 +62,25 @@ for records, root, official in zip(maps, roots, expected_roots, strict=True):
         if actual != root:
             raise SystemExit(f"{order}: {actual} != {root}")
 print(len(maps) * 2, "MST root comparisons passed")
+
+archives = [
+    subprocess.check_output(
+        [".work/syntax", "tree-car", json.dumps(records)], timeout=5
+    ).decode()
+    for records in maps
+]
+reference_archives = json.loads(
+    subprocess.check_output(
+        ["node", "tools/reference/archive.mjs"],
+        input=json.dumps(list(zip(maps, archives, strict=True))).encode(),
+        timeout=30,
+    )
+)
+for root, archive, other in zip(roots, archives, reference_archives, strict=True):
+    for payload in (archive, other):
+        restored = subprocess.check_output(
+            [".work/syntax", "car-root", payload], timeout=5
+        ).decode()
+        if restored != root:
+            raise SystemExit(f"CAR root {restored} != {root}")
+print(len(maps), "CAR block sets and TypeScript tree traversals passed")

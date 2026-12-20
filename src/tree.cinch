@@ -12,7 +12,7 @@ import data/ordering
 import data/option
 import text/base64/encoding (base64-encode-text, base64-raw-standard-encoding)
 
-export tree-root
+export tree-root, tree-blocks
 
 data Leaf
   | LeafAt: String -> Nat -> Cid -> Leaf
@@ -48,34 +48,36 @@ entry previous name cid right =
       let key = JObj "$bytes" (JStr text) JObjEnd in
       Some (JObj "p" (JNum (nat-to-int shared)) (JObj "k" key (JObj "v" (as-link cid) (JObj "t" right JObjEnd))))
 
-node: Nat -> List Leaf -> Option Cid
+node: Nat -> List Leaf -> Option (Block, List Block)
 node height leaves = case assemble height "" (partition-level height Nil leaves) of
   None -> None
-  Some (left, entries) -> case check-document (JObj "l" left (JObj "e" entries JObjEnd)) of
+  Some (left, entries, descendants) -> case check-document (JObj "l" left (JObj "e" entries JObjEnd)) of
     None -> None
     Some doc -> case encode-document doc of
       None -> None
-      Some bytes -> identify DagCbor bytes
+      Some bytes -> case seal DagCbor bytes of
+        None -> None
+        Some block -> Some (block, descendants)
 
-child: Nat -> List Leaf -> Option Json
+child: Nat -> List Leaf -> Option (Json, List Block)
 child height leaves = case leaves of
-  Nil -> Some JNull
+  Nil -> Some (JNull, Nil)
   Cons _ _ -> if height == 0 then None else case node (height - 1) leaves of
     None -> None
-    Some cid -> Some (as-link cid)
+    Some (root, children) -> Some (as-link (block-cid root), Cons root children)
 
-assemble: Nat -> String -> Layer -> Option (Json, Json)
+assemble: Nat -> String -> Layer -> Option (Json, Json, List Block)
 assemble height previous layer = case layer of
   Final lower -> case child height lower of
     None -> None
-    Some left -> Some (left, JArrEnd)
+    Some (left, blocks) -> Some (left, JArrEnd, blocks)
   Pivot lower (LeafAt name level cid) rest -> case child height lower of
     None -> None
-    Some left -> case assemble height name rest of
+    Some (left, before) -> case assemble height name rest of
       None -> None
-      Some (right, entries) -> case entry previous name cid right of
+      Some (right, entries, after) -> case entry previous name cid right of
         None -> None
-        Some item -> Some (left, JArr item entries)
+        Some item -> Some (left, JArr item entries, concat [before, after])
 
 key-part: List Char -> Bool
 key-part chars = case chars of
@@ -95,7 +97,7 @@ valid-key name = if string-byte-length name > 1024 then False else
     _ -> False
 
 -- Generic byte-order tree input for interop. Repository keys require parse-path.
-collect: Json -> Nat -> List Leaf -> Option Cid
+collect: Json -> Nat -> List Leaf -> Option (Block, List Block)
 collect value highest leaves = case value of
   JObjEnd -> node highest (sort-by compare-leaves leaves)
   JObj name (JStr text) rest -> case parse-cid text of
@@ -108,4 +110,9 @@ collect value highest leaves = case value of
   _ -> None
 
 tree-root: Document -> Option Cid
-tree-root doc = collect (document-json doc) 0 Nil
+tree-root doc = case tree-blocks doc of
+  None -> None
+  Some (root, _) -> Some (block-cid root)
+
+tree-blocks: Document -> Option (Block, List Block)
+tree-blocks doc = collect (document-json doc) 0 Nil

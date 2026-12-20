@@ -95,3 +95,18 @@ class Content(unittest.TestCase):
             )
         for n in [-(2**63) - 1, 2**63]:
             self.assertEqual(invoke("model", json.dumps({"n": n})), b"invalid")
+
+    def test_corrupt_archive(self) -> None:
+        archive = base64.b64decode(invoke("tree-car", "{}"), validate=True)
+        for damaged in [
+            archive[:-1],
+            archive + b"\x00",
+            archive[:-1] + bytes([archive[-1] ^ 1]),
+            b"\x80" * 12,
+            bytes([archive[0] | 128, 0]) + archive[1:],
+            archive[: archive[0] + 1],
+        ]:
+            with self.subTest(damaged=damaged):
+                self.assertEqual(
+                    invoke("car-root", base64.b64encode(damaged).decode()), b"invalid"
+                )

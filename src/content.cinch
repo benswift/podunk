@@ -1,3 +1,4 @@
+import data/bytes/build (bytes-clone)
 import data/bytes
 import data/string
 import data/char
@@ -7,6 +8,7 @@ import data/result
 import text/base32
 
 export Cid, Codec (..), parse-cid, render-cid, identify, cid-bytes, cid-codec
+export parse-binary-cid, Block, seal, block-bytes, block-cid
 
 data Codec
   | Raw: Codec
@@ -61,3 +63,24 @@ identify codec block =
     let copied = bytes-copy-range bytes digest 4 0 32 in
     Some (ContentId codec bytes)
   else None
+
+parse-binary-cid: Bytes -> Option Cid
+parse-binary-cid input = if bytes-len input == 36 then decode-cid (bytes-clone input) else None
+
+data Block
+  | Sealed: Cid -> Bytes -> Block
+
+seal: Codec -> Bytes -> Option Block
+seal codec input =
+  let bytes = bytes-clone input in
+  case identify codec bytes of
+    None -> None
+    Some cid -> Some (Sealed cid bytes)
+
+block-bytes: Block -> Bytes
+block-bytes block = case block of
+  Sealed _ bytes -> bytes-clone bytes
+
+block-cid: Block -> Cid
+block-cid block = case block of
+  Sealed cid _ -> cid

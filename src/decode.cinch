@@ -11,7 +11,7 @@ import text/base64/encoding (base64-raw-standard-encoding, base64-encode-text)
 import data/list
 import data/char
 
-export decode-document
+export decode-document, slice
 
 slice: Bytes -> Nat -> Nat -> Option Bytes
 slice input start size =
