@@ -11,3 +11,7 @@ Commit blocks, repository head and sequenced events in one SQLite transaction. P
 ## Repository paths
 
 The path module pairs an NSID with a record key. The URI sum type distinguishes a repository, a collection and a specific record. A record target therefore carries both path components. Rendering preserves case. Canonicalisation for identity comparison still needs a separate API.
+
+## JSON boundary
+
+Text.Json parses data into a typed tree. The model module checks object shape, special fields, integer bounds, links and blob references before constructing a Document. A Document has passed data-model checks only. Record and Lexicon validation are separate concerns. Text.Json represents fractional spellings as F64, so extreme inputs can round before the integer test. Bound depth and input size and review numeric token handling before exposing this parser to a network.

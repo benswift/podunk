@@ -1,3 +1,4 @@
+import model
 import content
 import text/base64 (base64-decode)
 import path
@@ -20,6 +21,7 @@ block-id codec text = case base64-decode text of
     Some cid -> Some (render-cid cid)
     None -> None
 
+#[diverges]
 validate: String -> String -> Option String
 validate kind text =
   if kind == "recordkey" then Some (answer render-key (parse-key text))
@@ -29,12 +31,16 @@ validate kind text =
   else if kind == "nsid" then Some (answer render-nsid (parse-nsid text))
   else if kind == "aturi" then Some (answer render-uri (parse-uri text))
   else if kind == "path" then Some (answer render-path (parse-path text))
+  else if kind == "model" then case parse-document text of
+    Some _ -> Some "valid"
+    None -> Some "invalid"
   else if kind == "link" then Some (answer render-cid (parse-cid text))
   else if kind == "raw-id" then block-id Raw text
   else if kind == "cbor-id" then block-id DagCbor text
   else if kind == "atidentifier" then Some (answer render-identifier (parse-identifier text))
   else None
 
+#[diverges]
 main: [IO] Int
 main = case process-args of
   Ok (Cons kind (Cons text Nil)) -> case validate kind text of

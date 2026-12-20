@@ -25,25 +25,25 @@
       "2": "UNSUPPORTED"
     },
     "data-model/data-model-invalid.json": {
-      "0": "UNSUPPORTED",
-      "1": "UNSUPPORTED",
-      "2": "UNSUPPORTED",
-      "3": "UNSUPPORTED",
-      "4": "UNSUPPORTED",
-      "5": "UNSUPPORTED",
-      "6": "UNSUPPORTED",
-      "7": "UNSUPPORTED",
-      "8": "UNSUPPORTED",
-      "9": "UNSUPPORTED",
-      "10": "UNSUPPORTED",
-      "11": "UNSUPPORTED"
+      "0": "PASS",
+      "1": "PASS",
+      "2": "PASS",
+      "3": "PASS",
+      "4": "PASS",
+      "5": "PASS",
+      "6": "PASS",
+      "7": "PASS",
+      "8": "PASS",
+      "9": "PASS",
+      "10": "PASS",
+      "11": "PASS"
     },
     "data-model/data-model-valid.json": {
-      "0": "UNSUPPORTED",
-      "1": "UNSUPPORTED",
-      "2": "UNSUPPORTED",
-      "3": "UNSUPPORTED",
-      "4": "UNSUPPORTED"
+      "0": "PASS",
+      "1": "PASS",
+      "2": "PASS",
+      "3": "PASS",
+      "4": "PASS"
     },
     "firehose/commit-proof-fixtures.json": {
       "0": "UNSUPPORTED",

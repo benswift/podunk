@@ -13,6 +13,7 @@ SUPPORTED = {
     "atidentifier",
     "aturi",
     "path",
+    "model",
 }
 STATES = ["PASS", "FAIL", "UNSUPPORTED", "INAPPLICABLE", "ERROR"]
 
@@ -29,10 +30,11 @@ def classify(kind: str, value: str, valid: bool) -> str:
     if (
         result.returncode
         or result.stderr
-        or result.stdout not in (b"invalid", b"valid:" + value.encode())
+        or result.stdout
+        not in (b"invalid", b"valid" if kind == "model" else b"valid:" + value.encode())
     ):
         return "ERROR"
-    return "PASS" if result.stdout.startswith(b"valid:") == valid else "FAIL"
+    return "PASS" if result.stdout.startswith(b"valid") == valid else "FAIL"
 
 
 def inventory() -> dict[str, dict[int, str]]:
@@ -53,6 +55,18 @@ def inventory() -> dict[str, dict[int, str]]:
             data = json.loads(path.read_bytes())
             assert isinstance(data, list)
             cases = dict.fromkeys(range(len(data)), "UNSUPPORTED")
+            if name in {
+                "data-model/data-model-valid.json",
+                "data-model/data-model-invalid.json",
+            }:
+                cases = {
+                    i: classify(
+                        "model",
+                        json.dumps(item["json"], ensure_ascii=False),
+                        name.endswith("-valid.json"),
+                    )
+                    for i, item in enumerate(data)
+                }
         elif path.suffix == ".txt":
             kind = path.stem.split("_")[0]
             cases = {
