@@ -1,0 +1,95 @@
+import json
+import subprocess
+from collections import Counter
+from pathlib import Path
+
+ROOT = Path("vendor/interop")
+SUPPORTED: set[str] = set()
+STATES = ["PASS", "FAIL", "UNSUPPORTED", "INAPPLICABLE", "ERROR"]
+
+
+def classify(kind: str, value: str, valid: bool) -> str:
+    if kind not in SUPPORTED:
+        return "UNSUPPORTED"
+    try:
+        result = subprocess.run(
+            [".work/syntax", kind, value], check=False, capture_output=True, timeout=3
+        )
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return "ERROR"
+    if (
+        result.returncode
+        or result.stderr
+        or result.stdout not in (b"invalid", b"valid:" + value.encode())
+    ):
+        return "ERROR"
+    return "PASS" if result.stdout.startswith(b"valid:") == valid else "FAIL"
+
+
+def inventory() -> dict[str, dict[int, str]]:
+    files = {}
+    for path in sorted(ROOT.rglob("*")):
+        name = path.relative_to(ROOT).as_posix()
+        if path.is_dir() or name in {
+            ".gitignore",
+            "README.md",
+            "LICENSE-CC0",
+            "mst/gen_keys.py",
+        }:
+            continue
+        if name.startswith("lexicon/catalog/"):
+            assert isinstance(json.loads(path.read_bytes()), dict)
+            continue
+        if path.suffix == ".json":
+            data = json.loads(path.read_bytes())
+            assert isinstance(data, list)
+            cases = dict.fromkeys(range(len(data)), "UNSUPPORTED")
+        elif path.suffix == ".txt":
+            kind = path.stem.split("_")[0]
+            cases = {
+                i: classify(kind, line, path.stem.endswith("_valid"))
+                for i, line in enumerate(path.read_text().split("\n"), 1)
+                if line and not line.startswith("#")
+            }
+        else:
+            raise ValueError(name)
+        files[name] = cases
+    return files
+
+
+def report() -> int:
+    files = inventory()
+    revision = Path("vendor/REVISION").read_text().strip()
+    rows = [
+        "# Conformance",
+        "",
+        f"[Official interop fixtures](https://github.com/bluesky-social/atproto-interop-tests/tree/{revision})",
+        "",
+        "One case per JSON array element or non-comment, non-empty text line. The manifest uses zero-based JSON indices and one-based line numbers. Lexicon catalogues and the MST generator support the tests. Each example MST key counts as an unsupported input.",
+        "",
+        "| Component | Total | " + " | ".join(STATES) + " |",
+        "|---|" + "---:|" * 6,
+    ]
+    for component in sorted({name.split("/")[0] for name in files}) + ["Total"]:
+        counts = Counter(
+            status
+            for name, cases in files.items()
+            if component == "Total" or name.startswith(component + "/")
+            for status in cases.values()
+        )
+        rows.append(
+            f"| {component} | {counts.total()} | "
+            + " | ".join(str(counts[s]) for s in STATES)
+            + " |"
+        )
+    rows += ["", "No known specification discrepancies in implemented cases.", ""]
+    Path("CONFORMANCE.md").write_text("\n".join(rows))
+    Path("conformance.json").write_text(
+        json.dumps({"revision": revision, "files": files}, indent=2) + "\n"
+    )
+    print(rows[-4])
+    return int(bool(counts["FAIL"] or counts["ERROR"]))
+
+
+if __name__ == "__main__":
+    raise SystemExit(report())
