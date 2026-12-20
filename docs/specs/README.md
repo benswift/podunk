@@ -46,3 +46,12 @@ The retained layer can add a parent above the new leaf. The
 [repository specification](https://atproto.com/specs/repository)
 requires deterministic roots for identical contents. The test keeps
 the incremental comparison separate from the fixture totals.
+
+## Local post-quantum extension
+
+[ML-DSA-65](https://csrc.nist.gov/pubs/fips/204/final) signs the exported
+CAR independently of the [AT Protocol signature](https://atproto.com/specs/cryptography).
+The [local format](../decisions/003-post-quantum.md) has no official AT
+Protocol fixtures. `tools/test_pq.py` checks OpenSSL signatures in Cinch.
+`tools/integration.py` checks the reverse direction, modified bytes, startup
+checks and hybrid TLS negotiation. These tests run outside the fixture totals.

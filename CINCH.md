@@ -71,3 +71,17 @@ The native storage bridge exposes byte lengths as I64. The reader uses
 `checked-nat-from-i64` before allocating a buffer. It checks the second
 read against the first length because another process can change the head
 between calls. The SQL predicate on the previous bytes protects writes.
+
+## Post-quantum interoperability
+
+The pinned standard library includes Crypto.MlDsa, Effect.Random and
+Crypto.Tls. The signature API takes the message before the context.
+`mldsa-sign-with` also takes a 32-byte random input. The library exposes
+`mldsa-signature-size` for splitting the stored snapshot. OpenSSL 3.5
+verified Cinch signatures with the context supplied via `-pkeyopt`.
+Cinch verified OpenSSL signatures and rejected an unrelated context.
+
+The TLS listener accepts a curve list. Restricting the server configuration
+to `[CurveX25519MlKem768]` negotiated TLS 1.3 with OpenSSL and rejected a
+client offering only X25519. The HTTPS path uses the same effectful request
+handler as plain HTTP.

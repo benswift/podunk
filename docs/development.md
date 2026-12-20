@@ -80,3 +80,46 @@ Restart with the same server command and update the port. Initialisation
 runs once. Reuse the directory and DID. Reads are public to local processes.
 Only use this mode for testing. The token grants all writes and has no expiry.
 The server has no session login, OAuth, blob store or federation yet.
+
+## Post-quantum signatures and hybrid TLS
+
+New accounts use a separate ML-DSA-65 seed and public key. The usual local
+command still serves plain HTTP. For hybrid-only TLS, run the following
+instead. The test certificate lasts 30 days. Use a client with OpenSSL 3.5
+or equivalent hybrid group support and verify the certificate.
+
+```sh
+(cd .work/account && ../server secure did:web:repository.test)
+```
+
+Save a trusted copy of `.work/account/mldsa.pub` independently when
+provisioning the account. In a second shell, set `base` to the printed
+HTTPS URL and `pinned` to the path of that trusted copy.
+
+```sh
+curl --fail --cacert .work/account/tls.crt --curves X25519MLKEM768 \
+  "$base/xrpc/com.atproto.sync.getRepo?did=did:web:repository.test" -o backup.car
+curl --fail --cacert .work/account/tls.crt --curves X25519MLKEM768 \
+  "$base/local/archive.mldsa65" -o backup.sig
+.work/pq verify "$pinned" backup.car backup.sig
+```
+
+Exit 0 means the signature verified, 1 means rejection and 2 means a file
+or invocation error. A concurrent write can separate the two downloads.
+Fetch both again if necessary. See [the format and trust boundaries](decisions/003-post-quantum.md).
+
+### Existing local accounts
+
+Stop the server and back up the whole private directory. Only upgrade a
+snapshot you trust. Use the original account DID. From the project root
+after `mise run server-build`, generate the extra keys once and run the
+offline upgrade.
+
+```sh
+sh tools/init-pq.sh .work/account
+(cd .work/account && ../server upgrade did:web:repository.test)
+```
+
+The upgrade verifies the original CAR with the local P-256 key and DID,
+then attaches an ML-DSA signature in one conditional update. If the upgrade
+fails, retain the generated keys and investigate before retrying.

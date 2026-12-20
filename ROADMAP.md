@@ -32,4 +32,6 @@
 - [x] 7. Compare record CRUD, preconditions and record CIDs across both local servers.
 - [ ] 7. Exercise local account, session, OAuth and write workflows against both servers.
 - [ ] 8. Verify identity resolution, subscriptions, relay sync, proxying and migration in isolation.
+- [x] 9. Verify detached ML-DSA-65 signatures and hybrid-only TLS with OpenSSL 3.5.
+- [ ] 9. Review key rotation, offline pinning, replay protection and Cinch crypto assurance.
 - [ ] 9. Review secrets, limits, backups, deployment, performance and security.

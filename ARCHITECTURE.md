@@ -63,6 +63,9 @@ microsecond and clock identifier zero. A clock reading that would repeat
 or decrease the revision fails the write.
 
 The writer rebuilds the tree, signs the commit and imports the result
-through the same verifier used by read-only mode. Only then can a
+through the same verifier used by read-only mode. Cinch signs the complete
+CAR with ML-DSA-65 and checks the result against the local public key. A
 [conditional SQLite update](docs/decisions/002-local-snapshots.md)
-replace the stored snapshot. The commit response follows the update.
+then replaces the stored snapshot. The commit response follows the update.
+See [post-quantum signatures and TLS](docs/decisions/003-post-quantum.md)
+for the detached signature format, upgrade path and trust boundaries.
