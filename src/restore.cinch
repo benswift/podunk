@@ -9,7 +9,7 @@ import data/list
 import data/nat
 import data/option
 
-export restore-tree
+export restore-tree, restore-index, extract, link-target
 
 data Walk
   | Remaining: List Block -> Json -> Walk
@@ -72,13 +72,18 @@ walk-entries depth previous entries state = case entries of
       _ -> None
   _ -> None
 
-restore-tree: Cid -> List Block -> Option Document
-restore-tree root blocks =
+restore-index: Cid -> List Block -> Option (Document, List Block)
+restore-index root blocks =
   let link = JObj "$link" (JStr (render-cid root)) JObjEnd in
   case visit 129 link (Remaining blocks JObjEnd) of
-    Some (Remaining Nil records) -> case check-document records of
+    Some (Remaining payloads records) -> case check-document records of
       None -> None
       Some doc -> case tree-root doc of
         None -> None
-        Some rebuilt -> if render-cid rebuilt == render-cid root then Some doc else None
+        Some rebuilt -> if render-cid rebuilt == render-cid root then Some (doc, payloads) else None
     _ -> None
+
+restore-tree: Cid -> List Block -> Option Document
+restore-tree root blocks = case restore-index root blocks of
+  Some (doc, Nil) -> Some doc
+  _ -> None

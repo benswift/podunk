@@ -1,0 +1,87 @@
+import car
+import cbor
+import content
+import decode
+import model
+import path
+import restore
+import signatures
+import syntax
+import data/bytes
+import data/list
+import data/option
+import data/json
+import data/string
+
+export VerifiedRepo, verify-repo, repo-json
+
+data VerifiedRepo
+  | Verified: Did -> Tid -> Cid -> Json -> VerifiedRepo
+
+repo-json: VerifiedRepo -> Json
+repo-json repo = case repo of
+  Verified owner rev root records ->
+    JObj "did" (JStr (render-did owner))
+      (JObj "rev" (JStr (render-tid rev))
+        (JObj "root" (JStr (render-cid root)) (JObj "records" records JObjEnd)))
+
+data Envelope
+  | Signed: Tid -> Cid -> Signature -> Bytes -> Envelope
+
+-- Canonical map order is checked by decode-document before this pattern.
+envelope: Did -> Json -> Option Envelope
+envelope owner obj = case obj of
+  JObj "did" (JStr did) (JObj "rev" (JStr rev) (JObj "sig" (JObj "$bytes" (JStr sig) JObjEnd) tail)) ->
+    if did /= render-did owner then None else case tail of
+      JObj "data" root (JObj "prev" JNull (JObj "version" (JNum 3) JObjEnd)) ->
+        case (parse-tid rev, link-target root, binary sig) of
+          (Some tid, Some text, Some bytes) ->
+            let unsigned = JObj "did" (JStr did) (JObj "rev" (JStr rev) tail) in
+            case (parse-cid text, parse-signature bytes, check-document unsigned) of
+              (Some cid, Some compact, Some doc) -> case encode-document doc of
+                Some message -> Some (Signed tid cid compact message)
+                None -> None
+              _ -> None
+          _ -> None
+      _ -> None
+  _ -> None
+
+lookup-record: String -> List Block -> Option Document
+lookup-record target payloads = case payloads of
+  Nil -> None
+  Cons block rest ->
+    if render-cid (block-cid block) /= target then lookup-record target rest else
+    case cid-codec (block-cid block) of
+      Raw -> None
+      DagCbor -> decode-document (block-bytes block)
+
+records-for: Json -> List Block -> Option Json
+records-for index payloads = case index of
+  JObjEnd -> Some JObjEnd
+  JObj key (JStr target) rest -> case parse-path key of
+    None -> None
+    Some path -> case lookup-record target payloads of
+      None -> None
+      Some record -> case records-for rest payloads of
+        None -> None
+        Some tail -> Some (JObj (render-path path) (document-json record) tail)
+  _ -> None
+
+verify-repo: Did -> PublicKey -> Bytes -> [IO] Option VerifiedRepo
+verify-repo owner key archive = case read-car archive of
+  None -> None
+  Some (root, blocks) -> case extract (render-cid root) blocks of
+    None -> None
+    Some (commit, rest) -> case cid-codec root of
+      Raw -> None
+      DagCbor -> case decode-document (block-bytes commit) of
+        None -> None
+        Some doc -> case envelope owner (document-json doc) of
+          None -> None
+          Some (Signed rev data-root compact message) -> do
+            status <- verify key message compact
+            if status /= 1 then None else case restore-index data-root rest of
+              None -> None
+              Some (index, payloads) -> case records-for (document-json index) payloads of
+                None -> None
+                Some records -> Some (Verified owner rev root records)

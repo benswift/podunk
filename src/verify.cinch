@@ -9,84 +9,29 @@ import data/result
 import text/base64/encoding (base64-raw-standard-encoding, base64-decode-bytes)
 import effect/process
 
-foreign import ccall "pds_verify" verify-raw: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
+import signatures
+import repository
+import syntax
+import text/json (print-json)
+import text/base64 (base64-decode)
 
-data PublicKey
-  | P256: Bytes -> PublicKey
-  | K256: Bytes -> PublicKey
-
-data Signature
-  | Compact: Bytes -> Signature
-
-digit: Char -> List Char -> Nat -> Option Nat
-digit c alphabet pos = case alphabet of
-  Nil -> None
-  Cons first rest -> if c == first then Some pos else digit c rest (pos + 1)
-
-number: List Char -> Nat -> Option Nat
-number chars value = case chars of
-  Nil -> Some value
-  Cons c rest -> case digit c (unpack "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz") 0 of
-    None -> None
-    Some d -> number rest (value * 58 + d)
-
-fill: Bytes -> Nat -> Nat -> Bool
-fill out left value =
-  if left == 0 then value == 0
-  else if left <= bytes-len out then
-    let written = bytes-set out (left - 1) (nat-rem value 256) in
-    fill out (left - 1) (nat-div value 256)
-  else False
-
--- Compressed public keys and their two-byte multicodecs never start with zero.
-decode-key: List Char -> Nat -> Option Bytes
-decode-key chars size = case chars of
-  Cons first rest -> if first == '1' then None else case number chars 0 of
-    None -> None
-    Some value ->
-      let out = bytes-new size in
-      if fill out size value && bytes-len out > 0 && bytes-get out 0 /= 0 then Some out else None
-  Nil -> None
-
-parse-key: String -> String -> String -> Option PublicKey
-parse-key alg did multibase =
-  if string-byte-length did > 60 || string-byte-length multibase > 47 then None else
-  let d = unpack did in
-  let m = unpack multibase in
-  if pack (take 9 d) /= "did:key:z" || pack (take 1 m) /= "z" then None else
-  case (decode-key (drop 9 d) 35, decode-key (drop 1 m) 33) of
-    (Some full, Some key) ->
-      if bytes-len full == 35 && bytes-len key == 33 then
-        let raw = bytes-new 33 in
-        let copied = bytes-copy-range raw full 0 2 33 in
-        if not (bytes-content-eq raw key) then None
-        else if alg == "ES256" && bytes-get full 0 == 128 && bytes-get full 1 == 36 then Some (P256 key)
-        else if alg == "ES256K" && bytes-get full 0 == 231 && bytes-get full 1 == 1 then Some (K256 key)
-        else None
-      else None
-    _ -> None
-
-#[inline(never)]
-hold: Bytes -> Bytes -> Bytes -> I64 -> I64
-hold key message signed-bytes result =
-  let _ = bytes-len key in
-  let _ = bytes-len message in
-  let _ = bytes-len signed-bytes in result
-
-verify: PublicKey -> Bytes -> Signature -> [IO] I64
-verify public-key message signed-bytes = case signed-bytes of
-  Compact sig ->
-    let curve = case public-key of P256 _ -> 1; K256 _ -> 2 in
-    let key = case public-key of P256 b -> b; K256 b -> b in
-    hold key message sig (verify-raw curve (bytes-data key) (bytes-len-i64 key) (bytes-data message) (bytes-len-i64 message) (bytes-data sig) (bytes-len-i64 sig))
-
+#[diverges]
 main: [IO] Int
 main = case process-args of
+  Ok (Cons operation (Cons owner (Cons alg (Cons did (Cons multibase (Cons input Nil)))))) ->
+    if operation /= "repo" then 2 else case (parse-did owner, parse-public-key alg did multibase, base64-decode input) of
+      (Some expected, Some key, Ok archive) -> do
+        result <- verify-repo expected key archive
+        case result of
+          None -> 1
+          Some repo -> do { ioWrite (string-to-bytes (print-json (repo-json repo))); 0 }
+      _ -> 2
   Ok (Cons alg (Cons did (Cons multibase (Cons message (Cons signed-bytes Nil))))) ->
-    case (parse-key alg did multibase, base64-decode-bytes base64-raw-standard-encoding (string-to-bytes message), base64-decode-bytes base64-raw-standard-encoding (string-to-bytes signed-bytes)) of
-      (Some key, Ok msg, Ok sig) ->
-        if bytes-len sig /= 64 then 1 else do
-          result <- verify key msg (Compact sig)
+    case (parse-public-key alg did multibase, base64-decode-bytes base64-raw-standard-encoding (string-to-bytes message), base64-decode-bytes base64-raw-standard-encoding (string-to-bytes signed-bytes)) of
+      (Some key, Ok msg, Ok sig) -> case parse-signature sig of
+        None -> 1
+        Some compact -> do
+          result <- verify key msg compact
           if result == 1 then 0 else if result == 0 then 1 else 2
       _ -> 2
   _ -> 2

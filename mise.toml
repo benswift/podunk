@@ -37,7 +37,7 @@ run = "uv run --no-project python -B tools/generated.py property"
 
 [tasks."test:differential"]
 depends = ["build","verify-build"]
-run = ["uv run --no-project python -B tools/generated.py differential", "uv run --no-project python -B tools/trees.py", "node tools/reference/signatures.mjs"]
+run = ["uv run --no-project python -B tools/generated.py differential", "uv run --no-project python -B tools/trees.py", "node tools/reference/signatures.mjs", "uv run --no-project python -B tools/repositories.py"]
 
 [tasks.conformance]
 depends = ["build", "verify-build"]
@@ -65,7 +65,7 @@ run = "sh tools/probes.sh"
 
 [tasks.verify-build]
 run = "sh tools/build-verify.sh"
-sources = ["src/verify.cinch", "native/ecdsa.c", "tools/build-verify.sh"]
+sources = ["src/*.cinch", "native/ecdsa.c", "tools/build-verify.sh"]
 outputs = [".work/verify"]
 
 [tasks.server-build]
