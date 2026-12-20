@@ -15,10 +15,17 @@ for (const [file, name] of Object.entries({
   tid: 'Tid',
   handle: 'Handle',
   did: 'Did',
+  nsid: 'Nsid',
   'at-identifier': 'AtIdentifier',
 })) {
   const source = await import(`../.work/atproto/packages/syntax/src/${file}.ts`)
   validators[name.toLowerCase()] = source['isValid' + name]
+}
+const { isAtUriString } = await import("../.work/atproto/packages/syntax/src/aturi_validation.ts")
+validators.aturi = text => isAtUriString(text, { strict: true })
+validators.path = text => {
+  const parts = text.split("/")
+  return parts.length === 2 && validators.nsid(parts[0]) && validators.recordkey(parts[1])
 }
 const cases = JSON.parse(readFileSync(0, 'utf8'))
 console.log(JSON.stringify(cases.map(([kind, text]) => validators[kind](text))))

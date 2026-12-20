@@ -1,0 +1,59 @@
+import syntax
+import data/string
+import data/char
+import data/list
+import data/option
+
+export RepoPath, parse-path, render-path
+export AtUri, parse-uri, render-uri
+
+data RepoPath
+  | RecordPath: Nsid -> RecordKey -> RepoPath
+
+data AtUri
+  | Repository: AtIdentifier -> AtUri
+  | Collection: AtIdentifier -> Nsid -> AtUri
+  | RecordUri: AtIdentifier -> RepoPath -> AtUri
+
+slash: Char -> Bool
+slash c = c == '/'
+
+parse-path: String -> Option RepoPath
+parse-path text =
+  if string-byte-length text > 830 then None else
+  case break slash (unpack text) of
+    (_, Nil) -> None
+    (collection, Cons _ key) -> case parse-nsid (pack collection) of
+      None -> None
+      Some nsid -> case parse-key (pack key) of
+        None -> None
+        Some value -> Some (RecordPath nsid value)
+
+render-path: RepoPath -> String
+render-path path = case path of
+  RecordPath nsid key -> string-concat-all [render-nsid nsid, "/", render-key key]
+
+parse-target: AtIdentifier -> List Char -> Option AtUri
+parse-target owner chars = case chars of
+  Nil -> Some (Repository owner)
+  Cons _ path -> case parse-nsid (pack path) of
+    Some nsid -> Some (Collection owner nsid)
+    None -> case parse-path (pack path) of
+      Some record -> Some (RecordUri owner record)
+      None -> None
+
+parse-uri: String -> Option AtUri
+parse-uri text =
+  if string-byte-length text > 8192 then None else
+  let chars = unpack text in
+  if pack (take 5 chars) /= "at://" then None else
+  case break slash (drop 5 chars) of
+    (authority, path) -> case parse-identifier (pack authority) of
+      None -> None
+      Some owner -> parse-target owner path
+
+render-uri: AtUri -> String
+render-uri uri = case uri of
+  Repository owner -> string-concat "at://" (render-identifier owner)
+  Collection owner nsid -> string-concat-all ["at://", render-identifier owner, "/", render-nsid nsid]
+  RecordUri owner path -> string-concat-all ["at://", render-identifier owner, "/", render-path path]

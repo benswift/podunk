@@ -27,6 +27,7 @@ run = "ruff format tools"
 run = ["ruff check tools", "ruff format --check tools", "cinch check src/main.cinch"]
 
 [tasks."test:unit"]
+depends = ["build"]
 run = "uv run --no-project python -B -m unittest discover -s tools"
 
 [tasks."test:property"]

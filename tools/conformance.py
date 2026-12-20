@@ -4,7 +4,16 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path("vendor/interop")
-SUPPORTED = {"recordkey", "tid", "did", "handle", "atidentifier"}
+SUPPORTED = {
+    "recordkey",
+    "tid",
+    "did",
+    "handle",
+    "nsid",
+    "atidentifier",
+    "aturi",
+    "path",
+}
 STATES = ["PASS", "FAIL", "UNSUPPORTED", "INAPPLICABLE", "ERROR"]
 
 
@@ -82,10 +91,15 @@ def report() -> int:
             + " | ".join(str(counts[s]) for s in STATES)
             + " |"
         )
-    rows += ["", "No known specification discrepancies in implemented cases.", ""]
+    discrepancy = "syntax/nsid_syntax_valid.txt line 4 marks a 283-character authority as valid. The [NSID specification](https://atproto.com/specs/nsid) limits it to 253. Cinch rejects it. The pinned TypeScript validator accepts it. The upstream result remains FAIL."
+    rows += ["", discrepancy, ""]
     Path("CONFORMANCE.md").write_text("\n".join(rows))
     Path("conformance.json").write_text(
-        json.dumps({"revision": revision, "files": files}, indent=2) + "\n"
+        json.dumps(
+            {"revision": revision, "files": files, "discrepancies": [discrepancy]},
+            indent=2,
+        )
+        + "\n"
     )
     print(rows[-4])
     return int(bool(counts["FAIL"] or counts["ERROR"]))

@@ -1,3 +1,4 @@
+import path
 import syntax
 import data/string
 import data/list
@@ -16,6 +17,9 @@ validate kind text =
   else if kind == "tid" then Some (answer render-tid (parse-tid text))
   else if kind == "did" then Some (answer render-did (parse-did text))
   else if kind == "handle" then Some (answer render-handle (parse-handle text))
+  else if kind == "nsid" then Some (answer render-nsid (parse-nsid text))
+  else if kind == "aturi" then Some (answer render-uri (parse-uri text))
+  else if kind == "path" then Some (answer render-path (parse-path text))
   else if kind == "atidentifier" then Some (answer render-identifier (parse-identifier text))
   else None
 

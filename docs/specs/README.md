@@ -5,3 +5,7 @@
 The generated tests call upstream TypeScript validators unchanged at the revision in tools/setup.sh. [Indigo](https://github.com/bluesky-social/indigo/tree/1d18feb3822471dc3d2185a29e79d88bc8d4ae92/atproto/syntax) was inspected for record key behaviour. Its Go tests remain pending. [Smoke](https://github.com/aliceisjustplaying/atproto-smoke/tree/6669808cedbcf624c5e849ac05cf336c12e22953) expects two accounts and a Bluesky browser client. Keep it disconnected until there are two isolated PDS instances and a local client.
 
 [DIDs](https://atproto.com/specs/did), [handles](https://atproto.com/specs/handle) and their union use syntax/did_*, syntax/handle_* and syntax/atidentifier_*. Parsing preserves spelling. Identity resolution and registration require additional checks, including DID percent encoding and handle policy.
+
+[NSIDs](https://atproto.com/specs/nsid) and [public AT URIs](https://atproto.com/specs/at-uri-scheme) use syntax/nsid_* and syntax/aturi_*. The parser covers the Lexicon path subset without fragments. The [repository](https://atproto.com/specs/repository) path parser requires a collection and record key. Generated cases compare both parts with the pinned TypeScript validators.
+
+NSID valid line 4 has a 283-character authority. The specification caps it at 253. TypeScript accepts this fixture and [Indigo's parser](https://github.com/bluesky-social/indigo/blob/1d18feb3822471dc3d2185a29e79d88bc8d4ae92/atproto/syntax/nsid.go) checks only the overall and per-label limits. Preserve the disagreement and the 253/254 boundary tests.

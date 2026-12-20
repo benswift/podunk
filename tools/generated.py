@@ -28,6 +28,9 @@ for _ in range(40):
     for kind, text in [
         ("did", "did:web:" + label),
         ("handle", label + ".test"),
+        ("nsid", "org." + label + ".record"),
+        ("path", "org." + label + ".record/self"),
+        ("aturi", "at://example.com/org." + label + ".record/self"),
         ("atidentifier", rng.choice([label + ".test", "did:web:" + label])),
     ]:
         cases.extend([(kind, text), (kind, text + "/")])

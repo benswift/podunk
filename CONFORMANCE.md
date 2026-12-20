@@ -11,7 +11,7 @@ One case per JSON array element or non-comment, non-empty text line. The manifes
 | firehose | 6 | 0 | 0 | 6 | 0 | 0 |
 | lexicon | 63 | 0 | 0 | 63 | 0 | 0 |
 | mst | 178 | 0 | 0 | 178 | 0 | 0 |
-| syntax | 536 | 234 | 0 | 302 | 0 | 0 |
-| Total | 815 | 234 | 0 | 581 | 0 | 0 |
+| syntax | 536 | 380 | 1 | 155 | 0 | 0 |
+| Total | 815 | 380 | 1 | 434 | 0 | 0 |
 
-No known specification discrepancies in implemented cases.
+syntax/nsid_syntax_valid.txt line 4 marks a 283-character authority as valid. The [NSID specification](https://atproto.com/specs/nsid) limits it to 253. Cinch rejects it. The pinned TypeScript validator accepts it. The upstream result remains FAIL.

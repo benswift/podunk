@@ -9,6 +9,7 @@ export Tid, parse-tid, render-tid
 export Did, parse-did, render-did
 export Handle, parse-handle, render-handle
 export AtIdentifier, parse-identifier, render-identifier
+export Nsid, parse-nsid, render-nsid
 
 data RecordKey
   | Key: Ascii -> RecordKey
@@ -53,6 +54,9 @@ data Did
 data Handle
   | HandleText: String -> Handle
 
+data Nsid
+  | NsidText: String -> Nsid
+
 data AtIdentifier
   | ByDid: Did -> AtIdentifier
   | ByHandle: Handle -> AtIdentifier
@@ -65,6 +69,9 @@ render-handle: Handle -> String
 render-handle value = case value of
   HandleText text -> text
 
+render-nsid: Nsid -> String
+render-nsid value = case value of
+  NsidText text -> text
 
 render-identifier: AtIdentifier -> String
 render-identifier value = case value of
@@ -110,16 +117,33 @@ starts-alpha chars = case chars of
   Nil -> False
   Cons first _ -> is-ascii-alpha first
 
-domain: Bool -> List Char -> List Char -> Bool
-domain seen label chars = case chars of
-  Nil -> seen && label-ok label && starts-alpha (reverse label)
-  Cons c rest -> if dot c then label-ok label && domain True Nil rest
-    else domain seen (Cons c label) rest
+data DomainKind
+  | HandleDomain: DomainKind
+  | Authority: DomainKind
+
+domain: DomainKind -> Bool -> List Char -> List Char -> Bool
+domain kind seen label chars = case chars of
+  Nil -> seen && label-ok label && (case kind of
+    HandleDomain -> starts-alpha (reverse label)
+    Authority -> True)
+  Cons c rest -> if dot c then label-ok label && domain kind True Nil rest
+    else domain kind seen (Cons c label) rest
 
 parse-handle: String -> Option Handle
 parse-handle text =
-  if string-byte-length text <= 253 && domain False Nil (unpack text)
+  if string-byte-length text <= 253 && domain HandleDomain False Nil (unpack text)
   then Some (HandleText text) else None
+
+parse-nsid: String -> Option Nsid
+parse-nsid text =
+  if string-byte-length text > 317 then None else
+  case break dot (reverse (unpack text)) of
+    (_, Nil) -> None
+    (name, Cons _ prefix) ->
+      let authority = reverse prefix in
+      if length prefix <= 253 && starts-alpha authority && domain Authority False Nil authority &&
+         length name <= 63 && starts-alpha (reverse name) && all is-ascii-alpha-numeric name
+      then Some (NsidText text) else None
 
 parse-identifier: String -> Option AtIdentifier
 parse-identifier text = case parse-handle text of
