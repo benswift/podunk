@@ -14,7 +14,7 @@ import data/option
 import text/base64/encoding (base64-raw-standard-encoding, base64-encode-text)
 import text/base64 (base64-encode)
 
-export initial-repo
+export initial-repo, local-repo
 
 as-block: Json -> Option Block
 as-block value = case check-document value of
@@ -45,19 +45,17 @@ commit owner rev root =
   JObj "did" (JStr (render-did owner)) (JObj "rev" (JStr (render-tid rev))
     (JObj "version" (JNum 3) (JObj "data" link (JObj "prev" JNull JObjEnd))))
 
-archive: Json -> Bytes -> Bytes -> List Block -> Option Json
-archive fields pub sig blocks = case base64-encode-text base64-raw-standard-encoding sig of
+archive: Json -> Bytes -> List Block -> Option Bytes
+archive fields sig blocks = case base64-encode-text base64-raw-standard-encoding sig of
   None -> None
   Some encoded ->
     let signed = JObj "sig" (JObj "$bytes" (JStr encoded) JObjEnd) fields in
     case as-block signed of
       None -> None
-      Some root -> case write-car root blocks of
-        None -> None
-        Some bytes -> Some (JObj "publicKey" (JStr (base64-encode pub)) (JObj "car" (JStr (base64-encode bytes)) JObjEnd))
+      Some root -> write-car root blocks
 
-initial-repo: String -> Did -> Tid -> Document -> [IO] Option Json
-initial-repo alg owner rev doc = case record-blocks (document-json doc) JObjEnd Nil of
+build-repo: (Bytes -> [IO] Option (Bytes, Bytes)) -> Did -> Tid -> Document -> [IO] Option (Bytes, Bytes)
+build-repo sign owner rev doc = case record-blocks (document-json doc) JObjEnd Nil of
   None -> None
   Some (root, children) ->
     let fields = commit owner rev root in
@@ -66,7 +64,19 @@ initial-repo alg owner rev doc = case record-blocks (document-json doc) JObjEnd 
       Some unsigned -> case encode-document unsigned of
         None -> None
         Some bytes -> do
-          result <- sign-once alg bytes
+          result <- sign bytes
           case result of
             None -> None
-            Some (pub, sig) -> archive fields pub sig (Cons root children)
+            Some (pub, sig) -> case archive fields sig (Cons root children) of
+              None -> None
+              Some bytes -> Some (pub, bytes)
+
+local-repo: Did -> Tid -> Document -> [IO] Option (Bytes, Bytes)
+local-repo owner rev doc = build-repo sign-local owner rev doc
+
+initial-repo: String -> Did -> Tid -> Document -> [IO] Option Json
+initial-repo alg owner rev doc = do
+  result <- build-repo (sign-once alg) owner rev doc
+  case result of
+    None -> None
+    Some (pub, bytes) -> Some (JObj "publicKey" (JStr (base64-encode pub)) (JObj "car" (JStr (base64-encode bytes)) JObjEnd))

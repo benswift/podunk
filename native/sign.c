@@ -60,3 +60,22 @@ cleanup:
     EVP_MD_CTX_free(md);
     return result;
 }
+
+#include <openssl/pem.h>
+#include <string.h>
+
+int64_t pds_local_key(int64_t unused) {
+    (void)unused;
+    FILE *fp = fopen("signing.pem", "r");
+    if (!fp) return 0;
+    EVP_PKEY *key = PEM_read_PrivateKey(fp, NULL, NULL, "");
+    fclose(fp);
+    char group[64];
+    if (!key || !EVP_PKEY_is_a(key, "EC") ||
+        !EVP_PKEY_get_group_name(key, group, sizeof(group), NULL) ||
+        strcmp(group, "prime256v1") != 0) {
+        EVP_PKEY_free(key);
+        return 0;
+    }
+    return (intptr_t)key;
+}

@@ -4,7 +4,7 @@ import data/option
 import data/string
 import decode (slice)
 
-export sign-once
+export sign-once, sign-local
 
 foreign import ccall "pds_ephemeral_key" generate: I64 -> [IO] I64
 foreign import ccall "pds_release_key" free-key: I64 -> [IO] I64
@@ -36,4 +36,11 @@ with-key ptr message = do
 sign-once: String -> Bytes -> [IO] Option (Bytes, Bytes)
 sign-once alg message = do
   ptr <- generate (if alg == "ES256" then 1 else if alg == "ES256K" then 2 else 0)
+  if ptr == 0 then None else with-key ptr message
+
+foreign import ccall "pds_local_key" local-key: I64 -> [IO] I64
+
+sign-local: Bytes -> [IO] Option (Bytes, Bytes)
+sign-local message = do
+  ptr <- local-key 0
   if ptr == 0 then None else with-key ptr message

@@ -7,12 +7,15 @@ import data/option
 import data/machine
 import data/result
 
-export parse-did-key, PublicKey, Signature, parse-public-key, parse-signature, verify
+export parse-did-key, PublicKey, Signature, parse-public-key, parse-signature, verify, local-public
 foreign import ccall "pds_verify" verify-raw: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
 
 data PublicKey
   | P256: Bytes -> PublicKey
   | K256: Bytes -> PublicKey
+
+local-public: Bytes -> Option PublicKey
+local-public raw = if bytes-len raw == 33 then Some (P256 raw) else None
 
 data Signature
   | Compact: Bytes -> Signature
