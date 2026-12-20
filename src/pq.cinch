@@ -1,0 +1,24 @@
+import attestation
+import data/bytes
+import data/list
+import data/path (path-from-string)
+import data/option
+import data/result
+import effect/fs (fs-read)
+import effect/process
+
+main: [IO] Int
+main = case process-args of
+  Ok (Cons "public" Nil) -> case fs-read (path-from-string "mldsa.seed") of
+    Err _ -> 2
+    Ok seed -> case public-bytes seed of
+      None -> 2
+      Some bytes -> do { ioWrite bytes; 0 }
+  Ok (Cons "verify" (Cons key (Cons file (Cons detached Nil)))) -> do
+    pinned <- fs-read (path-from-string key)
+    archive <- fs-read (path-from-string file)
+    detachedSig <- fs-read (path-from-string detached)
+    case (pinned, archive, detachedSig) of
+      (Ok pk, Ok bytes, Ok sig) -> if authentic pk bytes sig then 0 else 1
+      _ -> 2
+  _ -> 2

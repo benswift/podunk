@@ -1,0 +1,39 @@
+import crypto/ml-dsa
+import data/bytes
+import data/option
+import data/path (path-from-string)
+import data/result
+import data/string
+import effect/fs (fs-read)
+import effect/random (random-bytes)
+
+export public-bytes, attest, authentic, proof-size
+
+proof-size: Nat
+proof-size = mldsa-signature-size MlDsa65
+
+domain: Bytes
+domain = string-to-bytes "cinch-pds/car-v1"
+
+public-bytes: Bytes -> Option Bytes
+public-bytes seed = case mldsa-key-from-seed MlDsa65 seed of
+  Err _ -> None
+  Ok key -> Some (mldsa-public-key-bytes (mldsa-public-key-of key))
+
+authentic: Bytes -> Bytes -> Bytes -> Bool
+authentic public archive detachedSig = case mldsa-public-key MlDsa65 public of
+  Err _ -> False
+  Ok key -> mldsa-verify key archive domain detachedSig
+
+attest: Bytes -> [IO] Option Bytes
+attest archive = case fs-read (path-from-string "mldsa.seed") of
+  Err _ -> None
+  Ok seed -> case mldsa-key-from-seed MlDsa65 seed of
+    Err _ -> None
+    Ok key -> do
+      entropy <- random-bytes 32
+      case mldsa-sign-with key archive domain entropy of
+        Err _ -> None
+        Ok detachedSig -> case fs-read (path-from-string "mldsa.pub") of
+          Err _ -> None
+          Ok trusted -> if authentic trusted archive detachedSig then Some detachedSig else None

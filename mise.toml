@@ -28,7 +28,7 @@ depends = ["verify-build"]
 run = ["ruff check tools", "ruff format --check tools", "cinch check src/main.cinch"]
 
 [tasks."test:unit"]
-depends = ["build"]
+depends = ["build","pq-build"]
 run = "uv run --no-project python -B -m unittest discover -s tools"
 
 [tasks."test:property"]
@@ -62,7 +62,7 @@ run = "LOG_ENABLED=false uv run --no-project python -B tools/integration.py"
 run = "echo 'UNSUPPORTED - isolated two-account environment required' >&2; exit 2"
 
 [tasks.clean]
-run = "rm -rf .work/server .work/server.ll* src/build probes/build .work/verify .work/verify.ll* .work/*-ecdsa.o .work/*-sign.o .work/syntax .work/syntax.ll*"
+run = "rm -rf .work/pq .work/pq.ll* .work/server .work/server.ll* src/build probes/build .work/verify .work/verify.ll* .work/*-ecdsa.o .work/*-sign.o .work/syntax .work/syntax.ll*"
 
 [tasks."test:interop"]
 depends = ["conformance"]
@@ -76,6 +76,7 @@ sources = ["src/*.cinch", "native/*.c", "tools/build-native.sh"]
 outputs = [".work/verify"]
 
 [tasks.server-build]
+depends = ["pq-build"]
 run = "sh tools/build-native.sh server"
 sources = ["src/*.cinch", "native/*.c", "tools/build-native.sh"]
 outputs = [".work/server"]
@@ -86,3 +87,8 @@ run = ".work/server"
 
 [tasks."setup:integration"]
 run = ["npm ci --prefix tools/pds --ignore-scripts --no-audit --no-fund", "npm rebuild --prefix tools/pds better-sqlite3"]
+
+[tasks.pq-build]
+run = "cinch build src/pq.cinch -o .work/pq"
+sources = ["src/attestation.cinch", "src/pq.cinch"]
+outputs = [".work/pq"]

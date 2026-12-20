@@ -6,3 +6,5 @@ tools/pds/node_modules/
 signing.pem
 access.token
 repo.sqlite*
+mldsa.seed
+tls.key
