@@ -13,14 +13,14 @@ import data/option
 import data/json
 import data/string
 
-export VerifiedRepo, verify-repo, repo-json
+export VerifiedRepo, verify-repo, repo-json, repo-owner, repo-head, get-record
 
 data VerifiedRepo
-  | Verified: Did -> Tid -> Cid -> Json -> VerifiedRepo
+  | Verified: Did -> Tid -> Cid -> Json -> Json -> VerifiedRepo
 
 repo-json: VerifiedRepo -> Json
 repo-json repo = case repo of
-  Verified owner rev root records ->
+  Verified owner rev root _ records ->
     JObj "did" (JStr (render-did owner))
       (JObj "rev" (JStr (render-tid rev))
         (JObj "root" (JStr (render-cid root)) (JObj "records" records JObjEnd)))
@@ -84,4 +84,31 @@ verify-repo owner key archive = case read-car archive of
               None -> None
               Some (index, payloads) -> case records-for (document-json index) payloads of
                 None -> None
-                Some records -> Some (Verified owner rev root records)
+                Some records -> if all (referenced (document-json index)) payloads then Some (Verified owner rev root (document-json index) records) else None
+
+has-reference: String -> Json -> Bool
+has-reference target index = case index of
+  JObj _ (JStr cid) rest -> cid == target || has-reference target rest
+  _ -> False
+
+referenced: Json -> Block -> Bool
+referenced index block = has-reference (render-cid (block-cid block)) index
+
+repo-owner: VerifiedRepo -> Did
+repo-owner repo = case repo of
+  Verified owner _ _ _ _ -> owner
+
+repo-head: VerifiedRepo -> Json
+repo-head repo = case repo of
+  Verified _ rev root _ _ -> JObj "cid" (JStr (render-cid root)) (JObj "rev" (JStr (render-tid rev)) JObjEnd)
+
+get-record: VerifiedRepo -> RepoPath -> Option String -> Option Json
+get-record repo path requested = case repo of
+  Verified owner _ _ index records ->
+    let name = render-path path in
+    case (field name index, field name records) of
+      (Some (JStr cid), Some record) ->
+        let matches = case requested of None -> True; Some value -> value == cid in
+        let uri = string-concat-all ["at://", render-did owner, "/", name] in
+        if matches then Some (JObj "uri" (JStr uri) (JObj "cid" (JStr cid) (JObj "value" record JObjEnd))) else None
+      _ -> None

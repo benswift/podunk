@@ -7,7 +7,7 @@ import data/option
 import data/machine
 import data/result
 
-export PublicKey, Signature, parse-public-key, parse-signature, verify
+export parse-did-key, PublicKey, Signature, parse-public-key, parse-signature, verify
 foreign import ccall "pds_verify" verify-raw: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
 
 data PublicKey
@@ -47,24 +47,6 @@ decode-key chars size = case chars of
       if fill out size value && bytes-len out > 0 && bytes-get out 0 /= 0 then Some out else None
   Nil -> None
 
-parse-public-key: String -> String -> String -> Option PublicKey
-parse-public-key alg did multibase =
-  if string-byte-length did > 60 || string-byte-length multibase > 47 then None else
-  let d = unpack did in
-  let m = unpack multibase in
-  if pack (take 9 d) /= "did:key:z" || pack (take 1 m) /= "z" then None else
-  case (decode-key (drop 9 d) 35, decode-key (drop 1 m) 33) of
-    (Some full, Some key) ->
-      if bytes-len full == 35 && bytes-len key == 33 then
-        let raw = bytes-new 33 in
-        let copied = bytes-copy-range raw full 0 2 33 in
-        if not (bytes-content-eq raw key) then None
-        else if alg == "ES256" && bytes-get full 0 == 128 && bytes-get full 1 == 36 then Some (P256 key)
-        else if alg == "ES256K" && bytes-get full 0 == 231 && bytes-get full 1 == 1 then Some (K256 key)
-        else None
-      else None
-    _ -> None
-
 #[inline(never)]
 hold: Bytes -> Bytes -> Bytes -> I64 -> I64
 hold key message signed-bytes result =
@@ -81,3 +63,28 @@ verify public-key message signed-bytes = case signed-bytes of
 
 parse-signature: Bytes -> Option Signature
 parse-signature bytes = if bytes-len bytes == 64 then Some (Compact bytes) else None
+
+parse-did-key: String -> Option PublicKey
+parse-did-key did =
+  if string-byte-length did > 60 then None else
+  let chars = unpack did in
+  if pack (take 9 chars) /= "did:key:z" then None else
+  case decode-key (drop 9 chars) 35 of
+    None -> None
+    Some full -> if bytes-len full /= 35 then None else
+      let key = bytes-new 33 in
+      let copied = bytes-copy-range key full 0 2 33 in
+      if bytes-get full 2 /= 2 && bytes-get full 2 /= 3 then None
+      else if bytes-get full 0 == 128 && bytes-get full 1 == 36 then Some (P256 key)
+      else if bytes-get full 0 == 231 && bytes-get full 1 == 1 then Some (K256 key)
+      else None
+
+parse-public-key: String -> String -> String -> Option PublicKey
+parse-public-key alg did multibase =
+  if string-byte-length multibase > 47 then None else
+  let m = unpack multibase in
+  if pack (take 1 m) /= "z" then None else
+  case (parse-did-key did, decode-key (drop 1 m) 33) of
+    (Some (P256 raw), Some key) -> if alg == "ES256" && bytes-content-eq raw key then Some (P256 key) else None
+    (Some (K256 raw), Some key) -> if alg == "ES256K" && bytes-content-eq raw key then Some (K256 key) else None
+    _ -> None

@@ -1,6 +1,6 @@
 # cinch-pds
 
-An independent single-account AT Protocol PDS in development. The executable validates identifiers and JSON, encodes and decodes canonical DAG-CBOR and computes CIDs. The loopback server currently supports only describeServer.
+An independent single-account AT Protocol PDS in development. The executable validates identifiers and JSON, encodes and decodes canonical DAG-CBOR and computes CIDs. The loopback server can serve a verified, read-only repository.
 
 On x86_64 Linux install Git, mise, pkg-config, OpenSSL 3 development headers and libraries, a C toolchain and Clang 21 (as clang on PATH). Setup fetches pinned Cinch and TypeScript sources. Allow time for the first compiler and standard library builds.
 
@@ -48,3 +48,9 @@ mise run verify-build
 ```
 
 This local experiment returns a public key and CAR in Base64. It generates a fresh signing key for one commit and discards the key. It cannot update an existing identity. The integration tests use disposable identities and never register them.
+
+To serve a trusted local snapshot, run `mise run server-build` and then
+`.work/server "$EXPECTED_DID" "$PUBLIC_DID_KEY" "$CAR_FILE"`. Supply the
+expected owner and public signing key independently of the archive. The
+server verifies the complete file before printing its loopback URL. It
+keeps the archive in memory. Use small test repositories only.

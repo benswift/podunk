@@ -1,3 +1,10 @@
+import repository
+import signatures
+import path
+import data/bytes
+import data/path (path-from-string)
+import effect/fs (fs-read)
+import effect/process
 import syntax
 import data/string
 import data/list
@@ -16,36 +23,82 @@ problem: Nat -> String -> String -> HttpWireResponse
 problem code name message =
   reply code (JObj "error" (JStr name) (JObj "message" (JStr message) JObjEnd))
 
-dispatch: Did -> HttpWireRequest -> HttpWireResponse
-dispatch service request =
-  if req-path request /= "/xrpc/com.atproto.server.describeServer" then
-    problem 400 "InvalidRequest" "Unknown method"
-  else if req-method request /= "GET" then
-    problem 400 "InvalidRequest" "Expected GET"
-  else reply 200 (JObj "did" (JStr (render-did service)) (JObj "availableUserDomains" JArrEnd JObjEnd))
+data State
+  | Empty: State
+  | Loaded: VerifiedRepo -> Bytes -> State
+
+read-record: VerifiedRepo -> HttpWireRequest -> HttpWireResponse
+read-record repo request =
+  case (req-query-param request "repo", req-query-param request "collection", req-query-param request "rkey") of
+    (Some actor, Some collection, Some key) ->
+      if actor /= render-did (repo-owner repo) then problem 400 "InvalidRequest" "Unknown repository"
+      else case parse-path (string-concat-all [collection, "/", key]) of
+        None -> problem 400 "InvalidRequest" "Invalid collection or record key"
+        Some path -> case get-record repo path (req-query-param request "cid") of
+          None -> problem 400 "RecordNotFound" "No matching record"
+          Some record -> reply 200 record
+    _ -> problem 400 "InvalidRequest" "Expected repo, collection and rkey"
+
+sync-read: VerifiedRepo -> Bytes -> HttpWireRequest -> HttpWireResponse
+sync-read repo archive request = case req-query-param request "did" of
+  None -> problem 400 "InvalidRequest" "Expected did"
+  Some owner ->
+    if owner /= render-did (repo-owner repo) then problem 400 "RepoNotFound" "Unknown repository"
+    else if req-path request == "/xrpc/com.atproto.sync.getLatestCommit" then reply 200 (repo-head repo)
+    else case req-query-param request "since" of
+      Some _ -> problem 400 "InvalidRequest" "Incremental sync unavailable"
+      None -> http-response-bytes 200 "application/vnd.ipld.car" archive
+
+dispatch: Did -> State -> HttpWireRequest -> HttpWireResponse
+dispatch service state request =
+  let route = req-path request in
+  if req-method request /= "GET" then problem 400 "InvalidRequest" "Expected GET"
+  else if route == "/xrpc/com.atproto.server.describeServer" then
+    reply 200 (JObj "did" (JStr (render-did service)) (JObj "availableUserDomains" JArrEnd JObjEnd))
+  else case state of
+    Empty -> problem 400 "InvalidRequest" "Unknown method"
+    Loaded repo archive ->
+      if route == "/xrpc/com.atproto.repo.getRecord" then read-record repo request
+      else if route == "/xrpc/com.atproto.sync.getRepo" || route == "/xrpc/com.atproto.sync.getLatestCommit" then sync-read repo archive request
+      else problem 400 "InvalidRequest" "Unknown method"
 
 #[diverges]
-serve: Listener -> String -> [IO] Int
-serve listener address =
+serve: State -> Listener -> String -> [IO] Int
+serve state listener address =
   let port = pack (drop 10 (unpack address)) in
   case parse-did (string-concat "did:web:localhost%3A" port) of
     None -> 2
     Some did -> do
       ioWrite (string-to-bytes (string-concat-all ["http://", address, "\n"]))
-      result <- http-serve-listener listener (http-handler-pure (dispatch did))
+      result <- http-serve-listener listener (http-handler-pure (dispatch did state))
       case result of
         Ok _ -> 0
         Err _ -> 1
 
 #[diverges]
-main: [IO] Int
-main = case net-listen "127.0.0.1" 0 of
+listen: State -> [IO] Int
+listen state = case net-listen "127.0.0.1" 0 of
   Err _ -> 1
   Ok listener -> do
     status <- case net-listener-addr listener of
       Err _ -> 1
-      Ok address -> serve listener address
+      Ok address -> serve state listener address
     closed <- net-listener-close listener
     case closed of
       Ok _ -> status
       Err _ -> 1
+
+#[diverges]
+main: [IO] Int
+main = case process-args of
+  Ok Nil -> listen Empty
+  Ok (Cons did (Cons key (Cons file Nil))) -> case (parse-did did, parse-did-key key) of
+    (Some owner, Some pub) -> case fs-read (path-from-string file) of
+      Err _ -> 3
+      Ok bytes -> do
+        loaded <- verify-repo owner pub bytes
+        case loaded of
+          None -> 4
+          Some repo -> listen (Loaded repo bytes)
+    _ -> 2
+  _ -> 2

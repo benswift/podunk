@@ -55,7 +55,7 @@ run = "LOG_ENABLED=false uv run --no-project python -B tools/integration.py"
 run = "echo 'UNSUPPORTED - isolated two-account environment required' >&2; exit 2"
 
 [tasks.clean]
-run = "rm -rf .work/server .work/server.ll* src/build probes/build .work/verify .work/verify.ll* .work/ecdsa.o .work/sign.o .work/syntax .work/syntax.ll*"
+run = "rm -rf .work/server .work/server.ll* src/build probes/build .work/verify .work/verify.ll* .work/*-ecdsa.o .work/*-sign.o .work/syntax .work/syntax.ll*"
 
 [tasks."test:interop"]
 depends = ["conformance"]
@@ -64,13 +64,13 @@ depends = ["conformance"]
 run = "sh tools/probes.sh"
 
 [tasks.verify-build]
-run = "sh tools/build-verify.sh"
-sources = ["src/*.cinch", "native/*.c", "tools/build-verify.sh"]
+run = "sh tools/build-native.sh verify"
+sources = ["src/*.cinch", "native/*.c", "tools/build-native.sh"]
 outputs = [".work/verify"]
 
 [tasks.server-build]
-run = "cinch build src/server.cinch -o .work/server"
-sources = ["src/server.cinch", "src/syntax.cinch", "tools/setup.sh"]
+run = "sh tools/build-native.sh server"
+sources = ["src/*.cinch", "native/*.c", "tools/build-native.sh"]
 outputs = [".work/server"]
 
 [tasks.serve]

@@ -24,6 +24,7 @@
 - [ ] 4. Verify MST roots across mutations and test signed repository exchange in both directions.
 - [ ] 5. Add SQLite migrations, blob lifecycle, rollback and restart tests.
 - [x] 6. Exercise describeServer and XRPC errors over loopback against Cinch and the official PDS.
+- [x] 6. Serve getRecord, getLatestCommit and complete getRepo from a verified local snapshot.
 - [ ] 6. Generate Lexicon bindings and track XRPC endpoint compatibility.
 - [ ] 7. Exercise local account, session, OAuth and write workflows against both servers.
 - [ ] 8. Verify identity resolution, subscriptions, relay sync, proxying and migration in isolation.

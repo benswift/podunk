@@ -11,7 +11,7 @@ import text/json (parse-json)
 import text/parse (ParseOutcome, Parsed, Failed)
 import text/base64/encoding (base64-decode-bytes, base64-encode-bytes, base64-raw-standard-encoding)
 
-export Document, parse-document, integer, binary, document-json, check-document
+export Document, parse-document, integer, binary, document-json, check-document, field
 
 data Document
   | Checked: Json -> Document

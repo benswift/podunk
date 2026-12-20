@@ -3,5 +3,15 @@
 | Query | Status | Independent check |
 |---|---|---|
 | [com.atproto.server.describeServer](https://github.com/bluesky-social/atproto/blob/c359beb45a1565b88ccae524c5ba6215e45d2bff/lexicons/com/atproto/server/describeServer.json) | local service DID and empty signup domain list | @atproto/pds 0.7.2 |
+| com.atproto.repo.getRecord | local DID, collection, rkey and optional CID | TypeScript records and cidForLex |
+| com.atproto.sync.getLatestCommit | local DID | TypeScript commit CID and revision |
+| com.atproto.sync.getRepo | full CAR only | byte comparison with TypeScript export |
 
 All other XRPC methods remain unsupported. The [XRPC specification](https://atproto.com/specs/xrpc) defines the wire protocol. The HTTP harness checks status, media type, declared content length where present, required output fields and the official error shape for an incorrect verb and unknown query. It uses a disposable Express app from the official package, without background federation workers. The loopback service DIDs describe test configuration only.
+
+The three repository queries require a loaded archive. Handle resolution,
+historical reads and incremental sync remain unsupported. The harness uses
+the official [repository](https://github.com/bluesky-social/atproto/tree/c359beb45a1565b88ccae524c5ba6215e45d2bff/lexicons/com/atproto/repo)
+and [sync](https://github.com/bluesky-social/atproto/tree/c359beb45a1565b88ccae524c5ba6215e45d2bff/lexicons/com/atproto/sync)
+Lexicons for response shapes. Only describeServer and generic errors run
+against the disposable TypeScript HTTP server.

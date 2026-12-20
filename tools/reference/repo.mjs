@@ -1,3 +1,4 @@
+import { cidForLex } from '@atproto/lex-cbor'
 import { blocksToCarFile } from '@atproto/car'
 import { P256Keypair, Secp256k1Keypair, bytesToMultibase } from '@atproto/crypto'
 import { MemoryBlockstore, Repo } from '@atproto/repo'
@@ -17,6 +18,8 @@ for (const Scheme of [P256Keypair, Secp256k1Keypair]) {
     const car = await blocksToCarFile(init.cid, init.newBlocks)
     examples.push({ did, rev, root: init.cid.toString(), car: Buffer.from(car).toString('base64'),
       algorithm: key.jwtAlg, key: key.did(), multibase: bytesToMultibase(key.publicKeyBytes(), 'base58btc'),
+      cids: Object.fromEntries(await Promise.all(writes.map(async w =>
+        [w.collection + "/" + w.rkey, (await cidForLex(w.record)).toString()]))),
       records: Object.fromEntries(writes.map(w => [w.collection + '/' + w.rkey, w.record])) })
   }
 }

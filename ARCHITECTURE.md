@@ -32,8 +32,17 @@ Tree restoration consumes blocks once, checks prefix lengths and strictly ascend
 
 ## Verification
 
-The verifier is a separate native test driver while the server entry point is pending. Cinch decodes public inputs and binds the multicodec to the algorithm. The C adapter converts compact signature components to OpenSSL’s internal DER input, enforces low S using the provider's curve order and calls EVP_DigestVerify with SHA-256. The driver returns 0 for verification, 1 for rejection and 2 for malformed invocation or provider failure. It never needs the private signing key.
+The verifier and loopback server share the signature adapter. Cinch decodes public inputs and binds the multicodec to the algorithm. The C adapter converts compact signature components to OpenSSL’s internal DER input, enforces low S using the provider's curve order and calls EVP_DigestVerify with SHA-256. The driver returns 0 for verification, 1 for rejection and 2 for malformed invocation or provider failure. It never needs the private signing key.
 
 ## Signed snapshot import
 
 The repository verifier accepts an expected DID and public key separately from the archive. It requires the version-3 commit shape with null prev, validates the revision, removes sig, encodes the unsigned fields and verifies their signature. It reconstructs the MST, validates each repository path and loads the referenced DAG-CBOR documents. Identity resolution, record-specific Lexicon checks and freshness checks are separate work. The signature proves integrity under the supplied key only.
+
+## Read-only service
+
+The server loads one complete signed CAR before opening its listener. Only
+the repository module can construct VerifiedRepo. It checks the expected
+DID, signature, MST and record payloads and rejects unrelated blocks.
+The handler retains both the verified index and original bytes so a full
+export preserves the CAR exactly. A restart verifies the file again.
+The operator supplies the public key until DID resolution is available.
