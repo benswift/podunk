@@ -47,7 +47,7 @@ run = "uv run --no-project python -B tools/trees.py"
 
 [tasks."test:reference"]
 depends = ["build","verify-build"]
-run = ["uv run --no-project python -B tools/generated.py differential", "node tools/reference/signatures.mjs", "uv run --no-project python -B tools/repositories.py", "node tools/reference/import.mjs"]
+run = ["uv run --no-project python -B tools/generated.py differential", "node tools/reference/signatures.mjs", "uv run --no-project python -B tools/repositories.py", "node tools/reference/import.mjs", "node tools/reference/diff.mjs"]
 
 [tasks.conformance]
 depends = ["lex-build", "build", "verify-build"]

@@ -1,3 +1,4 @@
+import diff (changes, operations)
 import data/json
 import edits
 import language
@@ -64,6 +65,15 @@ validate kind text =
       None -> None
     None -> None
   else if kind == "height" then Some (nat-to-string (key-height (string-to-bytes text)))
+  else if kind == "diff" then case parse-document text of
+    Some input -> case (field "before" (document-json input), field "after" (document-json input)) of
+      (Some old, Some new) -> case (check-document old, check-document new) of
+        (Some before, Some after) -> case changes before after of
+          Some items -> Some (print-json (operations items))
+          None -> Some "invalid"
+        _ -> Some "invalid"
+      _ -> Some "invalid"
+    None -> Some "invalid"
   else if kind == "proof" then case parse-document text of
     None -> Some "invalid"
     Some input -> case (field "index" (document-json input), field "keys" (document-json input)) of

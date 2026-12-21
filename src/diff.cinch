@@ -1,0 +1,60 @@
+import model
+import path
+import content
+import data/json
+import data/option
+import data/list
+import data/string
+
+export Change, changes, operations, changed-path
+
+data Change
+  | Created: RepoPath -> Cid -> Change
+  | Updated: RepoPath -> Cid -> Cid -> Change
+  | Deleted: RepoPath -> Cid -> Change
+
+changed-path: Change -> RepoPath
+changed-path change = case change of
+  Created path _ -> path
+  Updated path _ _ -> path
+  Deleted path _ -> path
+
+-- Examine the new index for additions and replacements, then the old
+-- index for deletions. A path can appear only once in the result.
+scan: Bool -> Json -> Json -> List Change -> Option (List Change)
+scan deleting items other acc = case items of
+  JObjEnd -> Some acc
+  JObj name (JStr text) rest -> case (parse-path name, parse-cid text) of
+    (Some path, Some cid) -> case field name other of
+      None -> scan deleting rest other (Cons (if deleting then Deleted path cid else Created path cid) acc)
+      Some (JStr prev) -> if deleting || prev == text then scan deleting rest other acc else case parse-cid prev of
+        Some old -> scan deleting rest other (Cons (Updated path old cid) acc)
+        None -> None
+      _ -> None
+    _ -> None
+  _ -> None
+
+changes: Document -> Document -> Option (List Change)
+changes before after =
+  let old = document-json before in
+  let new = document-json after in
+  case scan False new old Nil of
+    None -> None
+    Some acc -> scan True old new acc
+
+link: Cid -> Json
+link cid = JObj "$link" (JStr (render-cid cid)) JObjEnd
+
+operation: Change -> Json
+operation change =
+  let name = render-path (changed-path change) in
+  let fields = case change of
+        Created _ cid -> JObj "action" (JStr "create") (JObj "cid" (link cid) JObjEnd)
+        Updated _ old cid -> JObj "action" (JStr "update") (JObj "cid" (link cid) (JObj "prev" (link old) JObjEnd))
+        Deleted _ old -> JObj "action" (JStr "delete") (JObj "cid" JNull (JObj "prev" (link old) JObjEnd)) in
+  JObj "path" (JStr name) fields
+
+operations: List Change -> Json
+operations items = case items of
+  Nil -> JArrEnd
+  Cons change rest -> JArr (operation change) (operations rest)

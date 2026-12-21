@@ -39,6 +39,7 @@
 - [ ] 7. Exercise local account, session, OAuth and write workflows against both servers.
 - [x] 8. Resolve a matching local did:web and handle and verify the repository with the resulting key.
 - [x] 8. Generate covering proofs and verify all six firehose cases with the TypeScript consumer.
+- [x] 8. Compare create, update and delete operations with TypeScript DataDiff.
 - [x] 8. Serve signed record proofs and selected repository blocks to the official client.
 - [ ] 8. Verify partial tree updates in Cinch and publish sequenced events.
 - [ ] 8. Verify identity resolution, subscriptions, relay sync, proxying and migration in isolation.
