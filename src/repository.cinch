@@ -1,3 +1,4 @@
+import tree (covering-proof)
 import car
 import cbor
 import content
@@ -13,7 +14,7 @@ import data/option
 import data/json
 import data/string
 
-export VerifiedRepo, verify-repo, repo-json, repo-owner, repo-head, get-record
+export record-proof, VerifiedRepo, verify-repo, repo-json, repo-owner, repo-head, get-record
 
 data VerifiedRepo
   | Verified: Did -> Tid -> Cid -> Json -> Json -> VerifiedRepo
@@ -111,4 +112,19 @@ get-record repo path requested = case repo of
         let matches = case requested of None -> True; Some value -> value == cid in
         let uri = string-concat-all ["at://", render-did owner, "/", name] in
         if matches then Some (JObj "uri" (JStr uri) (JObj "cid" (JStr cid) (JObj "value" record JObjEnd))) else None
+      _ -> None
+
+record-proof: VerifiedRepo -> Bytes -> RepoPath -> Option Bytes
+record-proof repo archive path = case repo of
+  Verified _ _ root index _ ->
+    let name = render-path path in
+    case (read-car archive, check-document index) of
+      (Some (_, blocks), Some doc) -> case (extract (render-cid root) blocks, covering-proof doc [name]) of
+        (Some (commit, rest), Some (top, children)) -> case field name index of
+          None -> write-car commit (Cons top children)
+          Some (JStr cid) -> case extract cid rest of
+            Some (record, _) -> write-car commit (Cons top (Cons record children))
+            None -> None
+          _ -> None
+        _ -> None
       _ -> None

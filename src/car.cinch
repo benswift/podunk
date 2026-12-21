@@ -12,7 +12,7 @@ import data/result
 import data/machine
 import text/binary
 
-export write-car, read-car
+export write-car, read-car, write-blocks
 
 frame: Bytes -> Option Bytes
 frame bytes = case checked-nat-to-i64 (bytes-len bytes) of
@@ -31,14 +31,21 @@ sections blocks acc = case blocks of
 write-car: Block -> List Block -> Option Bytes
 write-car root children =
   let link = JObj "$link" (JStr (render-cid (block-cid root))) JObjEnd in
-  let header = JObj "roots" (JArr link JArrEnd) (JObj "version" (JNum 1) JObjEnd) in
+  archive-with (JArr link JArrEnd) (Cons root children)
+
+write-blocks: List Block -> Option Bytes
+write-blocks blocks = archive-with JArrEnd blocks
+
+archive-with: Json -> List Block -> Option Bytes
+archive-with roots blocks =
+  let header = JObj "roots" roots (JObj "version" (JNum 1) JObjEnd) in
   case check-document header of
     None -> None
     Some doc -> case encode-document doc of
       None -> None
       Some bytes -> case frame bytes of
         None -> None
-        Some chunk -> sections (Cons root children) [chunk]
+        Some chunk -> sections blocks [chunk]
 
 read-frame: Bytes -> Nat -> Option (Bytes, Nat)
 read-frame input pos = case binary-read-uvarint input pos of

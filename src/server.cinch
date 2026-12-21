@@ -1,3 +1,7 @@
+import car (read-car, write-blocks)
+import content
+import restore (extract)
+import text/url (url-values-get-all)
 import identity
 import data/machine
 import text/strconv (parse-uint)
@@ -59,11 +63,44 @@ read-record repo request =
           Some record -> reply 200 record
     _ -> problem 400 "InvalidRequest" "Expected repo, collection and rkey"
 
+requested-blocks: List Bytes -> List Block -> List String -> List Block -> HttpWireResponse
+requested-blocks keys blocks seen found = case keys of
+  Nil -> case write-blocks (reverse found) of
+    None -> problem 500 "InternalServerError" "Cannot encode blocks"
+    Some bytes -> http-response-bytes 200 "application/vnd.ipld.car" bytes
+  Cons raw rest -> case string-from-bytes raw of
+    None -> problem 400 "InvalidRequest" "Invalid CID encoding"
+    Some key -> case parse-cid key of
+      None -> problem 400 "InvalidRequest" "Invalid CID"
+      Some cid -> if elem key seen then requested-blocks rest blocks seen found else case extract (render-cid cid) blocks of
+        None -> problem 400 "BlockNotFound" "Unknown block"
+        Some (block, others) -> requested-blocks rest others (Cons key seen) (Cons block found)
+
+blocks-response: Bytes -> HttpWireRequest -> HttpWireResponse
+blocks-response archive request = case req-query request of
+  Err _ -> problem 400 "InvalidRequest" "Invalid query"
+  Ok params -> case url-values-get-all (string-to-bytes "cids") params of
+    Nil -> problem 400 "InvalidRequest" "Expected cids"
+    keys -> case read-car archive of
+      None -> problem 500 "InternalServerError" "Cannot read repository"
+      Some (_, blocks) -> requested-blocks keys blocks Nil Nil
+
+proof-response: VerifiedRepo -> Bytes -> HttpWireRequest -> HttpWireResponse
+proof-response repo archive request = case (req-query-param request "collection", req-query-param request "rkey") of
+  (Some collection, Some key) -> case parse-path (string-concat-all [collection, "/", key]) of
+    None -> problem 400 "InvalidRequest" "Invalid record path"
+    Some path -> case record-proof repo archive path of
+      None -> problem 500 "InternalServerError" "Cannot build proof"
+      Some bytes -> http-response-bytes 200 "application/vnd.ipld.car" bytes
+  _ -> problem 400 "InvalidRequest" "Expected collection and rkey"
+
 sync-read: VerifiedRepo -> Bytes -> HttpWireRequest -> HttpWireResponse
 sync-read repo archive request = case req-query-param request "did" of
   None -> problem 400 "InvalidRequest" "Expected did"
   Some owner ->
     if owner /= render-did (repo-owner repo) then problem 400 "RepoNotFound" "Unknown repository"
+    else if req-path request == "/xrpc/com.atproto.sync.getBlocks" then blocks-response archive request
+    else if req-path request == "/xrpc/com.atproto.sync.getRecord" then proof-response repo archive request
     else if req-path request == "/xrpc/com.atproto.sync.getLatestCommit" then reply 200 (repo-head repo)
     else case req-query-param request "since" of
       Some _ -> problem 400 "InvalidRequest" "Incremental sync unavailable"
@@ -81,7 +118,7 @@ dispatch service state request =
     Loaded repo archive ->
       if route == "/xrpc/com.atproto.repo.getRecord" then read-record repo request
       else if route == "/xrpc/com.atproto.repo.listRecords" then list-response repo request
-      else if route == "/xrpc/com.atproto.sync.getRepo" || route == "/xrpc/com.atproto.sync.getLatestCommit" then sync-read repo archive request
+      else if elem route ["/xrpc/com.atproto.sync.getRepo", "/xrpc/com.atproto.sync.getLatestCommit", "/xrpc/com.atproto.sync.getBlocks", "/xrpc/com.atproto.sync.getRecord"] then sync-read repo archive request
       else problem 400 "InvalidRequest" "Unknown method"
 
 write-action: String -> Option String

@@ -12,6 +12,8 @@
 | com.atproto.identity.resolveHandle | configured did:web host | @atproto/common-web |
 | com.atproto.identity.resolveDid | configured did:web host | signing key checked against the CAR |
 | com.atproto.sync.getRepo | full CAR only | byte comparison with TypeScript export |
+| com.atproto.sync.getRecord | current signed inclusion or absence proof | @atproto/repo verifyProofs after restart and deletion |
+| com.atproto.sync.getBlocks | rootless CAR, current snapshot only | official client and byte comparison with record proof |
 | com.atproto.repo.createRecord | local token, explicit or generated key, swapCommit | TypeScript CAR verification |
 | com.atproto.repo.putRecord | local token, swapRecord and swapCommit | TypeScript CAR verification |
 | com.atproto.repo.deleteRecord | local token and CID preconditions | rollback, restart and TypeScript CAR verification |

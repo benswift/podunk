@@ -67,3 +67,14 @@ references from post, like, follow and profile records in packages/pds/lexicons
 and includes core types from lexicons/com. See vendor/atproto for attribution.
 The official client scenario exercises post keys, length limits, required
 fields, dates, image embeds and rejection of invalid updates in a batch.
+
+## Sync reads
+
+The [getRecord Lexicon](https://github.com/bluesky-social/atproto/blob/c359beb45a1565b88ccae524c5ba6215e45d2bff/lexicons/com/atproto/sync/getRecord.json)
+requires proof even for an absent record. The server includes the current
+signed commit, covering tree blocks and the record block when present.
+The [getBlocks handler](https://github.com/bluesky-social/atproto/blob/c359beb45a1565b88ccae524c5ba6215e45d2bff/packages/pds/src/api/com/atproto/sync/getBlocks.ts)
+uses a rootless CAR. A missing block fails the whole request. Cinch uses
+the declared BlockNotFound error where that handler uses InvalidRequest.
+Neither route queries retained snapshots. The normal single-root repository
+importer still rejects a rootless CAR.

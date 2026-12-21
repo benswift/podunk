@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
-import { createHmac } from 'node:crypto'
+import { readCar, readCarWithRoot } from '@atproto/car'
+import { formatDidKey } from '@atproto/crypto'
+import { parseCid } from '@atproto/lex-data'
+import { verifyProofs } from '@atproto/repo'
+import { createHmac, createPublicKey, ECDH } from 'node:crypto'
 import { join } from 'node:path'
 import { AtpAgent } from '@atproto/api'
 
@@ -25,6 +29,32 @@ const rejected = async (name, token, method) => {
   const res = await fetch(service + '/xrpc/com.atproto.server.' + name,
     { method, headers: { authorization: 'Bearer ' + token } })
   assert.equal(res.status, 401)
+}
+
+async function checkProof(recordCid) {
+  const { x, y } = createPublicKey(read('signing.pem')).export({ format: 'jwk' })
+  const point = Buffer.concat([Buffer.of(4), Buffer.from(x, 'base64url'), Buffer.from(y, 'base64url')])
+  const signingKey = formatDidKey('ES256', ECDH.convertKey(point, 'prime256v1', undefined, undefined, 'compressed'))
+  const sync = new AtpAgent({ service }).com.atproto.sync
+  const params = { collection, rkey: target.rkey }
+  const proof = await sync.getRecord({ did, ...params })
+  const claim = { ...params, cid: recordCid ? parseCid(recordCid) : null }
+  const checked = await verifyProofs(proof.data, [claim], did, signingKey)
+  assert.deepEqual(checked, { verified: [claim], unverified: [] })
+  const { root, blocks } = await readCarWithRoot(proof.data)
+  assert.equal(root.toString(), (await sync.getLatestCommit({ did })).data.cid)
+  const cids = recordCid ? [recordCid, root.toString(), recordCid] : [root.toString()]
+  const response = await sync.getBlocks({ did, cids })
+  const subset = await readCar(response.data)
+  assert.deepEqual(subset.roots, [])
+  assert.equal(subset.blocks.size, new Set(cids).size)
+  for (const text of cids) {
+    const cid = parseCid(text)
+    assert.ok(blocks.has(cid))
+    assert.deepEqual(Buffer.from(subset.blocks.get(cid)), Buffer.from(blocks.get(cid)))
+  }
+  await assert.rejects(sync.getBlocks({ did, cids: ['bad'] }), e => e.status === 400)
+  return root.toString()
 }
 
 if (phase === 'create') {
@@ -80,7 +110,11 @@ if (phase === 'create') {
   assert.equal(data.value.embed.images[0].image.ref.toString(), cid)
   const fetched = await agent.com.atproto.sync.getBlob({ did, cid })
   assert.deepEqual(Buffer.from(fetched.data), image)
+  const previous = await checkProof(root)
   await agent.com.atproto.repo.deleteRecord({ ...target, swapRecord: root })
+  await checkProof(null)
+  await assert.rejects(agent.com.atproto.sync.getBlocks({ did, cids: [previous, root] }),
+    e => e.status === 400 && e.error === 'BlockNotFound')
   await assert.rejects(agent.com.atproto.sync.getBlob({ did, cid }), e => e.error === 'BlobNotFound')
   // Exercise the same authenticated client after a process restart.
   const api = agent.com.atproto.repo
