@@ -1,7 +1,9 @@
 #!/bin/sh
 set -euC
 umask 077
-pq="$(cd "$(dirname "$0")/.." && pwd)/.work/pq"
+bindir="$(cd "$(dirname "$0")" && pwd)"
+pq="$bindir/pq"
+if [ ! -x "$pq" ]; then pq="$bindir/../.work/pq"; fi
 test -x "$pq"
 cd -- "$1"
 test -f signing.pem

@@ -1,0 +1,63 @@
+# cinch-pds 0.1.0-alpha.1
+
+Local testing only. Use a disposable identity. The server binds to
+127.0.0.1. Anyone on the host can read published records and linked images.
+The application does not provide OAuth, public federation or migration
+between PDS operators.
+
+## Run
+
+Use x86_64 Ubuntu 26.04 with OpenSSL 3.5 and the SQLite runtime. Verify
+the archive checksum before unpacking. From the extracted directory run
+
+```sh
+bin/init-local.sh "$HOME/.cinch-pds-test" repository.test
+server="$PWD/bin/server"
+(cd "$HOME/.cinch-pds-test" && "$server" local did:web:repository.test 2583)
+```
+
+Initialise a fresh directory only once. Restart with the same DID. Connect
+an AT Protocol client to `http://127.0.0.1:2583`. Use `repository.test` and
+the random app password saved in the private account directory. A separate
+`access.token` grants permanent write access. Store the directory on an
+encrypted private volume. The files contain unencrypted keys.
+
+Use `secure` instead of `local` for TLS 1.3 with X25519MLKEM768 and the
+30-day self-signed test certificate `tls.crt`. Only clients that trust the
+certificate and support this group can connect.
+
+## Optional systemd service
+
+On a disposable Ubuntu machine, copy the extracted directory to
+`/opt/cinch-pds`. The following commands assume root and a fresh installation.
+
+```sh
+useradd --system --home-dir /var/lib/cinch-pds --shell /usr/sbin/nologin cinch-pds
+/opt/cinch-pds/bin/init-local.sh /var/lib/cinch-pds repository.test
+chown -R cinch-pds:cinch-pds /var/lib/cinch-pds
+printf '%s\n' 'PDS_DID=did:web:repository.test' >/etc/cinch-pds.conf
+install -m 0644 /opt/cinch-pds/cinch-pds.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now cinch-pds
+```
+
+## Backup and restore
+
+Stop the service before copying the entire private directory. Include
+`repo.sqlite`, all blobs and all keys. Keep a separate trusted copy of
+`mldsa.pub`. Restore to an empty private directory owned by the service
+user with mode 0700. Compare the public key with the trusted copy, then
+start the server with the same DID. Verify the latest commit and retrieve
+a known image. Restoring an older database can revive revoked sessions.
+Keep old backups offline. A repository CAR alone omits the images and keys.
+
+To verify an exported CAR against its detached signature downloaded from
+`/local/archive.mldsa65`, use `bin/pq verify PINNED_PUBLIC_KEY CAR SIGNATURE`.
+Download both files at the same revision. This checks integrity, not freshness.
+
+## Limits
+
+The latest signed snapshot must fit in 4 MiB. Images have a 1,000,000-byte
+limit. The server recognises PNG, JPEG and GIF headers. It retains unlinked
+image files. One slow connection can delay other requests. The test account
+has no public DID registration or recovery service.

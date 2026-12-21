@@ -57,6 +57,9 @@ jobs:
       - name: Loopback integration and hybrid TLS
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: mise run test:integration
+      - name: Extract package and restore an account
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: mise run test:package
       - name: Offline tests and conformance
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |

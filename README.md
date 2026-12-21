@@ -30,6 +30,9 @@ See [hybrid TLS, ML-DSA backup verification and account upgrades](docs/developme
 
 ## Development
 
+Run `mise run package` to build the local Linux alpha archive in `.work/`.
+See [installation and recovery](deploy/README.md).
+
 See the [test commands](docs/development.md), [conformance report](CONFORMANCE.md),
 [architecture](ARCHITECTURE.md) and [Cinch notes](CINCH.md).
 

@@ -16,7 +16,7 @@ run = "sh tools/setup.sh"
 
 [tasks.build]
 run = "cinch build src/main.cinch -o .work/syntax"
-sources = ["src/*.cinch", "tools/setup.sh"]
+sources = ["src/*.cinch", "tools/setup.sh", "tools/cinch-revision"]
 outputs = [".work/syntax"]
 
 [tasks.run]
@@ -75,13 +75,13 @@ run = "sh tools/probes.sh"
 
 [tasks.verify-build]
 run = "sh tools/build-native.sh verify"
-sources = ["src/*.cinch", "native/*.c", "tools/build-native.sh"]
+sources = ["src/*.cinch", "native/*.c", "tools/build-native.sh", "tools/cinch-revision"]
 outputs = [".work/verify"]
 
 [tasks.server-build]
 depends = ["pq-build"]
 run = "sh tools/build-native.sh server"
-sources = ["src/*.cinch", "native/*.c", "tools/build-native.sh"]
+sources = ["src/*.cinch", "native/*.c", "tools/build-native.sh", "tools/cinch-revision"]
 outputs = [".work/server"]
 
 [tasks.serve]
@@ -93,5 +93,13 @@ run = ["npm ci --prefix tools/pds --ignore-scripts --no-audit --no-fund", "npm r
 
 [tasks.pq-build]
 run = "cinch build src/pq.cinch -o .work/pq"
-sources = ["src/attestation.cinch", "src/pq.cinch"]
+sources = ["src/attestation.cinch", "src/pq.cinch", "tools/cinch-revision"]
 outputs = [".work/pq"]
+
+[tasks.package]
+depends = ["server-build"]
+run = "uv run --no-project python -B tools/package_local.py"
+
+[tasks."test:package"]
+depends = ["package"]
+run = "uv run --no-project python -B tools/check_package.py"

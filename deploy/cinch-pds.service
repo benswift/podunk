@@ -1,0 +1,31 @@
+[Unit]
+Description=Cinch single-account PDS (loopback)
+After=network.target
+
+[Service]
+User=cinch-pds
+Group=cinch-pds
+StateDirectory=cinch-pds
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/cinch-pds
+EnvironmentFile=/etc/cinch-pds.conf
+ExecStart=/opt/cinch-pds/bin/server local ${PDS_DID} 2583
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+CapabilityBoundingSet=
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target
