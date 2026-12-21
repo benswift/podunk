@@ -1,0 +1,229 @@
+import syntax
+import path
+import language
+import formats
+import model
+import data/json
+import data/machine
+import data/list
+import data/nat
+import data/int
+import data/string
+import data/bytes
+import data/result
+import data/option
+import text/base64/encoding (base64-raw-standard-encoding, base64-standard-encoding, base64-decode-bytes)
+
+export schema-ok, record-ok
+
+foreign import ccall "pds_graphemes" count-clusters: I64 -> I64 -> [IO] I64
+
+#[inline(never)]
+keep-alive: Bytes -> I64 -> I64
+keep-alive bytes count = let _ = bytes-len bytes in count
+
+present: forall a. Option a -> Bool
+present item = case item of Some _ -> True; None -> False
+
+object-value: Json -> Bool
+object-value value = case value of
+  JObjEnd -> True
+  JObj _ _ _ -> True
+  _ -> False
+
+has-field: Json -> String -> String -> Bool
+has-field obj key expected = case field key obj of
+  Some (JStr name) -> name == expected
+  _ -> False
+
+member-string: String -> Json -> Bool
+member-string name values = case values of
+  JArr (JStr value) rest -> name == value || member-string name rest
+  _ -> False
+
+string-list: String -> Json -> Json
+string-list key obj = case field key obj of Some items -> items; None -> JArrEnd
+
+valid-defs: Json -> Bool
+valid-defs defs = case defs of
+  JObjEnd -> True
+  JObj label def rest -> case field "type" def of
+    Some (JStr kind) ->
+      let primary = elem kind ["query","procedure","subscription","permission-set","record"] in
+      let ordinary = elem kind ["boolean","integer","string","bytes","cid-link","blob","array","object","token"] in
+      let shape = case field "record" def of Some obj -> has-field obj "type" "object" && present (field "properties" obj); None -> False in
+      (ordinary || (primary && label == "main")) && (kind /= "record" || shape) && valid-defs rest
+    _ -> False
+  _ -> False
+
+schema-ok: Json -> Bool
+schema-ok schema = case (field "lexicon" schema, field "id" schema, field "defs" schema) of
+  (Some (JNum n), Some (JStr name), Some defs) -> n == 1 && present (parse-nsid name) && valid-defs defs
+  _ -> False
+
+#[diverges]
+format-ok: Json -> String -> Bool
+format-ok schema value = case field "format" schema of
+  None -> True
+  Some (JStr "did") -> present (parse-did value)
+  Some (JStr "handle") -> present (parse-handle value)
+  Some (JStr "at-identifier") -> present (parse-identifier value)
+  Some (JStr "nsid") -> present (parse-nsid value)
+  Some (JStr "at-uri") -> present (parse-uri value)
+  Some (JStr "cid") -> present (parse-candidate value)
+  Some (JStr "datetime") -> present (parse-datetime value)
+  Some (JStr "language") -> present (parse-language value)
+  Some (JStr "uri") -> present (parse-absolute value)
+  Some (JStr "tid") -> present (parse-tid value)
+  Some (JStr "record-key") -> present (parse-key value)
+  _ -> False
+
+bounds: Json -> String -> String -> Int -> Bool
+bounds schema low high n =
+  let lower = case field low schema of None -> True; Some (JNum v) -> n >= v; _ -> False in
+  let upper = case field high schema of None -> True; Some (JNum v) -> n <= v; _ -> False in
+  lower && upper
+
+length-ok: Json -> Nat -> Bool
+length-ok schema n = bounds schema "minLength" "maxLength" (nat-to-int n)
+
+cluster-ok: Json -> String -> [IO] Bool
+cluster-ok schema value =
+  if not (present (field "minGraphemes" schema) || present (field "maxGraphemes" schema)) then True else do
+    let raw = string-to-bytes value
+    n <- keep-alive raw (count-clusters (bytes-data raw) (bytes-len-i64 raw))
+    n >= 0 && bounds schema "minGraphemes" "maxGraphemes" (int-from-i64 n)
+
+same: Json -> Json -> Bool
+same a b = case (a,b) of
+  (JNum x, JNum y) -> x == y
+  (JStr x, JStr y) -> x == y
+  (JBool x, JBool y) -> x == y
+  _ -> False
+
+contains-value: Json -> Json -> Bool
+contains-value value items = case items of
+  JArr item rest -> same item value || contains-value value rest
+  _ -> False
+
+allowed: Json -> Json -> Bool
+allowed schema value =
+  let fixed = case field "const" schema of Some expected -> same value expected; None -> True in
+  let listed = case field "enum" schema of Some items -> contains-value value items; None -> True in
+  fixed && listed
+
+mime-ok: String -> Json -> Bool
+mime-ok mime items = case items of
+  JArr (JStr name) rest ->
+    let wildcard = case break (\c -> c == '/') (unpack mime) of (prefix, _) -> string-concat (pack prefix) "/*" in
+    name == mime || name == wildcard || name == "*/*" || mime-ok mime rest
+  _ -> False
+
+blob-value: Json -> Json -> Bool
+blob-value schema obj = case (field "mimeType" obj, field "size" obj, field "ref" obj) of
+  (Some (JStr mime), Some (JNum n), Some (JObj "$link" (JStr cid) JObjEnd)) ->
+    let accepted = case field "accept" schema of Some types -> mime-ok mime types; None -> True in
+    has-field obj "$type" "blob" && accepted && present (parse-candidate cid) && n >= 0 && bounds schema "minSize" "maxSize" n
+  _ -> False
+
+bytes-value: Json -> String -> Bool
+bytes-value schema text =
+  let raw = string-to-bytes text in
+  case base64-decode-bytes base64-raw-standard-encoding raw of
+    Ok bytes -> length-ok schema (bytes-len bytes)
+    Err _ -> case base64-decode-bytes base64-standard-encoding raw of
+      Ok bytes -> length-ok schema (bytes-len bytes)
+      Err _ -> False
+
+required-ok: Json -> Json -> Bool
+required-ok obj keys = case keys of
+  JArrEnd -> True
+  JArr (JStr key) rest -> present (field key obj) && required-ok obj rest
+  _ -> False
+
+#[diverges]
+properties-ok: Json -> String -> Json -> Json -> Json -> Nat -> [IO] Bool
+properties-ok catalog nsid obj props nullable fuel = case props of
+  JObjEnd -> True
+  JObj key schema rest -> do
+    good <- case field key obj of
+      None -> True
+      Some JNull -> member-string key nullable
+      Some value -> conforms catalog nsid schema value fuel
+    good && properties-ok catalog nsid obj rest nullable fuel
+  _ -> False
+
+#[diverges]
+array-ok: Json -> String -> Json -> Json -> Json -> Nat -> Nat -> [IO] Bool
+array-ok catalog nsid schema items values count fuel = case values of
+  JArrEnd -> length-ok schema count
+  JArr value rest -> conforms catalog nsid items value fuel && array-ok catalog nsid schema items rest (count + 1) fuel
+  _ -> False
+
+resolve: Json -> String -> String -> Option (String, Json)
+resolve catalog nsid name = case break (\c -> c == '#') (unpack name) of
+  (first, rest) ->
+    let base = if pack first == "" then nsid else pack first in
+    let key = case rest of Nil -> "main"; Cons _ suffix -> pack suffix in
+    case field base catalog of
+      Some doc -> case field "defs" doc of
+        Some defs -> case field key defs of
+          Some def -> Some (base, def)
+          None -> None
+        None -> None
+      None -> None
+
+#[diverges]
+reference-ok: Json -> String -> String -> Json -> Nat -> [IO] Bool
+reference-ok catalog nsid name value fuel = case resolve catalog nsid name of
+  None -> False
+  Some (base, def) -> if has-field def "type" "token" then (case value of JStr s -> s == name; _ -> False) else conforms catalog base def value fuel
+
+#[diverges]
+union-ok: Json -> String -> Json -> Json -> Nat -> [IO] Bool
+union-ok catalog nsid schema value fuel = case field "$type" value of
+  Some (JStr tag) ->
+    let closed = case field "closed" schema of Some (JBool True) -> True; _ -> False in
+    let refs = string-list "refs" schema in
+    let local = case break (\c -> c == '#') (unpack tag) of (prefix, suffix) -> pack prefix == nsid && member-string (pack suffix) refs in
+    if member-string tag refs || local then reference-ok catalog nsid tag value fuel else not closed
+  _ -> False
+
+#[diverges]
+conforms: Json -> String -> Json -> Json -> Nat -> [IO] Bool
+conforms catalog nsid schema value fuel =
+  if fuel == 0 || not (allowed schema value) then False else
+  let next = fuel - 1 in
+  case (field "type" schema, value) of
+    (Some (JStr "boolean"), JBool _) -> True
+    (Some (JStr "integer"), JNum n) -> bounds schema "minimum" "maximum" n
+    (Some (JStr "string"), JStr text) -> length-ok schema (string-byte-length text) && cluster-ok schema text && format-ok schema text
+    (Some (JStr "bytes"), JObj "$bytes" (JStr text) JObjEnd) -> bytes-value schema text
+    (Some (JStr "cid-link"), JObj "$link" (JStr text) JObjEnd) -> present (parse-candidate text)
+    (Some (JStr "blob"), _) -> blob-value schema value
+    (Some (JStr "unknown"), _) -> object-value value && not (present (field "$bytes" value) || present (field "$link" value) || has-field value "$type" "blob")
+    (Some (JStr "object"), _) -> case field "properties" schema of
+      Some props -> object-value value && required-ok value (string-list "required" schema) && properties-ok catalog nsid value props (string-list "nullable" schema) next
+      None -> False
+    (Some (JStr "array"), _) -> case field "items" schema of
+      Some items -> array-ok catalog nsid schema items value 0 next
+      None -> False
+    (Some (JStr "ref"), _) -> case field "ref" schema of
+      Some (JStr name) -> reference-ok catalog nsid name value next
+      _ -> False
+    (Some (JStr "union"), _) -> union-ok catalog nsid schema value next
+    _ -> False
+
+record-key-ok: String -> String -> Bool
+record-key-ok rule key =
+  present (parse-key key) && (rule == "any" || rule == string-concat "literal:" key || (rule == "tid" && present (parse-tid key)) || (rule == "nsid" && present (parse-nsid key)))
+
+#[diverges]
+record-ok: Json -> String -> Json -> [IO] Bool
+record-ok catalog rkey obj = case field "$type" obj of
+  Some (JStr nsid) -> case resolve catalog nsid nsid of
+    Some (base, def) -> case (field "key" def, field "record" def) of
+      (Some (JStr rule), Some schema) -> base == nsid && has-field def "type" "record" && record-key-ok rule rkey && conforms catalog nsid schema obj 64
+      _ -> False
+    None -> False
+  _ -> False

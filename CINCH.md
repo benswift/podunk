@@ -95,3 +95,7 @@ socket. Reproduce with the login and getSession calls in tools/pds/client.mjs
 using the standard library default HTTP configuration. Limiting each
 connection to one request lets the loop accept the next client. Concurrent
 connections and read deadlines remain open work.
+
+## Grapheme limits
+
+Cinch strings provide byte counts. Lexicon maxGraphemes also needs Unicode extended grapheme boundaries. We use ICU via native/graphemes.c and keep its allocation and cleanup within the call. The compiler tracks that foreign call as IO, so recursive record validation carries IO too. Results depend on the installed ICU Unicode version.

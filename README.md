@@ -12,7 +12,7 @@ federation are still on the [roadmap](ROADMAP.md).
 ## Local test account
 
 On x86_64 Linux, install Git, mise, pkg-config, Clang 21, OpenSSL 3.5 and the
-development libraries for OpenSSL and SQLite.
+development libraries for OpenSSL, ICU (libicu-dev) and SQLite.
 
 ```sh
 mise trust

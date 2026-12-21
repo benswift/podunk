@@ -55,3 +55,5 @@ The [local format](../decisions/003-post-quantum.md) has no official AT
 Protocol fixtures. `tools/test_pq.py` checks OpenSSL signatures in Cinch.
 `tools/integration.py` checks the reverse direction, modified bytes, startup
 checks and hybrid TLS negotiation. These tests run outside the fixture totals.
+
+The [Lexicon specification](https://atproto.com/specs/lexicon) maps to vendor/interop/lexicon. The runner loads the catalogue directly and checks schema and record cases via src/lex.cinch. These fixtures cover a subset of schema rules. They do not establish complete meta-schema validation or XRPC coverage.

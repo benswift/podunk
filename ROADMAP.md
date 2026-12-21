@@ -29,6 +29,7 @@
 - [x] 6. Serve getRecord, getLatestCommit and complete getRepo from a verified local snapshot.
 - [x] 6. Create, replace and delete records with a local write token. Verify signed exports with TypeScript.
 - [x] 6. Apply atomic record batches and paginate collection listings in both directions.
+- [x] 6. Run all 63 upstream Lexicon cases through the native validator.
 - [ ] 6. Generate Lexicon bindings and track XRPC endpoint compatibility.
 - [x] 7. Compare record CRUD, preconditions and record CIDs across both local servers.
 - [x] 7. Test a provisioned local handle and generated app password using the official client.

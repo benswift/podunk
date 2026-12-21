@@ -102,7 +102,30 @@ def classify(kind: str, value: str, valid: bool) -> str:
     return "PASS" if result.stdout.startswith(b"valid") == valid else "FAIL"
 
 
+def lexicon_case(item: dict, catalog: dict, expected: bool) -> str:
+    request = item if "lexicon" in item else {**item, "catalog": catalog}
+    try:
+        result = subprocess.run(
+            [".work/lex", json.dumps(request, ensure_ascii=False)],
+            check=False,
+            capture_output=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return "ERROR"
+    if result.returncode not in (0, 1) or result.stdout or result.stderr:
+        return "ERROR"
+    return "PASS" if (result.returncode == 0) == expected else "FAIL"
+
+
 def inventory() -> dict[str, dict[int, str]]:
+    schemas = [
+        json.loads(path.read_bytes())
+        for path in sorted((ROOT / "lexicon/catalog").glob("*.json"))
+    ]
+    catalog = {schema["id"]: schema for schema in schemas}
+    if len(catalog) != len(schemas):
+        raise ValueError("Duplicate Lexicon ID")
     files = {}
     for path in sorted(ROOT.rglob("*")):
         name = path.relative_to(ROOT).as_posix()
@@ -120,6 +143,11 @@ def inventory() -> dict[str, dict[int, str]]:
             data = json.loads(path.read_bytes())
             assert isinstance(data, list)
             cases = dict.fromkeys(range(len(data)), "UNSUPPORTED")
+            if name.startswith("lexicon/"):
+                cases = {
+                    i: lexicon_case(item, catalog, name.endswith("-valid.json"))
+                    for i, item in enumerate(data)
+                }
             if name == "crypto/signature-fixtures.json":
                 cases = {i: verify_signature(item) for i, item in enumerate(data)}
             if name == "mst/key_heights.json":

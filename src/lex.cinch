@@ -1,0 +1,22 @@
+import lexicon
+import model
+import data/list
+import data/bytes
+import data/json
+import data/option
+import data/result
+import effect/process
+import text/json (parse-json)
+import text/parse (ParseOutcome, Parsed, Failed)
+
+#[diverges]
+main: [IO] Int
+main = case process-args of
+  Ok (Cons input Nil) -> case parse-json "lexicon" (string-to-bytes input) of
+    Failed _ -> 2
+    Parsed obj _ -> case field "lexicon" obj of
+      Some schema -> if schema-ok schema then 0 else 1
+      None -> case (field "catalog" obj, field "rkey" obj, field "data" obj) of
+        (Some catalog, Some (JStr key), Some record) -> if record-ok catalog key record then 0 else 1
+        _ -> 2
+  _ -> 2

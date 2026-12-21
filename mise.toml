@@ -50,11 +50,11 @@ depends = ["build","verify-build"]
 run = ["uv run --no-project python -B tools/generated.py differential", "node tools/reference/signatures.mjs", "uv run --no-project python -B tools/repositories.py", "node tools/reference/import.mjs"]
 
 [tasks.conformance]
-depends = ["build", "verify-build"]
+depends = ["lex-build", "build", "verify-build"]
 run = "uv run --no-project python -B tools/conformance.py"
 
 [tasks.test]
-depends = ["build", "verify-build"]
+depends = ["lex-build", "build", "verify-build"]
 run = "mise run --continue-on-error test:unit ::: test:property ::: test:differential ::: conformance"
 
 [tasks."test:integration"]
@@ -65,7 +65,7 @@ run = "LOG_ENABLED=false uv run --no-project python -B tools/integration.py"
 run = "echo 'UNSUPPORTED - isolated two-account environment required' >&2; exit 2"
 
 [tasks.clean]
-run = "rm -rf .work/pq .work/pq.ll* .work/server .work/server.ll* src/build probes/build .work/verify .work/verify.ll* .work/*-ecdsa.o .work/*-sign.o .work/syntax .work/syntax.ll*"
+run = "rm -rf .work/lex .work/lex.ll* .work/graphemes.o .work/pq .work/pq.ll* .work/server .work/server.ll* src/build probes/build .work/verify .work/verify.ll* .work/*-ecdsa.o .work/*-sign.o .work/syntax .work/syntax.ll*"
 
 [tasks."test:interop"]
 depends = ["conformance"]
@@ -103,3 +103,8 @@ run = "uv run --no-project python -B tools/package_local.py"
 [tasks."test:package"]
 depends = ["package"]
 run = "uv run --no-project python -B tools/check_package.py"
+
+[tasks.lex-build]
+run = "sh tools/build-lex.sh"
+sources = ["src/*.cinch", "native/graphemes.c", "tools/build-lex.sh", "tools/cinch-revision"]
+outputs = [".work/lex"]

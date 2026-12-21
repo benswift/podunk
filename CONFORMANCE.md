@@ -9,10 +9,10 @@ One case per JSON array element or non-comment, non-empty text line. The manifes
 | crypto | 12 | 6 | 0 | 6 | 0 | 0 |
 | data-model | 20 | 20 | 0 | 0 | 0 | 0 |
 | firehose | 6 | 0 | 0 | 6 | 0 | 0 |
-| lexicon | 63 | 0 | 0 | 63 | 0 | 0 |
+| lexicon | 63 | 63 | 0 | 0 | 0 | 0 |
 | mst | 178 | 178 | 0 | 0 | 0 | 0 |
 | syntax | 536 | 535 | 1 | 0 | 0 | 0 |
-| Total | 815 | 739 | 1 | 75 | 0 | 0 |
+| Total | 815 | 802 | 1 | 12 | 0 | 0 |
 
 ## Cases requiring review
 
@@ -34,10 +34,10 @@ The [MST history comparison](docs/specs/README.md#empty-tree-regression) found d
 | [data-model/data-model-invalid.json](vendor/interop/data-model/data-model-invalid.json) | 12 | 12 | 0 | 0 | 0 | 0 |
 | [data-model/data-model-valid.json](vendor/interop/data-model/data-model-valid.json) | 5 | 5 | 0 | 0 | 0 | 0 |
 | [firehose/commit-proof-fixtures.json](vendor/interop/firehose/commit-proof-fixtures.json) | 6 | 0 | 0 | 6 | 0 | 0 |
-| [lexicon/lexicon-invalid.json](vendor/interop/lexicon/lexicon-invalid.json) | 7 | 0 | 0 | 7 | 0 | 0 |
-| [lexicon/lexicon-valid.json](vendor/interop/lexicon/lexicon-valid.json) | 3 | 0 | 0 | 3 | 0 | 0 |
-| [lexicon/record-data-invalid.json](vendor/interop/lexicon/record-data-invalid.json) | 50 | 0 | 0 | 50 | 0 | 0 |
-| [lexicon/record-data-valid.json](vendor/interop/lexicon/record-data-valid.json) | 3 | 0 | 0 | 3 | 0 | 0 |
+| [lexicon/lexicon-invalid.json](vendor/interop/lexicon/lexicon-invalid.json) | 7 | 7 | 0 | 0 | 0 | 0 |
+| [lexicon/lexicon-valid.json](vendor/interop/lexicon/lexicon-valid.json) | 3 | 3 | 0 | 0 | 0 | 0 |
+| [lexicon/record-data-invalid.json](vendor/interop/lexicon/record-data-invalid.json) | 50 | 50 | 0 | 0 | 0 | 0 |
+| [lexicon/record-data-valid.json](vendor/interop/lexicon/record-data-valid.json) | 3 | 3 | 0 | 0 | 0 | 0 |
 | [mst/common_prefix.json](vendor/interop/mst/common_prefix.json) | 13 | 13 | 0 | 0 | 0 | 0 |
 | [mst/example_keys.txt](vendor/interop/mst/example_keys.txt) | 156 | 156 | 0 | 0 | 0 | 0 |
 | [mst/key_heights.json](vendor/interop/mst/key_heights.json) | 9 | 9 | 0 | 0 | 0 | 0 |
