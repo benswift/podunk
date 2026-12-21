@@ -30,8 +30,17 @@
 - [x] 6. Create, replace and delete records with a local write token. Verify signed exports with TypeScript.
 - [ ] 6. Generate Lexicon bindings and track XRPC endpoint compatibility.
 - [x] 7. Compare record CRUD, preconditions and record CIDs across both local servers.
+- [x] 7. Test a provisioned local handle and generated app password using the official client.
+- [x] 7. Upload a PNG, publish a post, resume a session after restart, fetch the image and log out.
 - [ ] 7. Exercise local account, session, OAuth and write workflows against both servers.
 - [ ] 8. Verify identity resolution, subscriptions, relay sync, proxying and migration in isolation.
 - [x] 9. Verify detached ML-DSA-65 signatures and hybrid-only TLS with OpenSSL 3.5.
 - [ ] 9. Review key rotation, offline pinning, replay protection and Cinch crypto assurance.
 - [ ] 9. Review secrets, limits, backups, deployment, performance and security.
+
+## Release criteria
+
+- [ ] 0.1.0-alpha.1. Repeat the official client workflow on a clean machine and package the loopback server with upgrade instructions.
+- [ ] 0.1.0-alpha.2. Resolve a test domain, synchronise with an isolated relay and recover a durable event stream after restart.
+- [ ] 0.1.0-alpha.3. Exercise login, posting and social interactions through an existing Bluesky client and isolated AppView.
+- [ ] 0.1.0. Verify migration, recovery, deployment and security review. Resolve outstanding conformance failures and document remaining limitations.

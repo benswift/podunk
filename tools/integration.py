@@ -518,6 +518,23 @@ def writes(expected: tuple[str, str]) -> None:
     )
 
 
+def client_workflow() -> None:
+    with TemporaryDirectory() as tmp:
+        account = Path(tmp) / "client"
+        subprocess.run(["sh", "tools/init-local.sh", account], check=True)
+        args = [str(Path(".work/server").resolve()), "local", "did:web:repository.test"]
+        for phase in ("create", "resume"):
+            with launch(args, account) as url:
+                subprocess.run(
+                    ["node", "tools/pds/client.mjs", url, account, phase],
+                    check=True,
+                    timeout=20,
+                )
+    print(
+        "Official client login, upload, post, restart, refresh, blob retrieval, delete and logout passed"
+    )
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1:
         exercise(sys.argv[1])
@@ -533,3 +550,4 @@ if __name__ == "__main__":
             exercise(native)
         snapshots()
         writes(expected)
+        client_workflow()

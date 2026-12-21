@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { createHmac } from 'node:crypto'
+import { join } from 'node:path'
+import { AtpAgent } from '@atproto/api'
+
+const [service, dir, phase] = process.argv.slice(2)
+assert.equal(new URL(service).hostname, '127.0.0.1')
+const agent = new AtpAgent({ service })
+const did = 'did:web:repository.test'
+const collection = 'app.bsky.feed.post'
+const target = { repo: did, collection, rkey: 'picture' }
+const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+const file = join(dir, 'client.json')
+const read = name => readFileSync(join(dir, name))
+const check = (token, scope) => {
+  const [head, payload, signature] = token.split('.')
+  assert.equal(createHmac('sha256', read('session.key')).update(head + '.' + payload).digest('base64url') === signature, true)
+  const claims = JSON.parse(Buffer.from(payload, 'base64url'))
+  assert.equal(claims.sub, did)
+  assert.equal(claims.scope, scope)
+  assert.ok(claims.exp > Date.now() / 1000)
+}
+const rejected = async (name, token, method) => {
+  const res = await fetch(service + '/xrpc/com.atproto.server.' + name,
+    { method, headers: { authorization: 'Bearer ' + token } })
+  assert.equal(res.status, 401)
+}
+
+if (phase === 'create') {
+  const identifier = read('account.handle').toString()
+  await assert.rejects(agent.login({ identifier, password: 'incorrect' }), e => e.status === 401)
+  await agent.login({ identifier, password: read('app-password').toString().trim() })
+  assert.equal(agent.session.did, did)
+  check(agent.session.accessJwt, 'com.atproto.access')
+  check(agent.session.refreshJwt, 'com.atproto.refresh')
+  assert.equal((await agent.com.atproto.server.getSession()).data.handle, identifier)
+  await rejected('refreshSession', agent.session.accessJwt, 'POST')
+  await rejected('getSession', agent.session.refreshJwt, 'GET')
+  const { data: { blob } } = await agent.uploadBlob(image, { encoding: 'image/png' })
+  assert.equal(blob.size, image.length)
+  const cid = blob.ref.toString()
+  await assert.rejects(agent.com.atproto.sync.getBlob({ did, cid }), e => e.error === 'BlobNotFound')
+  const record = { $type: collection, text: 'local test', createdAt: new Date().toISOString(),
+    embed: { $type: 'app.bsky.embed.images', images: [{ image: blob, alt: 'pixel' }] } }
+  const made = await agent.com.atproto.repo.createRecord({ ...target, record })
+  assert.equal(made.data.uri, 'at://' + did + '/' + collection + '/picture')
+  writeFileSync(file, JSON.stringify({ session: agent.session, cid, root: made.data.cid }), { mode: 0o600, flag: 'wx' })
+} else {
+  const { session, cid, root } = JSON.parse(readFileSync(file))
+  await agent.resumeSession(session)
+  await rejected('refreshSession', session.refreshJwt, 'POST')
+  await rejected('getSession', session.accessJwt, 'GET')
+  const { data } = await agent.com.atproto.repo.getRecord(target)
+  assert.equal(data.cid, root)
+  assert.equal(data.value.embed.images[0].image.ref.toString(), cid)
+  const fetched = await agent.com.atproto.sync.getBlob({ did, cid })
+  assert.deepEqual(Buffer.from(fetched.data), image)
+  await agent.com.atproto.repo.deleteRecord({ ...target, swapRecord: root })
+  await assert.rejects(agent.com.atproto.sync.getBlob({ did, cid }), e => e.error === 'BlobNotFound')
+  const last = agent.session
+  await agent.logout()
+  await rejected('refreshSession', last.refreshJwt, 'POST')
+  await rejected('getSession', last.accessJwt, 'GET')
+}

@@ -5,8 +5,9 @@ written in [Cinch](https://cinch.systems/). You can create, update and delete
 records over XRPC, restart the server and export the signed repository from
 SQLite.
 
-This is a local experiment. Writes use a bearer token. Session login, OAuth,
-blob storage and federation are still on the [roadmap](ROADMAP.md).
+The official TypeScript client can log in with a local app password and
+publish a post with an image. This is a loopback experiment. OAuth and
+federation are still on the [roadmap](ROADMAP.md).
 
 ## Local test account
 

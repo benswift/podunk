@@ -81,3 +81,43 @@ int64_t pds_authorised(uintptr_t data, int64_t n) {
     OPENSSL_cleanse(expected, sizeof(expected));
     return ok;
 }
+
+// Only SHA-256 digests of server-issued tokens enter SQLite. The
+// issuing operations use one statement each, including the old-token check.
+int64_t pds_session(int64_t op, uintptr_t buf, int64_t len, int64_t now,
+                    int64_t access_exp, int64_t refresh_exp) {
+    static const char *const statements[] = {
+        "SELECT 1 FROM session_v1 WHERE access=?1 AND access_exp>?2",
+        "DELETE FROM session_v1 WHERE refresh=?1 AND refresh_exp>?2",
+        "INSERT INTO session_v1(access,refresh,access_exp,refresh_exp) VALUES(?3,?4,?5,?6)",
+        ("UPDATE session_v1 SET access=?3,refresh=?4,access_exp=?5,refresh_exp=?6"
+        " WHERE refresh=?1 AND refresh_exp>?2")
+    };
+    if (op < 0 || op > 3 || !buf || len != (op < 2 ? 32 : 96) || now <= 0)
+        return -1;
+    sqlite3 *db = open_store();
+    if (!db) return -1;
+    sqlite3_stmt *stmt = NULL;
+    int64_t result = -1;
+    const unsigned char *bytes = (const unsigned char *)buf;
+    if (sqlite3_exec(db, "CREATE TABLE IF NOT EXISTS session_v1("
+            "access BLOB PRIMARY KEY,refresh BLOB UNIQUE NOT NULL,"
+            "access_exp INTEGER NOT NULL,refresh_exp INTEGER NOT NULL) WITHOUT ROWID",
+            NULL, NULL, NULL) != SQLITE_OK ||
+        sqlite3_prepare_v2(db, statements[op], -1, &stmt, NULL) != SQLITE_OK ||
+        sqlite3_bind_blob(stmt, 1, bytes, 32, SQLITE_STATIC) != SQLITE_OK ||
+        sqlite3_bind_int64(stmt, 2, now) != SQLITE_OK)
+        goto done;
+    if (op >= 2 && (sqlite3_bind_blob(stmt, 3, bytes+32, 32, SQLITE_STATIC) != SQLITE_OK ||
+                    sqlite3_bind_blob(stmt, 4, bytes+64, 32, SQLITE_STATIC) != SQLITE_OK ||
+                    sqlite3_bind_int64(stmt, 5, access_exp) != SQLITE_OK ||
+                    sqlite3_bind_int64(stmt, 6, refresh_exp) != SQLITE_OK))
+        goto done;
+    int rc = sqlite3_step(stmt);
+    if (op == 0 && rc == SQLITE_ROW) result = 1;
+    else if (rc == SQLITE_DONE) result = op ? sqlite3_changes(db) : 0;
+done:
+    if (sqlite3_finalize(stmt) != SQLITE_OK) result = -1;
+    sqlite3_close(db);
+    return result;
+}

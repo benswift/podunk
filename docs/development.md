@@ -79,7 +79,7 @@ curl --fail-with-body "$base/xrpc/com.atproto.repo.getRecord?repo=did:web:reposi
 Restart with the same server command and update the port. Initialisation
 runs once. Reuse the directory and DID. Reads are public to local processes.
 Only use this mode for testing. The token grants all writes and has no expiry.
-The server has no session login, OAuth, blob store or federation yet.
+Use an app password for client sessions. OAuth and federation remain unsupported.
 
 ## Post-quantum signatures and hybrid TLS
 
@@ -137,3 +137,18 @@ failure still leaves a conformance report. CI checks both generated files
 against Git and uploads them for 14 days. The two known discrepancies fail
 CI just as they fail `mise run test`. See the [reproducer](specs/README.md#empty-tree-regression)
 and [fixture report](../CONFORMANCE.md).
+
+## Official client workflow
+
+Run `mise run setup:integration` then `mise run test:integration`. The
+[client example](../tools/pds/client.mjs) uses a fresh account and
+`@atproto/api`. It checks login, image upload, a post, session refresh after
+restart, download, deletion and logout.
+
+New accounts have a local handle (default `local.test`) and a random
+credential in `app-password`. Pass a handle as the second argument to
+`tools/init-local.sh` to change the default. For an existing private account,
+stop the server and run `sh tools/init-session.sh .work/account` once.
+Keep the password and `session.key` private. Do not replace the generated
+password with a human password. This prototype stores the 256-bit random
+credential directly. Reads are public to other processes on the host.

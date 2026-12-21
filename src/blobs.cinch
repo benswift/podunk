@@ -1,0 +1,89 @@
+import content
+import model
+import data/bytes
+import data/json
+import data/list
+import data/nat
+import data/option
+import data/result
+import data/string
+import data/path (path-from-string)
+import effect/fs (fs-read, fs-write, fs-rename)
+import effect/random (random-hex)
+import decode (slice)
+
+export upload, retrieve, blobs-valid
+
+prefix: Bytes -> Bytes -> Bool
+prefix body magic = case slice body 0 (bytes-len magic) of
+  Some found -> bytes-content-eq found magic
+  None -> False
+
+media-type: Bytes -> Option String
+media-type body =
+  if prefix body (bytes-from-list [137,80,78,71,13,10,26,10]) then Some "image/png"
+  else if prefix body (bytes-from-list [255,216,255]) then Some "image/jpeg"
+  else if prefix body (string-to-bytes "GIF89a") || prefix body (string-to-bytes "GIF87a") then Some "image/gif"
+  else None
+
+filename: Cid -> String
+filename cid = string-concat "blobs/" (render-cid cid)
+
+descriptor: Cid -> String -> Nat -> Json
+descriptor cid mime size =
+  let link = JObj "$link" (JStr (render-cid cid)) JObjEnd in
+  JObj "$type" (JStr "blob") (JObj "ref" link (JObj "mimeType" (JStr mime) (JObj "size" (JNum (nat-to-int size)) JObjEnd)))
+
+upload: String -> Bytes -> [IO] Option Json
+upload declared body = if bytes-len body > 1000000 then None else case media-type body of
+  None -> None
+  Some mime -> if declared /= mime && declared /= "application/octet-stream" then None else case identify Raw body of
+    None -> None
+    Some cid -> do
+      nonce <- random-hex 16
+      let temp = path-from-string (string-concat "blobs/.pending-" nonce)
+      case fs-write temp body of
+        Err _ -> None
+        Ok _ -> case fs-rename temp (path-from-string (filename cid)) of
+          Err _ -> None
+          Ok _ -> Some (JObj "blob" (descriptor cid mime (bytes-len body)) JObjEnd)
+
+read-blob: String -> [IO] Option (String, Bytes)
+read-blob text = case parse-cid text of
+  None -> None
+  Some cid -> case cid-codec cid of
+    DagCbor -> None
+    Raw -> case fs-read (path-from-string (filename cid)) of
+      Err _ -> None
+      Ok body -> case (identify Raw body, media-type body) of
+        (Some actual, Some mime) -> if render-cid actual == text then Some (mime, body) else None
+        _ -> None
+
+is-blob: Json -> Bool
+is-blob obj = case field "$type" obj of
+  Some (JStr "blob") -> True
+  _ -> False
+
+reference: Json -> Option String
+reference obj = case field "ref" obj of
+  Some (JObj "$link" (JStr cid) JObjEnd) -> Some cid
+  _ -> None
+
+linked: String -> Json -> Bool
+linked cid obj = if is-blob obj then (case reference obj of Some name -> name == cid; None -> False) else case obj of
+  JObj _ value tail -> linked cid value || linked cid tail
+  JArr value tail -> linked cid value || linked cid tail
+  _ -> False
+
+retrieve: Json -> String -> [IO] Option (String, Bytes)
+retrieve records cid = if linked cid records then read-blob cid else None
+
+blobs-valid: Json -> [IO] Bool
+blobs-valid obj = if is-blob obj then (case (reference obj, field "mimeType" obj, field "size" obj) of
+  (Some text, Some (JStr expected), Some (JNum size)) -> case read-blob text of
+    Some (mime, body) -> mime == expected && nat-to-int (bytes-len body) == size
+    None -> False
+  _ -> False) else case obj of
+  JObj _ value tail -> if blobs-valid value then blobs-valid tail else False
+  JArr value tail -> if blobs-valid value then blobs-valid tail else False
+  _ -> True

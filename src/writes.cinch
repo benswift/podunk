@@ -1,3 +1,4 @@
+import blobs (blobs-valid)
 import data/machine (wrapping-neg-i64)
 import storage
 import syntax
@@ -79,7 +80,7 @@ output repo path deleting =
       _ -> None
 
 persist: Did -> PublicKey -> Bytes -> Tid -> RepoPath -> Bool -> Json -> [IO] WriteResult
-persist owner key old rev path deleting records = case check-document records of
+persist owner key old rev path deleting records = if not (blobs-valid records) then Invalid else case check-document records of
   None -> Invalid
   Some doc -> do
     generated <- local-repo owner rev doc

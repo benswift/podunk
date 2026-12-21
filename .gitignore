@@ -8,3 +8,5 @@ access.token
 repo.sqlite*
 mldsa.seed
 tls.key
+session.key
+app-password

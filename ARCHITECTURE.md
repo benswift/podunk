@@ -69,3 +69,20 @@ CAR with ML-DSA-65 and checks the result against the local public key. A
 then replaces the stored snapshot. The commit response follows the update.
 See [post-quantum signatures and TLS](docs/decisions/003-post-quantum.md)
 for the detached signature format, upgrade path and trust boundaries.
+
+## Local sessions and images
+
+Each login mints two HS256 JWTs. The client receives the tokens. SQLite
+stores SHA-256 digests of the exact issued tokens in separate access and
+refresh columns. The server checks membership and expiry in that table
+instead of trusting claims parsed from a request. Access lasts two hours.
+A refresh within 90 days replaces both digests in a conditional update.
+Logout deletes the row. Expired sessions still need periodic cleanup.
+
+Image uploads go into the private blobs directory. The upload handler
+recognises PNG, JPEG and GIF headers only. It publishes the bytes under
+their raw CID by renaming a temporary file. A write checks the CID, type
+and size of each referenced blob against the stored bytes. Reads require a
+reference in the current signed repository and recompute the CID. After
+the last reference disappears the server stops serving the blob. Physical
+garbage collection and complete image validation remain outstanding.

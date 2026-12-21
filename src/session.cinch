@@ -1,0 +1,130 @@
+import storage
+import syntax
+import model
+import data/bytes
+import data/bytes/build (bytes-concat)
+import data/json
+import data/option
+import data/nat
+import data/list
+import data/machine
+import data/string
+import data/result
+import data/path (path-from-string)
+import effect/fs (fs-read)
+import effect/random (random-hex)
+import text/json (print-json, parse-json)
+import text/parse (ParseOutcome, Parsed, Failed)
+import text/base64/encoding (base64-encode-text, base64-raw-url-encoding)
+import crypto/hmac (hmac-sha256-once)
+import crypto/constant-time (constant-bytes-equal)
+
+export SessionResult (..), session-request, access-ok, local-handle
+
+data SessionResult
+  | Granted: Json -> SessionResult
+  | Denied: SessionResult
+  | LoggedOut: SessionResult
+  | BadLogin: SessionResult
+  | SessionError: SessionResult
+
+foreign import ccall "pds_session" ledger: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
+
+#[inline(never)]
+hold-digests: Bytes -> I64 -> I64
+hold-digests buf status = let _ = bytes-len buf in status
+
+transaction: I64 -> Bytes -> Nat -> [IO] I64
+transaction op hashes now = case (checked-nat-to-i64 now, checked-nat-to-i64 (now + 7200), checked-nat-to-i64 (now + 7776000)) of
+  (Some issued, Some short, Some long) -> hold-digests hashes (ledger op (bytes-data hashes) (bytes-len-i64 hashes) issued short long)
+  _ -> wrapping-neg-i64 1
+
+bearer: String -> Option Bytes
+bearer text =
+  if string-byte-length text > 4096 then None else
+  let chars = unpack text in
+  if pack (take 7 chars) == "Bearer " then Some (sha256-bytes (string-to-bytes (pack (drop 7 chars)))) else None
+
+access-ok: String -> [IO] Bool
+access-ok text = case bearer text of
+  None -> False
+  Some hash -> case now-seconds 0 of
+    None -> False
+    Some now -> do
+      result <- transaction 0 hash now
+      result == 1
+
+local-handle: I64 -> [IO] Option Handle
+local-handle ignored = case fs-read (path-from-string "account.handle") of
+  Err _ -> None
+  Ok raw -> case string-from-bytes raw of
+    None -> None
+    Some name -> parse-handle name
+
+profile: Did -> Handle -> Json
+profile owner name = JObj "did" (JStr (render-did owner)) (JObj "handle" (JStr (render-handle name)) JObjEnd)
+
+encode-part: Json -> Option String
+encode-part value = base64-encode-text base64-raw-url-encoding (string-to-bytes (print-json value))
+
+mint: Bytes -> Did -> Did -> Nat -> String -> Bool -> Option String
+mint secret service owner now nonce refresh =
+  let typ = if refresh then "refresh+jwt" else "at+jwt" in
+  let scope = if refresh then "com.atproto.refresh" else "com.atproto.access" in
+  let expiry = now + (if refresh then 7776000 else 7200) in
+  let header = JObj "typ" (JStr typ) (JObj "alg" (JStr "HS256") JObjEnd) in
+  let times = JObj "iat" (JNum (nat-to-int now)) (JObj "exp" (JNum (nat-to-int expiry)) JObjEnd) in
+  let names = JObj "sub" (JStr (render-did owner)) (JObj "aud" (JStr (render-did service)) times) in
+  let claims = JObj "scope" (JStr scope) (JObj "jti" (JStr nonce) names) in
+  case (encode-part header, encode-part claims) of
+    (Some h, Some p) ->
+      let msg = string-concat-all [h, ".", p] in
+      case base64-encode-text base64-raw-url-encoding (hmac-sha256-once secret (string-to-bytes msg)) of
+        Some tag -> Some (string-concat-all [msg, ".", tag])
+        None -> None
+    _ -> None
+
+issue: Did -> Did -> Handle -> Option Bytes -> Nat -> [IO] SessionResult
+issue service owner name previous now = case fs-read (path-from-string "session.key") of
+  Ok secret -> if bytes-len secret /= 32 then SessionError else do
+    a <- random-hex 16
+    b <- random-hex 16
+    case (mint secret service owner now a False, mint secret service owner now b True) of
+      (Some access, Some refresh) -> do
+        let prior = case previous of Some hash -> hash; None -> bytes-new 32
+        let op = case previous of Some _ -> 3; None -> 2
+        let hashes = bytes-concat [prior, sha256-bytes (string-to-bytes access), sha256-bytes (string-to-bytes refresh)]
+        result <- transaction op hashes now
+        if result == 1 then Granted (JObj "accessJwt" (JStr access) (JObj "refreshJwt" (JStr refresh) (profile owner name))) else if result == 0 then Denied else SessionError
+      _ -> SessionError
+  Err _ -> SessionError
+
+#[diverges]
+login: Did -> Did -> Handle -> Nat -> Bytes -> [IO] SessionResult
+login service owner name now body = if bytes-len body > 4096 then BadLogin else case parse-json "login" body of
+  Failed _ -> BadLogin
+  Parsed input _ -> case (field "identifier" input, field "password" input) of
+    (Some (JStr user), Some (JStr password)) -> case fs-read (path-from-string "app-password") of
+      Err _ -> SessionError
+      Ok expected ->
+        let match-user = user == render-handle name || user == render-did owner in
+        let pass = string-to-bytes (string-concat password "\n") in
+        if bytes-len expected == 65 && constant-bytes-equal pass expected && match-user then issue service owner name None now else Denied
+    _ -> BadLogin
+
+#[diverges]
+session-request: Did -> Did -> String -> String -> Bytes -> [IO] SessionResult
+session-request service owner route token body = do
+  account <- local-handle 0
+  stamp <- now-seconds 0
+  case (account, stamp) of
+    (Some name, Some now) ->
+      if route == "login" then login service owner name now body else
+      case bearer token of
+        None -> Denied
+        Some hash ->
+          if route == "refresh" then issue service owner name (Some hash) now else do
+            let logout = route == "logout"
+            status <- transaction (if logout then 1 else 0) hash now
+            if status /= 1 then Denied else if logout then LoggedOut else Granted (profile owner name)
+    _ -> SessionError

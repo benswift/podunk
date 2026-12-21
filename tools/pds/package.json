@@ -1,1 +1,1 @@
-{"private":true,"dependencies":{"@atproto/pds":"0.7.2"}}
+{"private":true,"dependencies":{"@atproto/api":"0.34.2","@atproto/pds":"0.7.2"}}

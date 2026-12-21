@@ -12,7 +12,7 @@ import data/list
 import data/option
 import syntax
 
-export authorised, load-packed, load-head, save-head, revision-now
+export now-seconds, authorised, load-packed, load-head, save-head, revision-now
 
 foreign import ccall "pds_store" store-raw: I64 -> I64 -> I64 -> I64 -> [IO] I64
 foreign import ccall "pds_read" read-raw: I64 -> I64 -> [IO] I64
@@ -73,3 +73,8 @@ revision-now ignored = do
   case checked-nat-from-i64 now of
     None -> None
     Some n -> parse-tid (pack (digits (n * 1024) 13 Nil))
+
+now-seconds: I64 -> [IO] Option Nat
+now-seconds ignored = case checked-nat-from-i64 (micros 0) of
+  Some n -> Some (nat-div n 1000000)
+  None -> None
