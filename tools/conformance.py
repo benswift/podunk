@@ -23,6 +23,27 @@ SUPPORTED = {
 STATES = ["PASS", "FAIL", "UNSUPPORTED", "INAPPLICABLE", "ERROR"]
 
 
+def didkey_case(item: dict[str, str], curve: str) -> str:
+    try:
+        point = subprocess.check_output(
+            ["node", "tools/reference/didkey.mjs"],
+            input=json.dumps(item),
+            text=True,
+            timeout=3,
+        )
+        result = subprocess.run(
+            [".work/verify", "didkey", curve, item["publicDidKey"], point],
+            check=False,
+            timeout=3,
+            capture_output=True,
+        )
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return "ERROR"
+    if result.returncode not in (0, 1) or result.stdout or result.stderr:
+        return "ERROR"
+    return "PASS" if result.returncode == 0 else "FAIL"
+
+
 def verify_signature(item: dict[str, str | bool]) -> str:
     args = [
         str(item[key])
@@ -148,6 +169,9 @@ def inventory() -> dict[str, dict[int, str]]:
                     i: lexicon_case(item, catalog, name.endswith("-valid.json"))
                     for i, item in enumerate(data)
                 }
+            if name in ("crypto/w3c_didkey_K256.json", "crypto/w3c_didkey_P256.json"):
+                curve = Path(name).stem.split("_")[-1]
+                cases = {i: didkey_case(item, curve) for i, item in enumerate(data)}
             if name == "crypto/signature-fixtures.json":
                 cases = {i: verify_signature(item) for i, item in enumerate(data)}
             if name == "mst/key_heights.json":

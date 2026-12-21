@@ -20,6 +20,9 @@ import text/base64 (base64-decode)
 #[diverges]
 main: [IO] Int
 main = case process-args of
+  Ok (Cons "didkey" (Cons curve (Cons did (Cons encoded Nil)))) -> case (parse-did-key did, base64-decode encoded) of
+    (Some key, Ok raw) -> if matches-point key curve raw && string-concat "did:key:" (render-multikey key) == did then 0 else 1
+    _ -> 1
   Ok (Cons "init" (Cons alg (Cons owner (Cons revision (Cons text Nil))))) -> case (parse-did owner, parse-tid revision, parse-document text) of
     (Some did, Some rev, Some doc) -> do
       result <- initial-repo alg did rev doc

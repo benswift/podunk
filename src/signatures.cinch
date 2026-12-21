@@ -7,7 +7,7 @@ import data/option
 import data/machine
 import data/result
 
-export render-multikey, parse-did-key, PublicKey, Signature, parse-public-key, parse-signature, verify, local-public
+export matches-point, render-multikey, parse-did-key, PublicKey, Signature, parse-public-key, parse-signature, verify, local-public
 foreign import ccall "pds_verify" verify-raw: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
 
 data PublicKey
@@ -108,3 +108,8 @@ render-multikey: PublicKey -> String
 render-multikey key = case key of
   P256 raw -> base58 (as-number raw 0 32804) 48 Nil
   K256 raw -> base58 (as-number raw 0 59137) 48 Nil
+
+matches-point: PublicKey -> String -> Bytes -> Bool
+matches-point key curve raw = case key of
+  P256 point -> curve == "P256" && bytes-content-eq point raw
+  K256 point -> curve == "K256" && bytes-content-eq point raw

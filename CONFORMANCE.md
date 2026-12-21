@@ -6,13 +6,13 @@ One case per JSON array element or non-comment, non-empty text line. The manifes
 
 | Component | Total | PASS | FAIL | UNSUPPORTED | INAPPLICABLE | ERROR |
 |---|---:|---:|---:|---:|---:|---:|
-| crypto | 12 | 6 | 0 | 6 | 0 | 0 |
+| crypto | 12 | 12 | 0 | 0 | 0 | 0 |
 | data-model | 20 | 20 | 0 | 0 | 0 | 0 |
 | firehose | 6 | 0 | 0 | 6 | 0 | 0 |
 | lexicon | 63 | 63 | 0 | 0 | 0 | 0 |
 | mst | 178 | 178 | 0 | 0 | 0 | 0 |
 | syntax | 536 | 535 | 1 | 0 | 0 | 0 |
-| Total | 815 | 802 | 1 | 12 | 0 | 0 |
+| Total | 815 | 808 | 1 | 6 | 0 | 0 |
 
 ## Cases requiring review
 
@@ -28,8 +28,8 @@ The [MST history comparison](docs/specs/README.md#empty-tree-regression) found d
 | File | Total | PASS | FAIL | UNSUPPORTED | INAPPLICABLE | ERROR |
 |---|---:|---:|---:|---:|---:|---:|
 | [crypto/signature-fixtures.json](vendor/interop/crypto/signature-fixtures.json) | 6 | 6 | 0 | 0 | 0 | 0 |
-| [crypto/w3c_didkey_K256.json](vendor/interop/crypto/w3c_didkey_K256.json) | 5 | 0 | 0 | 5 | 0 | 0 |
-| [crypto/w3c_didkey_P256.json](vendor/interop/crypto/w3c_didkey_P256.json) | 1 | 0 | 0 | 1 | 0 | 0 |
+| [crypto/w3c_didkey_K256.json](vendor/interop/crypto/w3c_didkey_K256.json) | 5 | 5 | 0 | 0 | 0 | 0 |
+| [crypto/w3c_didkey_P256.json](vendor/interop/crypto/w3c_didkey_P256.json) | 1 | 1 | 0 | 0 | 0 | 0 |
 | [data-model/data-model-fixtures.json](vendor/interop/data-model/data-model-fixtures.json) | 3 | 3 | 0 | 0 | 0 | 0 |
 | [data-model/data-model-invalid.json](vendor/interop/data-model/data-model-invalid.json) | 12 | 12 | 0 | 0 | 0 | 0 |
 | [data-model/data-model-valid.json](vendor/interop/data-model/data-model-valid.json) | 5 | 5 | 0 | 0 | 0 | 0 |
