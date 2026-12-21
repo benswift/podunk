@@ -99,3 +99,14 @@ connections and read deadlines remain open work.
 ## Grapheme limits
 
 Cinch strings provide byte counts. Lexicon maxGraphemes also needs Unicode extended grapheme boundaries. We use ICU via native/graphemes.c and keep its allocation and cleanup within the call. The compiler tracks that foreign call as IO, so recursive record validation carries IO too. Results depend on the installed ICU Unicode version.
+
+## WebSocket feasibility
+
+The pinned standard library has two HTTP stacks. The current server uses
+`effect/http/server`, whose handler returns a response without giving the
+application the socket for an upgrade. The lower-level `net/http/server`
+has upgrade handling. Its `net/http/web-socket/frame` module also works
+independently. See probes/websocket.cinch for the RFC 6455 handshake
+example and the 125/126 and 65535/65536 byte frame boundaries.
+This checks the handshake calculation and header sizes only. An open
+subscription still needs concurrent request handling and bounded writes.

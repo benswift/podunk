@@ -26,3 +26,5 @@ clang -Wall -Wextra -Werror -I"${SQLITE_INCLUDE:-/usr/include}" \
     cd "$dir"
     "$probe"
 )
+cinch build probes/websocket.cinch -o .work/ws-probe
+.work/ws-probe
