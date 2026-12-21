@@ -535,6 +535,22 @@ def client_workflow() -> None:
     )
 
 
+def identity_workflow() -> None:
+    with TemporaryDirectory() as tmp:
+        account = Path(tmp) / "identity"
+        subprocess.run(
+            ["sh", "tools/init-local.sh", account, "repository.test"], check=True
+        )
+        args = [str(Path(".work/server").resolve()), "local", "did:web:repository.test"]
+        with launch(args, account) as url:
+            port = urlsplit(url).port
+        with launch([*args, str(port)], account) as url:
+            assert urlsplit(url).port == port
+            subprocess.run(
+                ["node", "tools/pds/identity.mjs", url], check=True, timeout=20
+            )
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1:
         exercise(sys.argv[1])
@@ -551,3 +567,4 @@ if __name__ == "__main__":
         snapshots()
         writes(expected)
         client_workflow()
+        identity_workflow()

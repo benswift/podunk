@@ -7,6 +7,10 @@
 | com.atproto.repo.listRecords | local DID, cursor, limit, reverse | official client pagination in both directions |
 | com.atproto.repo.applyWrites | atomic batch, unique paths, commit metadata | official client rollback and stale swap tests |
 | com.atproto.sync.getLatestCommit | local DID | TypeScript commit CID and revision |
+| com.atproto.sync.getRepoStatus | local DID only | official client |
+| com.atproto.repo.describeRepo | matching did:web and handle | official client |
+| com.atproto.identity.resolveHandle | configured did:web host | @atproto/common-web |
+| com.atproto.identity.resolveDid | configured did:web host | signing key checked against the CAR |
 | com.atproto.sync.getRepo | full CAR only | byte comparison with TypeScript export |
 | com.atproto.repo.createRecord | local token, explicit or generated key, swapCommit | TypeScript CAR verification |
 | com.atproto.repo.putRecord | local token, swapRecord and swapCommit | TypeScript CAR verification |
@@ -20,7 +24,7 @@
 
 All other XRPC methods remain unsupported. The [XRPC specification](https://atproto.com/specs/xrpc) defines the wire protocol. The HTTP harness checks status, media type, declared content length where present, required output fields and the official error shape for an incorrect verb and unknown query. It uses a disposable Express app from the official package, without background federation workers. The loopback service DIDs describe test configuration only.
 
-The three repository queries require a loaded archive. Handle resolution,
+Repository queries require a loaded archive. Remote handle resolution,
 historical reads and incremental sync remain unsupported. The harness uses
 the official [repository](https://github.com/bluesky-social/atproto/tree/c359beb45a1565b88ccae524c5ba6215e45d2bff/lexicons/com/atproto/repo)
 and [sync](https://github.com/bluesky-social/atproto/tree/c359beb45a1565b88ccae524c5ba6215e45d2bff/lexicons/com/atproto/sync)

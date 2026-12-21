@@ -1,0 +1,41 @@
+import data/list
+import data/string
+import data/json
+import data/option
+import syntax
+import signatures
+import repository
+import model
+
+export web-document, repo-description
+
+web-document: Did -> Handle -> PublicKey -> Option Json
+web-document owner name key =
+  let did = render-did owner in
+  let host = render-handle name in
+  if did /= string-concat "did:web:" host then None else
+  let names = JArr (JStr (string-concat "at://" host)) JArrEnd in
+  let endpoint = JObj "serviceEndpoint" (JStr (string-concat "https://" host)) JObjEnd in
+  let service = JObj "id" (JStr "#atproto_pds") (JObj "type" (JStr "AtprotoPersonalDataServer") endpoint) in
+  let pub = JObj "publicKeyMultibase" (JStr (render-multikey key)) JObjEnd in
+  let method = JObj "id" (JStr (string-concat did "#atproto")) (JObj "type" (JStr "Multikey") (JObj "controller" (JStr did) pub)) in
+  let entries = JObj "verificationMethod" (JArr method JArrEnd) (JObj "service" (JArr service JArrEnd) JObjEnd) in
+  Some (JObj "id" (JStr did) (JObj "alsoKnownAs" names entries))
+
+collections: Json -> List String
+collections records = case records of
+  JObj name _ rest -> case break (\c -> c == '/') (unpack name) of
+    (prefix, _) -> Cons (pack prefix) (collections rest)
+  _ -> Nil
+
+as-array: List String -> Json
+as-array items = case items of
+  Nil -> JArrEnd
+  Cons first rest -> JArr (JStr first) (as-array rest)
+
+repo-description: VerifiedRepo -> Handle -> Json -> Json
+repo-description repo name doc =
+  let records = case field "records" (repo-json repo) of Some obj -> obj; None -> JObjEnd in
+  let names = as-array (sort (nub (collections records))) in
+  let info = JObj "didDoc" doc (JObj "collections" names (JObj "handleIsCorrect" (JBool True) JObjEnd)) in
+  JObj "did" (JStr (render-did (repo-owner repo))) (JObj "handle" (JStr (render-handle name)) info)

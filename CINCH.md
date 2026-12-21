@@ -85,3 +85,13 @@ The TLS listener accepts a curve list. Restricting the server configuration
 to `[CurveX25519MlKem768]` negotiated TLS 1.3 with OpenSSL and rejected a
 client offering only X25519. The HTTPS path uses the same effectful request
 handler as plain HTTP.
+
+## Official client connections
+
+With the default server configuration the accept loop waits for another
+request on the current socket. Node fetch can open a second socket while
+the first is idle. The client then waits for a response on the second
+socket. Reproduce with the login and getSession calls in tools/pds/client.mjs
+using the standard library default HTTP configuration. Limiting each
+connection to one request lets the loop accept the next client. Concurrent
+connections and read deadlines remain open work.

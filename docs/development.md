@@ -152,3 +152,18 @@ stop the server and run `sh tools/init-session.sh .work/account` once.
 Keep the password and `session.key` private. Do not replace the generated
 password with a human password. This prototype stores the 256-bit random
 credential directly. Reads are public to other processes on the host.
+
+## Local identity test
+
+Choose the same host for the handle and did:web identifier. The optional
+last argument sets the loopback port (default 0 selects a free port).
+
+```sh
+sh tools/init-local.sh .work/identity repository.test
+(cd .work/identity && ../server local did:web:repository.test 2583)
+```
+
+Inspect `/.well-known/atproto-did` and `/.well-known/did.json` on the
+printed URL. The document describes an HTTPS service at the configured
+host. The server does not configure DNS, issue a publicly trusted
+certificate or verify ownership of the host. Keep this test isolated.

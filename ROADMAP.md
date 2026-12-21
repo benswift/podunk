@@ -34,6 +34,7 @@
 - [x] 7. Test a provisioned local handle and generated app password using the official client.
 - [x] 7. Upload a PNG, publish a post, resume a session after restart, fetch the image and log out.
 - [ ] 7. Exercise local account, session, OAuth and write workflows against both servers.
+- [x] 8. Resolve a matching local did:web and handle and verify the repository with the resulting key.
 - [ ] 8. Verify identity resolution, subscriptions, relay sync, proxying and migration in isolation.
 - [x] 9. Verify detached ML-DSA-65 signatures and hybrid-only TLS with OpenSSL 3.5.
 - [ ] 9. Review key rotation, offline pinning, replay protection and Cinch crypto assurance.

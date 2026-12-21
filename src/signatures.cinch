@@ -7,7 +7,7 @@ import data/option
 import data/machine
 import data/result
 
-export parse-did-key, PublicKey, Signature, parse-public-key, parse-signature, verify, local-public
+export render-multikey, parse-did-key, PublicKey, Signature, parse-public-key, parse-signature, verify, local-public
 foreign import ccall "pds_verify" verify-raw: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
 
 data PublicKey
@@ -91,3 +91,20 @@ parse-public-key alg did multibase =
     (Some (P256 raw), Some key) -> if alg == "ES256" && bytes-content-eq raw key then Some (P256 key) else None
     (Some (K256 raw), Some key) -> if alg == "ES256K" && bytes-content-eq raw key then Some (K256 key) else None
     _ -> None
+
+-- Compressed P-256 and K-256 public keys have nonzero multicodec prefixes.
+as-number: Bytes -> Nat -> Nat -> Nat
+as-number raw pos acc =
+  if pos < bytes-len raw then as-number raw (pos + 1) (acc * 256 + bytes-get raw pos) else acc
+
+base58: Nat -> Nat -> List Char -> String
+base58 value fuel acc =
+  if value == 0 then pack (Cons 'z' acc) else if fuel == 0 then "" else
+  case drop (nat-rem value 58) (unpack "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz") of
+    Cons c _ -> base58 (nat-div value 58) (fuel - 1) (Cons c acc)
+    Nil -> ""
+
+render-multikey: PublicKey -> String
+render-multikey key = case key of
+  P256 raw -> base58 (as-number raw 0 32804) 48 Nil
+  K256 raw -> base58 (as-number raw 0 59137) 48 Nil

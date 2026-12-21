@@ -1,3 +1,6 @@
+import identity
+import data/machine
+import text/strconv (parse-uint)
 import listing
 import session
 import blobs
@@ -152,6 +155,33 @@ procedure repo key packed request =
             Conflict -> problem 400 "InvalidSwap" "Repository or record changed"
             Unavailable -> problem 500 "InternalServerError" "Cannot commit repository"
 
+identity-route: String -> Bool
+identity-route route = elem route ["/.well-known/atproto-did", "/.well-known/did.json", "/xrpc/com.atproto.identity.resolveHandle", "/xrpc/com.atproto.identity.resolveDid", "/xrpc/com.atproto.repo.describeRepo"]
+
+same-param: HttpWireRequest -> String -> String -> Bool
+same-param request name expected = case req-query-param request name of
+  Some value -> expected == value
+  None -> False
+
+identity-response: VerifiedRepo -> PublicKey -> HttpWireRequest -> [IO] HttpWireResponse
+identity-response repo key request =
+  let owner = repo-owner repo in
+  let did = render-did owner in
+  let route = req-path request in
+  case local-handle 0 of
+    None -> problem 400 "InvalidRequest" "No configured handle"
+    Some name -> case web-document owner name key of
+      None -> problem 400 "InvalidRequest" "Local DID and handle do not match"
+      Some doc ->
+        if route == "/.well-known/atproto-did" then http-response-bytes 200 "text/plain" (string-to-bytes did)
+        else if route == "/.well-known/did.json" then reply 200 doc
+        else if route == "/xrpc/com.atproto.identity.resolveHandle" then
+          (if same-param request "handle" (render-handle name) then reply 200 (JObj "did" (JStr did) JObjEnd) else problem 400 "HandleNotFound" "Unknown handle")
+        else if route == "/xrpc/com.atproto.identity.resolveDid" then
+          (if same-param request "did" did then reply 200 (JObj "didDoc" doc JObjEnd) else problem 400 "DidNotFound" "Unknown DID")
+        else if same-param request "repo" did || same-param request "repo" (render-handle name) then reply 200 (repo-description repo name doc)
+        else problem 400 "InvalidRequest" "Unknown repository"
+
 #[diverges]
 handle-request: Did -> State -> HttpWireRequest -> [IO] HttpWireResponse
 handle-request service state request = case state of
@@ -160,7 +190,9 @@ handle-request service state request = case state of
     None -> case current owner key of
       None -> problem 500 "InternalServerError" "Cannot verify stored repository"
       Some (repo, packed, bytes, sig) ->
-        if req-method request == "GET" && req-path request == "/local/archive.mldsa65" then http-response-bytes 200 "application/octet-stream" sig
+        if req-method request == "GET" && identity-route (req-path request) then identity-response repo key request
+        else if req-method request == "GET" && req-path request == "/xrpc/com.atproto.sync.getRepoStatus" then (if same-param request "did" (render-did owner) then reply 200 (JObj "did" (JStr (render-did owner)) (JObj "active" (JBool True) JObjEnd)) else problem 400 "RepoNotFound" "Unknown repository")
+        else if req-method request == "GET" && req-path request == "/local/archive.mldsa65" then http-response-bytes 200 "application/octet-stream" sig
         else if req-method request == "GET" && req-path request == "/xrpc/com.atproto.sync.getBlob" then get-blob repo request
         else if req-method request == "POST" then procedure repo key packed request
         else dispatch service (Loaded repo bytes) request
@@ -201,8 +233,8 @@ serve state listener address =
             Err _ -> 1
 
 #[diverges]
-listen: State -> [IO] Int
-listen state = case net-listen "127.0.0.1" 0 of
+listen: State -> U64 -> [IO] Int
+listen state port = case net-listen "127.0.0.1" port of
   Err _ -> 1
   Ok listener -> do
     status <- case net-listener-addr listener of
@@ -214,16 +246,28 @@ listen state = case net-listen "127.0.0.1" 0 of
       Err _ -> 1
 
 #[diverges]
-main: [IO] Int
-main = case process-args of
-  Ok Nil -> listen Empty
-  Ok (Cons mode (Cons did Nil)) -> if mode /= "local" && mode /= "secure" && mode /= "upgrade" then 2 else case parse-did did of
+start-local: String -> String -> U64 -> [IO] Int
+start-local mode did port =
+  if mode /= "local" && mode /= "secure" && mode /= "upgrade" then 2 else
+  case parse-did did of
     None -> 2
     Some owner -> do
       ready <- startup owner (mode == "upgrade")
       case ready of
         None -> 4
-        Some key -> if mode == "upgrade" then 0 else listen (Local owner key (mode == "secure"))
+        Some key -> if mode == "upgrade" then 0 else listen (Local owner key (mode == "secure")) port
+
+#[diverges]
+main: [IO] Int
+main = case process-args of
+  Ok Nil -> listen Empty 0
+  Ok (Cons mode (Cons did Nil)) -> start-local mode did 0
+  Ok (Cons "local" (Cons did (Cons port Nil))) -> case parse-uint port 10 16 of
+    Ok n -> start-local "local" did n
+    Err _ -> 2
+  Ok (Cons "secure" (Cons did (Cons port Nil))) -> case parse-uint port 10 16 of
+    Ok n -> start-local "secure" did n
+    Err _ -> 2
   Ok (Cons did (Cons key (Cons file Nil))) -> case (parse-did did, parse-did-key key) of
     (Some owner, Some pub) -> case fs-read (path-from-string file) of
       Err _ -> 3
@@ -231,6 +275,6 @@ main = case process-args of
         loaded <- verify-repo owner pub bytes
         case loaded of
           None -> 4
-          Some repo -> listen (Loaded repo bytes)
+          Some repo -> listen (Loaded repo bytes) 0
     _ -> 2
   _ -> 2
