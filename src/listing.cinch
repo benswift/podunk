@@ -1,0 +1,56 @@
+import repository
+import model
+import path
+import syntax
+import data/list
+import data/json
+import data/nat
+import data/string
+import data/option
+import text/show (nat-to-string)
+
+export list-records
+
+page-limit: String -> Nat -> Option Nat
+page-limit text n = if n == 0 then None else if nat-to-string n == text then Some n else page-limit text (n - 1)
+
+keys: String -> Json -> List String
+keys collection records = case records of
+  JObj name _ rest ->
+    let prefix = string-concat collection "/" in
+    let n = string-byte-length prefix in
+    let chars = unpack name in
+    let tail = keys collection rest in
+    if pack (take n chars) == prefix then Cons (pack (drop n chars)) tail else tail
+  _ -> Nil
+
+page: VerifiedRepo -> String -> List String -> Nat -> Option String -> Option (Json, Option String)
+page repo collection names left last-key = if left == 0 then Some (JArrEnd, last-key) else case names of
+  Nil -> Some (JArrEnd, last-key)
+  Cons key rest -> case parse-path (string-concat-all [collection, "/", key]) of
+    None -> None
+    Some path -> case get-record repo path None of
+      None -> None
+      Some record -> case page repo collection rest (left - 1) (Some key) of
+        None -> None
+        Some (tail, cursor) -> Some (JArr record tail, cursor)
+
+after: Bool -> Option String -> String -> Bool
+after ascending cursor name = case cursor of
+  None -> True
+  Some key -> if ascending then name > key else name < key
+
+list-records: VerifiedRepo -> String -> String -> String -> Option String -> Option Json
+list-records repo collection limit backwards cursor =
+  let ascending = backwards == "true" in
+  if not ascending && backwards /= "false" then None else
+  case (parse-nsid collection, page-limit limit 100, field "records" (repo-json repo)) of
+    (Some nsid, Some n, Some records) ->
+      let names = sort (filter (after ascending cursor) (keys (render-nsid nsid) records)) in
+      let ordered = if ascending then names else reverse names in
+      case page repo collection ordered n None of
+        None -> None
+        Some (items, next) ->
+          let tail = case next of None -> JObjEnd; Some key -> JObj "cursor" (JStr key) JObjEnd in
+          Some (JObj "records" items tail)
+    _ -> None

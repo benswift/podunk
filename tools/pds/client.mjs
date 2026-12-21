@@ -58,6 +58,31 @@ if (phase === 'create') {
   assert.deepEqual(Buffer.from(fetched.data), image)
   await agent.com.atproto.repo.deleteRecord({ ...target, swapRecord: root })
   await assert.rejects(agent.com.atproto.sync.getBlob({ did, cid }), e => e.error === 'BlobNotFound')
+  // Exercise the same authenticated client after a process restart.
+  const api = agent.com.atproto.repo
+  const batchCollection = 'app.example.record'
+  const params = { repo: did, collection: batchCollection }
+  const change = (action, rkey, text) => ({
+    $type: 'com.atproto.repo.applyWrites#' + action,
+    collection: batchCollection, rkey,
+    ...(text ? { value: { $type: batchCollection, text } } : {}),
+  })
+  const writes = ['b', 'a', 'c'].map(k => change('create', k, k))
+  const batch = await api.applyWrites({ repo: did, writes })
+  const before = batch.data.commit.cid
+  const { data: page } = await api.listRecords({ ...params, limit: 2 })
+  assert.deepEqual(page.records.map(r => r.value.text), ['c', 'b'])
+  const more = await api.listRecords({ ...params, cursor: page.cursor })
+  assert.deepEqual(more.data.records.map(r => r.value.text), ['a'])
+  const invalid = [change('delete', 'a'), change('create', 'c', 'duplicate')]
+  await assert.rejects(api.applyWrites({ repo: did, writes: invalid }), e => e.status === 400)
+  const after = await agent.com.atproto.sync.getLatestCommit({ did })
+  assert.equal(after.data.cid, before)
+  const edits = [change('delete', 'b'), change('update', 'c', 'modified')]
+  await api.applyWrites({ repo: did, writes: edits, swapCommit: before })
+  await assert.rejects(api.applyWrites({ repo: did, writes: edits, swapCommit: before }), e => e.error === 'InvalidSwap')
+  const ascending = await api.listRecords({ ...params, reverse: true })
+  assert.deepEqual(ascending.data.records.map(r => r.value.text), ['a', 'modified'])
   const last = agent.session
   await agent.logout()
   await rejected('refreshSession', last.refreshJwt, 'POST')

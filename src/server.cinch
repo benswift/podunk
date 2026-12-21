@@ -1,3 +1,4 @@
+import listing
 import session
 import blobs
 import crypto/tls (tls-load-x509-key-pair, tls-config-server-default, tls-config-with-curves, tls-config-with-certificate, CurveX25519MlKem768)
@@ -33,6 +34,16 @@ data State
   | Local: Did -> PublicKey -> Bool -> State
   | Loaded: VerifiedRepo -> Bytes -> State
 
+list-response: VerifiedRepo -> HttpWireRequest -> HttpWireResponse
+list-response repo request =
+  let limit = case req-query-param request "limit" of Some text -> text; None -> "50" in
+  let direction = case req-query-param request "reverse" of Some text -> text; None -> "false" in
+  case (req-query-param request "repo", req-query-param request "collection") of
+    (Some actor, Some collection) -> if actor /= render-did (repo-owner repo) then problem 400 "InvalidRequest" "Unknown repository" else case list-records repo collection limit direction (req-query-param request "cursor") of
+      None -> problem 400 "InvalidRequest" "Invalid listing parameters"
+      Some records -> reply 200 records
+    _ -> problem 400 "InvalidRequest" "Expected repo and collection"
+
 read-record: VerifiedRepo -> HttpWireRequest -> HttpWireResponse
 read-record repo request =
   case (req-query-param request "repo", req-query-param request "collection", req-query-param request "rkey") of
@@ -66,12 +77,14 @@ dispatch service state request =
     Empty -> problem 400 "InvalidRequest" "Unknown method"
     Loaded repo archive ->
       if route == "/xrpc/com.atproto.repo.getRecord" then read-record repo request
+      else if route == "/xrpc/com.atproto.repo.listRecords" then list-response repo request
       else if route == "/xrpc/com.atproto.sync.getRepo" || route == "/xrpc/com.atproto.sync.getLatestCommit" then sync-read repo archive request
       else problem 400 "InvalidRequest" "Unknown method"
 
 write-action: String -> Option String
 write-action route =
   if route == "/xrpc/com.atproto.repo.createRecord" then Some "create"
+  else if route == "/xrpc/com.atproto.repo.applyWrites" then Some "batch"
   else if route == "/xrpc/com.atproto.repo.putRecord" then Some "put"
   else if route == "/xrpc/com.atproto.repo.deleteRecord" then Some "delete"
   else None

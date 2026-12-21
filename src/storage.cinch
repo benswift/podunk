@@ -12,7 +12,7 @@ import data/list
 import data/option
 import syntax
 
-export now-seconds, authorised, load-packed, load-head, save-head, revision-now
+export generated-key, now-seconds, authorised, load-packed, load-head, save-head, revision-now
 
 foreign import ccall "pds_store" store-raw: I64 -> I64 -> I64 -> I64 -> [IO] I64
 foreign import ccall "pds_read" read-raw: I64 -> I64 -> [IO] I64
@@ -78,3 +78,7 @@ now-seconds: I64 -> [IO] Option Nat
 now-seconds ignored = case checked-nat-from-i64 (micros 0) of
   Some n -> Some (nat-div n 1000000)
   None -> None
+
+-- The local clock leaves ten low bits free. Batch sizes are capped at 200.
+generated-key: Tid -> Nat -> String
+generated-key rev index = string-concat (pack (take 11 (unpack (render-tid rev)))) (pack (digits index 2 Nil))

@@ -1,0 +1,46 @@
+import model
+import syntax
+import path
+import data/string
+import data/json
+import data/option
+import data/list
+import data/nat
+import storage (generated-key)
+
+export apply-batch, drop-record
+
+drop-record: String -> Json -> Json
+drop-record name records = case records of
+  JObj k value rest -> if name == k then rest else JObj k value (drop-record name rest)
+  _ -> JObjEnd
+
+apply-one: String -> String -> String -> Json -> Json -> Option Json
+apply-one action name collection item records =
+  let present = case field name records of Some _ -> True; None -> False in
+  let remaining = drop-record name records in
+  if action == "com.atproto.repo.applyWrites#delete" then Some remaining
+  else if action == "com.atproto.repo.applyWrites#create" && present then None
+  else if action /= "com.atproto.repo.applyWrites#create" && action /= "com.atproto.repo.applyWrites#update" then None
+  else case field "value" item of
+    None -> None
+    Some record -> case field "$type" record of
+      Some (JStr tag) -> if tag == collection then Some (JObj name record remaining) else None
+      _ -> None
+
+apply-batch: Tid -> Json -> Json -> List String -> Nat -> Option Json
+apply-batch rev items records seen count = case items of
+  JArrEnd -> Some records
+  JArr item rest -> if count >= 200 then None else case (field "$type" item, field "collection" item) of
+    (Some (JStr action), Some (JStr collection)) ->
+      let generated = generated-key rev count in
+      let rkey = case field "rkey" item of Some (JStr key) -> key; None -> if action == "com.atproto.repo.applyWrites#create" then generated else ""; _ -> "" in
+      case parse-path (string-concat-all [collection, "/", rkey]) of
+        None -> None
+        Some path ->
+          let name = render-path path in
+          if elem name seen then None else case apply-one action name collection item records of
+            None -> None
+            Some next -> apply-batch rev rest next (Cons name seen) (count + 1)
+    _ -> None
+  _ -> None

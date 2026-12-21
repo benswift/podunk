@@ -1,3 +1,4 @@
+import batch
 import blobs (blobs-valid)
 import data/machine (wrapping-neg-i64)
 import storage
@@ -53,11 +54,6 @@ startup owner upgrading = do
                 Some _ -> Some key
     _ -> None
 
-drop-record: String -> Json -> Json
-drop-record name records = case records of
-  JObj k value rest -> if name == k then rest else JObj k value (drop-record name rest)
-  _ -> JObjEnd
-
 matches: Option Json -> Option Json -> Bool
 matches expected actual = case (expected, actual) of
   (None, _) -> True
@@ -79,8 +75,13 @@ output repo path deleting =
       (Some uri, Some cid) -> Some (JObj "uri" uri (JObj "cid" cid metadata))
       _ -> None
 
-persist: Did -> PublicKey -> Bytes -> Tid -> RepoPath -> Bool -> Json -> [IO] WriteResult
-persist owner key old rev path deleting records = if not (blobs-valid records) then Invalid else case check-document records of
+receipt-output: VerifiedRepo -> Option (RepoPath, Bool) -> Option Json
+receipt-output repo receipt = case receipt of
+  None -> Some (JObj "commit" (repo-head repo) JObjEnd)
+  Some (path, deleting) -> output repo path deleting
+
+persist: Did -> PublicKey -> Bytes -> Tid -> Option (RepoPath, Bool) -> Json -> [IO] WriteResult
+persist owner key old rev receipt records = if not (blobs-valid records) then Invalid else case check-document records of
   None -> Invalid
   Some doc -> do
     generated <- local-repo owner rev doc
@@ -90,7 +91,7 @@ persist owner key old rev path deleting records = if not (blobs-valid records) t
         checked <- verify-repo owner key bytes
         case checked of
           None -> Unavailable
-          Some next -> case output next path deleting of
+          Some next -> case receipt-output next receipt of
             None -> Unavailable
             Some response -> do
               status <- save-head old bytes
@@ -105,17 +106,32 @@ change action collection path input repo key old rev =
     (Some records, Some (JStr previous)) ->
       let rest = drop-record name records in
       if render-tid rev <= previous then Unavailable
-      else if action == "delete" then persist owner key old rev path True rest
+      else if action == "delete" then persist owner key old rev (Some (path, True)) rest
       else case (field "record" input, field "validate" input) of
         (Some record, validation) ->
           let allowed = case validation of None -> True; Some (JBool False) -> True; _ -> False in
           let duplicate = case field name records of None -> False; Some _ -> True in
           if not allowed || (action == "create" && duplicate) then Invalid else
           case field "$type" record of
-            Some (JStr tag) -> if tag /= collection then Invalid else persist owner key old rev path False (JObj name record rest)
+            Some (JStr tag) -> if tag /= collection then Invalid else persist owner key old rev (Some (path, False)) (JObj name record rest)
             _ -> Invalid
         _ -> Invalid
     _ -> Unavailable
+
+batch-request: Json -> VerifiedRepo -> PublicKey -> Bytes -> [IO] WriteResult
+batch-request input repo key old =
+  let owner = repo-owner repo in
+  let validation = case field "validate" input of None -> True; Some (JBool False) -> True; _ -> False in
+  case (field "repo" input, field "writes" input, field "records" (repo-json repo), field "rev" (repo-head repo)) of
+    (Some (JStr actor), Some items, Some records, Some (JStr previous)) ->
+      if actor /= render-did owner || not validation then Invalid
+      else if not (matches (field "swapCommit" input) (field "cid" (repo-head repo))) then Conflict
+      else case revision-now 0 of
+        None -> Unavailable
+        Some rev -> if render-tid rev <= previous then Unavailable else case apply-batch rev items records Nil 0 of
+          None -> Invalid
+          Some next -> persist owner key old rev None next
+    _ -> Invalid
 
 #[diverges]
 write-request: String -> Bytes -> VerifiedRepo -> PublicKey -> Bytes -> [IO] WriteResult
@@ -123,7 +139,7 @@ write-request action body repo key old =
   if bytes-len body > 65536 then Invalid else
   case parse-json "write" body of
     Failed _ -> Invalid
-    Parsed input _ -> case (field "repo" input, field "collection" input) of
+    Parsed input _ -> if action == "batch" then batch-request input repo key old else case (field "repo" input, field "collection" input) of
       (Some (JStr actor), Some (JStr collection)) ->
         if actor /= render-did (repo-owner repo) then Invalid else do
           stamp <- revision-now 0

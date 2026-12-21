@@ -4,6 +4,8 @@
 |---|---|---|
 | [com.atproto.server.describeServer](https://github.com/bluesky-social/atproto/blob/c359beb45a1565b88ccae524c5ba6215e45d2bff/lexicons/com/atproto/server/describeServer.json) | local service DID and empty signup domain list | @atproto/pds 0.7.2 |
 | com.atproto.repo.getRecord | local DID, collection, rkey and optional CID | TypeScript records and cidForLex |
+| com.atproto.repo.listRecords | local DID, cursor, limit, reverse | official client pagination in both directions |
+| com.atproto.repo.applyWrites | atomic batch, unique paths, commit metadata | official client rollback and stale swap tests |
 | com.atproto.sync.getLatestCommit | local DID | TypeScript commit CID and revision |
 | com.atproto.sync.getRepo | full CAR only | byte comparison with TypeScript export |
 | com.atproto.repo.createRecord | local token, explicit or generated key, swapCommit | TypeScript CAR verification |
