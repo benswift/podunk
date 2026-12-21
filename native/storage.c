@@ -16,7 +16,16 @@ static sqlite3 *open_store(void) {
                         SQLITE_OPEN_NOFOLLOW, NULL) == SQLITE_OK &&
         sqlite3_exec(db, "PRAGMA synchronous=FULL;"
                          "CREATE TABLE IF NOT EXISTS head_v1("
-                         "id INTEGER PRIMARY KEY CHECK(id=1), archive BLOB NOT NULL)",
+                         "id INTEGER PRIMARY KEY CHECK(id=1), archive BLOB NOT NULL);"
+                         "CREATE TABLE IF NOT EXISTS history_v1("
+                         "seq INTEGER PRIMARY KEY AUTOINCREMENT, archive BLOB NOT NULL);"
+                         "CREATE TRIGGER IF NOT EXISTS history_create AFTER INSERT ON head_v1"
+                         " BEGIN INSERT INTO history_v1(archive) VALUES(NEW.archive); END;"
+                         "CREATE TRIGGER IF NOT EXISTS history_append AFTER UPDATE OF archive ON head_v1"
+                         " WHEN NEW.archive != OLD.archive BEGIN"
+                         " INSERT INTO history_v1(archive) VALUES(NEW.archive);"
+                         " DELETE FROM history_v1 WHERE seq <= (SELECT MAX(seq) FROM history_v1)-64;"
+                         " END;",
                      NULL, NULL, NULL) == SQLITE_OK)
         return db;
     sqlite3_close(db);

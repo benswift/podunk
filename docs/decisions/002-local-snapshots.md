@@ -8,8 +8,8 @@ changes zero rows. A storage error returns an HTTP error.
 
 Cinch reconstructs and verifies the entire repository before each write and
 checks the new archive before storing it. This keeps the existing importer
-and exporter on the write path. It costs a full rebuild and retains only the
-latest revision. Limit signed snapshots to 4 MiB and request bodies to 64 KiB at the
+and exporter on the write path. Each write requires a full rebuild.
+Limit signed snapshots to 4 MiB and request bodies to 64 KiB at the
 write handler. The HTTP library reads the body before that check.
 
 A block table and a transactional event log will be needed for incremental
@@ -17,3 +17,16 @@ sync. Migrate the snapshot by verifying it against the configured DID and
 key before importing any blocks. Until then, stop the process and back up
 the whole private directory together. A CAR alone cannot restore the signing
 key or bearer token.
+
+## Bounded history
+
+SQLite triggers append the packed snapshot to `history_v1(seq, archive)`
+on initial creation and each change of head. The sequence uses an
+autoincrementing integer. Trimming to the latest 64 revisions runs within
+the same statement as the update. A failed history insert rolls back the
+head. Existing accounts start their history at the next changed snapshot.
+
+This retains up to 256 MiB of historical payloads, including deleted
+records. Treat the database and backups as private. A history entry is
+a local snapshot, not a signed network event. Consumers must verify each
+archive before using it. No history is served over HTTP yet.

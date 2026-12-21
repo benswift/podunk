@@ -24,6 +24,7 @@
 - [x] 4. Compare every intermediate root of a 100-edit history with independently rebuilt trees.
 - [ ] 4. Resolve the incremental TypeScript MST discrepancy after emptying a tree.
 - [x] 5. Persist one signed snapshot and test rollback, stale writes and restart.
+- [x] 5. Retain the last 64 signed snapshots in sequence and roll back failed history inserts.
 - [ ] 5. Add migrations, block storage, blob lifecycle and durable events.
 - [x] 6. Exercise describeServer and XRPC errors over loopback against Cinch and the official PDS.
 - [x] 6. Serve getRecord, getLatestCommit and complete getRepo from a verified local snapshot.

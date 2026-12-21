@@ -61,3 +61,4 @@ The latest signed snapshot must fit in 4 MiB. Images have a 1,000,000-byte
 limit. The server recognises PNG, JPEG and GIF headers. It retains unlinked
 image files. One slow connection can delay other requests. The test account
 has no public DID registration or recovery service.
+The database keeps up to 64 snapshots including deleted records (up to 256 MiB).

@@ -360,6 +360,17 @@ def writes(expected: tuple[str, str]) -> None:
     snapshots = []
     args = [str(Path(".work/server").resolve()), "local", did]
 
+    def check_history(db: sqlite3.Connection) -> None:
+        rows = db.execute("SELECT seq,archive FROM history_v1 ORDER BY seq").fetchall()
+        # Genesis plus three writes from workflow() precede the captured updates.
+        assert [seq for seq, _ in rows] == list(range(1, len(snapshots) + 4))
+        for index, ((seq, packed), snapshot) in enumerate(
+            zip(rows[3:], snapshots, strict=True), 4
+        ):
+            assert seq == index
+            assert packed[3309:] == base64.b64decode(snapshot["archive"], validate=True)
+        assert rows[-1][1] == db.execute("SELECT archive FROM head_v1").fetchone()[0]
+
     def capture(url: str, records: dict) -> dict:
         head = json.loads(query(url, "sync.getLatestCommit", owner))
         archive = query(url, "sync.getRepo", owner, media="application/vnd.ipld.car")
@@ -419,7 +430,15 @@ def writes(expected: tuple[str, str]) -> None:
                 == updated["commit"]
             )
             with db:
+                check_history(db)
                 db.execute("DROP TRIGGER abort_write")
+                db.execute(
+                    "CREATE TRIGGER abort_history BEFORE INSERT ON history_v1 BEGIN SELECT RAISE(ABORT, 'history'); END"
+                )
+            post(url, "deleteRecord", token, target, 500)
+            with db:
+                check_history(db)
+                db.execute("DROP TRIGGER abort_history")
             db.close()
         with launch(args, account) as url:
             assert json.loads(query(url, "repo.getRecord", target))["value"] == second
@@ -461,6 +480,7 @@ def writes(expected: tuple[str, str]) -> None:
         with launch([args[0], "secure", did], account) as url:
             hybrid_tls(url, account)
         with sqlite3.connect(account / "repo.sqlite") as db:
+            check_history(db)
             packed = db.execute("SELECT archive FROM head_v1").fetchone()[0]
             assert (
                 packed
@@ -510,6 +530,19 @@ def writes(expected: tuple[str, str]) -> None:
                 == legacy
             )
             check_attestation(url, account, legacy)
+            with sqlite3.connect(account / "repo.sqlite") as db:
+                previous = db.execute("SELECT MAX(seq) FROM history_v1").fetchone()[0]
+            for i in range(65):
+                post(
+                    url,
+                    "putRecord",
+                    token,
+                    target | {"record": first | {"text": str(i)}},
+                )
+            rows = db.execute("SELECT seq FROM history_v1 ORDER BY seq").fetchall()
+            assert [seq for (seq,) in rows] == list(range(previous + 2, previous + 66))
+            db.close()
+        print("Retained the latest 64 snapshots across 65 HTTP updates")
         print(
             "Explicit upgrade preserved the original CAR and added a verified ML-DSA signature"
         )
