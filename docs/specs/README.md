@@ -57,3 +57,13 @@ Protocol fixtures. `tools/test_pq.py` checks OpenSSL signatures in Cinch.
 checks and hybrid TLS negotiation. These tests run outside the fixture totals.
 
 The [Lexicon specification](https://atproto.com/specs/lexicon) maps to vendor/interop/lexicon. The runner loads the catalogue directly and checks schema and record cases via src/lex.cinch. These fixtures cover a subset of schema rules. They do not establish complete meta-schema validation or XRPC coverage.
+
+## Local record catalogue
+
+Run `mise exec -- uv run --no-project python tools/catalog.py` with the
+[pinned checkout](https://github.com/bluesky-social/atproto/tree/c359beb45a1565b88ccae524c5ba6215e45d2bff)
+at .work/atproto to regenerate src/catalog.cinch. The generator follows
+references from post, like, follow and profile records in packages/pds/lexicons
+and includes core types from lexicons/com. See vendor/atproto for attribution.
+The official client scenario exercises post keys, length limits, required
+fields, dates, image embeds and rejection of invalid updates in a batch.

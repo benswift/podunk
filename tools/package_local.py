@@ -14,6 +14,8 @@ def package() -> None:
         "bin/pq": ".work/pq",
         "LICENSE": "LICENSE",
         "CINCH-LICENSE": ".work/cinch/LICENSE",
+        "ATPROTO-LICENSE": "vendor/atproto/LICENSE-MIT.txt",
+        "ATPROTO-NOTICE": "vendor/atproto/NOTICE",
         "cinch-revision": "tools/cinch-revision",
         "README.md": "deploy/README.md",
         "cinch-pds.service": "deploy/cinch-pds.service",

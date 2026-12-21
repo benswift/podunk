@@ -57,8 +57,11 @@ head and verifies the stored CAR against that public key and DID.
 The effectful HTTP handler reads the current verified head. For writes it
 checks a single bearer header using the local token file, then parses the
 JSON request and validates the target path and optional swap constraints.
-The writer checks the record type against the collection. It rejects
-requests that require Lexicon validation. A new TID uses the current
+The writer checks the record type against the collection. Single and batch
+writes validate posts, likes, follows and profiles by default. An explicit
+`validate: true` also rejects unknown collections. Setting it to false skips
+schema checks while retaining path, record type, data model and blob checks.
+A new TID uses the current
 microsecond and clock identifier zero. A clock reading that would repeat
 or decrease the revision fails the write.
 

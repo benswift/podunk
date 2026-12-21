@@ -7,7 +7,7 @@ between PDS operators.
 
 ## Run
 
-Use x86_64 Ubuntu 26.04 with OpenSSL 3.5 and the SQLite runtime. Verify
+Use x86_64 Ubuntu 26.04 with OpenSSL 3.5, ICU and SQLite. Verify
 the archive checksum before unpacking. From the extracted directory run
 
 ```sh

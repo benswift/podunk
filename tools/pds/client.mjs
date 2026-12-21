@@ -9,7 +9,7 @@ assert.equal(new URL(service).hostname, '127.0.0.1')
 const agent = new AtpAgent({ service })
 const did = 'did:web:repository.test'
 const collection = 'app.bsky.feed.post'
-const target = { repo: did, collection, rkey: 'picture' }
+const target = { repo: did, collection, rkey: '3jzfcijpj2z2a' }
 const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
 const file = join(dir, 'client.json')
 const read = name => readFileSync(join(dir, name))
@@ -43,8 +43,32 @@ if (phase === 'create') {
   await assert.rejects(agent.com.atproto.sync.getBlob({ did, cid }), e => e.error === 'BlobNotFound')
   const record = { $type: collection, text: 'local test', createdAt: new Date().toISOString(),
     embed: { $type: 'app.bsky.embed.images', images: [{ image: blob, alt: 'pixel' }] } }
-  const made = await agent.com.atproto.repo.createRecord({ ...target, record })
-  assert.equal(made.data.uri, 'at://' + did + '/' + collection + '/picture')
+  const api = agent.com.atproto.repo
+  const invalid = e => e.status === 400
+  await assert.rejects(api.createRecord({ ...target, rkey: 'picture', record }), invalid)
+  for (const patch of [{ createdAt: undefined }, { createdAt: 'bad' }, { text: 'a'.repeat(301) }]) {
+    await assert.rejects(api.createRecord({ ...target, record: { ...record, ...patch } }), invalid)
+  }
+  const made = await api.createRecord({ ...target, record, validate: true })
+  const value = { ...record, text: 'a'.repeat(301) }
+  await assert.rejects(api.putRecord({ ...target, record: value }), invalid)
+  await assert.rejects(api.applyWrites({ repo: did, writes: [
+    { $type: 'com.atproto.repo.applyWrites#update', collection, rkey: target.rkey, value },
+  ] }), invalid)
+  assert.equal((await api.getRecord(target)).data.cid, made.data.cid)
+  assert.equal(made.data.uri, 'at://' + did + '/' + collection + '/' + target.rkey)
+  const createdAt = record.createdAt
+  const examples = [
+    ['app.bsky.actor.profile', 'self', { displayName: 'e\u0301'.repeat(64) }, { displayName: 'x'.repeat(65) }],
+    ['app.bsky.graph.follow', target.rkey, { subject: 'did:web:peer.test', createdAt }, { subject: 'peer.test', createdAt }],
+    ['app.bsky.feed.like', target.rkey, { subject: { uri: made.data.uri, cid: made.data.cid }, createdAt }, { subject: { uri: made.data.uri }, createdAt }],
+  ]
+  for (const [type, rkey, good, bad] of examples) {
+    const params = { repo: did, collection: type, rkey }
+    await assert.rejects(api.createRecord({ ...params, record: { $type: type, ...bad } }), invalid)
+    const saved = await api.createRecord({ ...params, record: { $type: type, ...good }, validate: true })
+    await api.deleteRecord({ ...params, swapRecord: saved.data.cid })
+  }
   writeFileSync(file, JSON.stringify({ session: agent.session, cid, root: made.data.cid }), { mode: 0o600, flag: 'wx' })
 } else {
   const { session, cid, root } = JSON.parse(readFileSync(file))

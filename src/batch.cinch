@@ -1,3 +1,8 @@
+import catalog
+import lexicon (record-ok)
+import text/json (parse-json)
+import text/parse (ParseOutcome, Parsed, Failed)
+import data/bytes
 import model
 import syntax
 import path
@@ -8,15 +13,16 @@ import data/list
 import data/nat
 import storage (generated-key)
 
-export apply-batch, drop-record
+export apply-batch, drop-record, allowed-record
 
 drop-record: String -> Json -> Json
 drop-record name records = case records of
   JObj k value rest -> if name == k then rest else JObj k value (drop-record name rest)
   _ -> JObjEnd
 
-apply-one: String -> String -> String -> Json -> Json -> Option Json
-apply-one action name collection item records =
+#[diverges]
+apply-one: Option Json -> String -> String -> String -> String -> Json -> Json -> [IO] Option Json
+apply-one validation rkey action name collection item records =
   let present = case field name records of Some _ -> True; None -> False in
   let remaining = drop-record name records in
   if action == "com.atproto.repo.applyWrites#delete" then Some remaining
@@ -25,11 +31,12 @@ apply-one action name collection item records =
   else case field "value" item of
     None -> None
     Some record -> case field "$type" record of
-      Some (JStr tag) -> if tag == collection then Some (JObj name record remaining) else None
+      Some (JStr tag) -> if tag == collection && allowed-record validation collection rkey record then Some (JObj name record remaining) else None
       _ -> None
 
-apply-batch: Tid -> Json -> Json -> List String -> Nat -> Option Json
-apply-batch rev items records seen count = case items of
+#[diverges]
+apply-batch: Option Json -> Tid -> Json -> Json -> List String -> Nat -> [IO] Option Json
+apply-batch validation rev items records seen count = case items of
   JArrEnd -> Some records
   JArr item rest -> if count >= 200 then None else case (field "$type" item, field "collection" item) of
     (Some (JStr action), Some (JStr collection)) ->
@@ -39,8 +46,18 @@ apply-batch rev items records seen count = case items of
         None -> None
         Some path ->
           let name = render-path path in
-          if elem name seen then None else case apply-one action name collection item records of
+          if elem name seen then None else case apply-one validation rkey action name collection item records of
             None -> None
-            Some next -> apply-batch rev rest next (Cons name seen) (count + 1)
+            Some next -> apply-batch validation rev rest next (Cons name seen) (count + 1)
     _ -> None
   _ -> None
+
+#[diverges]
+allowed-record: Option Json -> String -> String -> Json -> [IO] Bool
+allowed-record validation collection rkey record = case validation of
+  Some (JBool False) -> True
+  _ -> case parse-json "catalog" (string-to-bytes catalog-text) of
+    Failed _ -> False
+    Parsed schemas _ -> case field collection schemas of
+      None -> case validation of None -> True; _ -> False
+      Some _ -> record-ok schemas rkey record

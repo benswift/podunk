@@ -97,8 +97,9 @@ persist owner key old rev receipt records = if not (blobs-valid records) then In
               status <- save-head old bytes
               if status == 1 then Written response else if status == 0 then Conflict else Unavailable
 
-change: String -> String -> RepoPath -> Json -> VerifiedRepo -> PublicKey -> Bytes -> Tid -> [IO] WriteResult
-change action collection path input repo key old rev =
+#[diverges]
+change: String -> String -> String -> RepoPath -> Json -> VerifiedRepo -> PublicKey -> Bytes -> Tid -> [IO] WriteResult
+change rkey action collection path input repo key old rev =
   let name = render-path path in
   let owner = repo-owner repo in
   if not (check-swap input repo path) then Conflict else
@@ -108,27 +109,26 @@ change action collection path input repo key old rev =
       if render-tid rev <= previous then Unavailable
       else if action == "delete" then persist owner key old rev (Some (path, True)) rest
       else case (field "record" input, field "validate" input) of
-        (Some record, validation) ->
-          let allowed = case validation of None -> True; Some (JBool False) -> True; _ -> False in
-          let duplicate = case field name records of None -> False; Some _ -> True in
-          if not allowed || (action == "create" && duplicate) then Invalid else
-          case field "$type" record of
+        (Some record, validation) -> do
+          allowed <- allowed-record validation collection rkey record
+          let duplicate = case field name records of None -> False; Some _ -> True
+          if not allowed || (action == "create" && duplicate) then Invalid else case field "$type" record of
             Some (JStr tag) -> if tag /= collection then Invalid else persist owner key old rev (Some (path, False)) (JObj name record rest)
             _ -> Invalid
         _ -> Invalid
     _ -> Unavailable
 
+#[diverges]
 batch-request: Json -> VerifiedRepo -> PublicKey -> Bytes -> [IO] WriteResult
 batch-request input repo key old =
   let owner = repo-owner repo in
-  let validation = case field "validate" input of None -> True; Some (JBool False) -> True; _ -> False in
   case (field "repo" input, field "writes" input, field "records" (repo-json repo), field "rev" (repo-head repo)) of
     (Some (JStr actor), Some items, Some records, Some (JStr previous)) ->
-      if actor /= render-did owner || not validation then Invalid
+      if actor /= render-did owner then Invalid
       else if not (matches (field "swapCommit" input) (field "cid" (repo-head repo))) then Conflict
       else case revision-now 0 of
         None -> Unavailable
-        Some rev -> if render-tid rev <= previous then Unavailable else case apply-batch rev items records Nil 0 of
+        Some rev -> if render-tid rev <= previous then Unavailable else case apply-batch (field "validate" input) rev items records Nil 0 of
           None -> Invalid
           Some next -> persist owner key old rev None next
     _ -> Invalid
@@ -139,7 +139,7 @@ write-request action body repo key old =
   if bytes-len body > 65536 then Invalid else
   case parse-json "write" body of
     Failed _ -> Invalid
-    Parsed input _ -> if action == "batch" then batch-request input repo key old else case (field "repo" input, field "collection" input) of
+    Parsed input _ -> if not (case field "validate" input of None -> True; Some (JBool _) -> True; _ -> False) then Invalid else if action == "batch" then batch-request input repo key old else case (field "repo" input, field "collection" input) of
       (Some (JStr actor), Some (JStr collection)) ->
         if actor /= render-did (repo-owner repo) then Invalid else do
           stamp <- revision-now 0
@@ -149,7 +149,7 @@ write-request action body repo key old =
               let rkey = case field "rkey" input of Some (JStr text) -> text; None -> if action == "create" then render-tid rev else ""; _ -> "" in
               case parse-path (string-concat-all [collection, "/", rkey]) of
                 None -> Invalid
-                Some path -> change action collection path input repo key old rev
+                Some path -> change rkey action collection path input repo key old rev
       _ -> Invalid
 
 -- Only an explicit offline upgrade may attest a previously unsigned CAR.
