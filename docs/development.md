@@ -123,3 +123,17 @@ sh tools/init-pq.sh .work/account
 The upgrade verifies the original CAR with the local P-256 key and DID,
 then attaches an ML-DSA signature in one conditional update. If the upgrade
 fails, retain the generated keys and investigate before retrying.
+
+## Continuous integration
+
+[GitHub Actions](../.github/workflows/ci.yml) runs on pushes to main, pull
+requests and manual dispatches. The Ubuntu 26.04 job builds the native
+executables, checks the source, runs the standard library probes and compares
+the local PDS with a disposable TypeScript instance. It then runs the offline
+suite, including every pinned fixture.
+
+After a successful build, test stages run independently so an integration
+failure still leaves a conformance report. CI checks both generated files
+against Git and uploads them for 14 days. The two known discrepancies fail
+CI just as they fail `mise run test`. See the [reproducer](specs/README.md#empty-tree-regression)
+and [fixture report](../CONFORMANCE.md).

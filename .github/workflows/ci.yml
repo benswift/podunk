@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: "1"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_DEV_CODEGEN_UNITS: "32"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.6
+      - name: Select native toolchain
+        run: |
+          echo /usr/lib/llvm-21/bin >> "$GITHUB_PATH"
+          echo "UV_PYTHON=$(mise which python)" >> "$GITHUB_ENV"
+          pkg-config --atleast-version=3.5 libcrypto
+          pkg-config --modversion sqlite3
+      - name: Lint workflow and shell scripts
+        run: |
+          mise exec -- actionlint
+          mise exec -- shellcheck tools/*.sh
+      - name: Bootstrap Cinch and reference implementations
+        run: |
+          clang --version
+          mise run setup
+          mise run setup:integration
+      - name: Build native executables
+        id: build
+        run: |
+          mise run build
+          mise run verify-build
+          mise run server-build
+      - name: Check Cinch and Python
+        run: mise run check
+      - name: Standard library and SQLite probes
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: mise run probes
+      - name: Loopback integration and hybrid TLS
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: mise run test:integration
+      - name: Offline tests and conformance
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          rm CONFORMANCE.md conformance.json
+          mise run test
+      - name: Check generated reports against Git
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          cat CONFORMANCE.md >> "$GITHUB_STEP_SUMMARY"
+          git diff --exit-code -- CONFORMANCE.md conformance.json
+      - name: Save conformance reports
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: conformance
+          path: |
+            CONFORMANCE.md
+            conformance.json
+          if-no-files-found: error
+          retention-days: 14
