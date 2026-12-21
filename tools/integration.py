@@ -375,11 +375,15 @@ def writes(expected: tuple[str, str]) -> None:
         head = json.loads(query(url, "sync.getLatestCommit", owner))
         archive = query(url, "sync.getRepo", owner, media="application/vnd.ipld.car")
         check_attestation(url, account, archive)
+        with sqlite3.connect(account / "repo.sqlite") as db:
+            seq = db.execute("SELECT MAX(seq) FROM history_v1").fetchone()[0]
+        db.close()
         if snapshots:
             assert head["rev"] > snapshots[-1]["head"]["rev"]
         snapshots.append(
             {
                 "head": head,
+                "seq": seq,
                 "archive": base64.b64encode(archive).decode(),
                 "records": records,
             }
@@ -462,10 +466,54 @@ def writes(expected: tuple[str, str]) -> None:
                 {"repo": did, "collection": collection, "record": first},
             )
             assert auto["uri"].endswith("/" + auto["commit"]["rev"])
-            capture(url, {collection + "/" + auto["commit"]["rev"]: first})
+            generated = auto["commit"]["rev"]
+            state = {collection + "/" + generated: first}
+            capture(url, state.copy())
+
+            def batch(steps: list[tuple[str, str, dict | None]]) -> None:
+                writes = []
+                for action, key, value in steps:
+                    item = {
+                        "$type": "com.atproto.repo.applyWrites#" + action,
+                        "collection": collection,
+                        "rkey": key,
+                    }
+                    path = collection + "/" + key
+                    if value is None:
+                        del state[path]
+                    else:
+                        item["value"] = value
+                        state[path] = value
+                    writes.append(item)
+                result = post(
+                    url, "applyWrites", token, {"repo": did, "writes": writes}
+                )
+                assert capture(url, state.copy()) == result["commit"]
+
+            batch([("create", str(i), first | {"index": i}) for i in range(24)])
+            batch(
+                [
+                    ("delete", generated, None),
+                    ("update", "3", second),
+                    ("create", "added", second),
+                    ("delete", "15", None),
+                ]
+            )
+        with sqlite3.connect(account / "repo.sqlite") as db:
+            check_history(db)
+            replay = db.execute(
+                "SELECT seq,archive FROM history_v1 WHERE seq >= ? ORDER BY seq",
+                (snapshots[0]["seq"],),
+            ).fetchall()
+        db.close()
+        stored = [
+            snapshot | {"seq": seq, "archive": base64.b64encode(packed[3309:]).decode()}
+            for snapshot, (seq, packed) in zip(snapshots, replay, strict=True)
+        ]
+        assert stored == snapshots
         subprocess.run(
             ["node", "tools/reference/local.mjs", account / "signing.pem", did],
-            input=json.dumps(snapshots).encode(),
+            input=json.dumps(stored).encode(),
             check=True,
             timeout=20,
         )
@@ -547,7 +595,7 @@ def writes(expected: tuple[str, str]) -> None:
             "Explicit upgrade preserved the original CAR and added a verified ML-DSA signature"
         )
     print(
-        "Authenticated writes, swaps, SQLite rollback, restarts and five independent CAR verifications passed"
+        "Authenticated writes, swaps, SQLite rollback, restarts and seven independent CAR verifications passed"
     )
 
 

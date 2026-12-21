@@ -14,7 +14,7 @@ import data/option
 import data/json
 import data/string
 
-export record-proof, VerifiedRepo, verify-repo, repo-json, repo-owner, repo-head, get-record
+export repo-index, record-proof, VerifiedRepo, verify-repo, repo-json, repo-owner, repo-head, get-record
 
 data VerifiedRepo
   | Verified: Did -> Tid -> Cid -> Json -> Json -> VerifiedRepo
@@ -128,3 +128,7 @@ record-proof repo archive path = case repo of
           _ -> None
         _ -> None
       _ -> None
+
+repo-index: VerifiedRepo -> Option Document
+repo-index repo = case repo of
+  Verified _ _ _ index _ -> check-document index

@@ -1,3 +1,7 @@
+import text/strconv (parse-int)
+import data/int (int-from-i64)
+import event
+import formats (parse-datetime)
 import initial
 import model
 import data/bytes
@@ -20,6 +24,17 @@ import text/base64 (base64-decode)
 #[diverges]
 main: [IO] Int
 main = case process-args of
+  Ok (Cons "event" (Cons owner (Cons did (Cons sequence (Cons stamp (Cons previous (Cons current Nil))))))) ->
+    case (parse-did owner, parse-did-key did, parse-int sequence 10 54, parse-datetime stamp, base64-decode previous, base64-decode current) of
+      (Some expected, Some key, Ok number, Some time, Ok old, Ok new) -> do
+        before <- verify-repo expected key old
+        after <- verify-repo expected key new
+        case (before, after) of
+          (Some a, Some b) -> case commit-frame (int-from-i64 number) time a b new of
+            Some bytes -> do { ioWrite bytes; 0 }
+            None -> 1
+          _ -> 1
+      _ -> 2
   Ok (Cons "didkey" (Cons curve (Cons did (Cons encoded Nil)))) -> case (parse-did-key did, base64-decode encoded) of
     (Some key, Ok raw) -> if matches-point key curve raw && string-concat "did:key:" (render-multikey key) == did then 0 else 1
     _ -> 1

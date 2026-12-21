@@ -58,7 +58,7 @@ depends = ["lex-build", "build", "verify-build"]
 run = "mise run --continue-on-error test:unit ::: test:property ::: test:differential ::: conformance"
 
 [tasks."test:integration"]
-depends = ["server-build"]
+depends = ["server-build", "verify-build"]
 run = "LOG_ENABLED=false uv run --no-project python -B tools/integration.py"
 
 [tasks."test:smoke"]

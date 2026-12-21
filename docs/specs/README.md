@@ -78,3 +78,18 @@ uses a rootless CAR. A missing block fails the whole request. Cinch uses
 the declared BlockNotFound error where that handler uses InvalidRequest.
 Neither route queries retained snapshots. The normal single-root repository
 importer still rejects a rootless CAR.
+
+## Offline commit messages
+
+The [subscribeRepos Lexicon](https://github.com/bluesky-social/atproto/blob/c359beb45a1565b88ccae524c5ba6215e45d2bff/lexicons/com/atproto/sync/subscribeRepos.json)
+defines the commit body, operation fields and size limits. The integration
+test reads consecutive packed archives from SQLite after stopping the
+server. It checks each against the previously verified HTTP export.
+The native verifier checks both repository signatures with one DID and
+key before constructing the two DAG-CBOR objects in a message.
+
+tools/reference/local.mjs checks canonical re-encoding, previous tree root,
+revisions, stored sequence numbers, operations and successful application
+of each embedded CAR via TypeScript verifyDiffCar. Time is a controlled
+input. This covers transitions between snapshots, excluding genesis,
+missing history, oversized events and WebSocket delivery.

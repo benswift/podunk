@@ -89,3 +89,17 @@ and size of each referenced blob against the stored bytes. Reads require a
 reference in the current signed repository and recompute the CID. After
 the last reference disappears the server stops serving the blob. Physical
 garbage collection and complete image validation remain outstanding.
+
+## Offline replay
+
+The diff module compares two validated record indexes. The Change type
+requires the previous CID on updates and deletions. The encoder selects
+covering tree blocks for all changed paths and includes each new record
+block once, even if several paths share it. The signed commit is the CAR
+root. The encoder rejects more than 200 changes or a CAR over 2,000,000
+bytes. A streaming server will need to send a sync event in those cases.
+
+The caller supplies adjacent snapshots, sequence and emission time.
+Increasing revisions alone cannot establish adjacency. The integration
+harness checks contiguous SQLite sequence numbers. The server does not
+yet store emission times or expose a subscription route.
