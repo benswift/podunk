@@ -1,0 +1,29 @@
+import effect/net
+import data/result
+import data/bytes
+import data/string
+
+worker: Listener -> [IO] Result NetError Int
+worker listener = case net-accept listener of
+  Err e -> Err e
+  Ok sock -> do
+    input <- net-read sock 1
+    output <- net-write sock (string-to-bytes "ok")
+    closed <- net-close sock
+    Ok 1
+
+main: forall r. [Async r, Cancel r, IO] Int
+main = case net-listen "127.0.0.1" 0 of
+  Err _ -> 1
+  Ok listener -> case net-listener-addr listener of
+    Err _ -> 2
+    Ok address -> do
+      ioWrite (string-to-bytes (string-concat address "\n"))
+      result <- withScope (\s -> do
+        first <- spawn s (worker listener)
+        second <- spawn s (worker listener)
+        joinAllOrCancel s first second)
+      closed <- net-listener-close listener
+      case result of
+        Ok _ -> 0
+        Err _ -> 3

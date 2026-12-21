@@ -28,3 +28,5 @@ clang -Wall -Wextra -Werror -I"${SQLITE_INCLUDE:-/usr/include}" \
 )
 cinch build probes/websocket.cinch -o .work/ws-probe
 .work/ws-probe
+cinch build probes/workers.cinch -o .work/workers
+uv run --no-project python -B tools/probe_workers.py

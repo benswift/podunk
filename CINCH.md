@@ -110,3 +110,11 @@ independently. See probes/websocket.cinch for the RFC 6455 handshake
 example and the 125/126 and 65535/65536 byte frame boundaries.
 This checks the handshake calculation and header sizes only. An open
 subscription still needs concurrent request handling and bounded writes.
+
+## Shared listeners
+
+probes/workers.cinch uses two scoped workers with a common listener.
+The compiler requires `forall r. [Async r, Cancel r, IO]` on the entry
+point. With only `[IO]`, it reports an effect row mismatch at the scope.
+tools/probe_workers.py leaves the first connection idle until the second
+worker has replied. This exercises actual parallel acceptance on Linux.
