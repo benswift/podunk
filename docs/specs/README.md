@@ -90,6 +90,6 @@ key before constructing the two DAG-CBOR objects in a message.
 
 tools/reference/local.mjs checks canonical re-encoding, previous tree root,
 revisions, stored sequence numbers, operations and successful application
-of each embedded CAR via TypeScript verifyDiffCar. Time is a controlled
-input. This covers transitions between snapshots, excluding genesis,
+of each embedded CAR via TypeScript verifyDiffCar. Time comes from the stored SQLite
+timestamp. This covers transitions between snapshots, excluding genesis,
 missing history, oversized events and WebSocket delivery.

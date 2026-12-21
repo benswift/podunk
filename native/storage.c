@@ -14,11 +14,17 @@ static sqlite3 *open_store(void) {
     sqlite3 *db = NULL;
     if (sqlite3_open_v2("repo.sqlite", &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE |
                         SQLITE_OPEN_NOFOLLOW, NULL) == SQLITE_OK &&
-        sqlite3_exec(db, "PRAGMA synchronous=FULL;"
+        sqlite3_exec(db, "PRAGMA synchronous=FULL;PRAGMA foreign_keys=ON;"
                          "CREATE TABLE IF NOT EXISTS head_v1("
                          "id INTEGER PRIMARY KEY CHECK(id=1), archive BLOB NOT NULL);"
                          "CREATE TABLE IF NOT EXISTS history_v1("
                          "seq INTEGER PRIMARY KEY AUTOINCREMENT, archive BLOB NOT NULL);"
+                         "CREATE TABLE IF NOT EXISTS history_time_v1("
+                         "seq INTEGER PRIMARY KEY REFERENCES history_v1(seq) ON DELETE CASCADE,"
+                         "time TEXT NOT NULL);"
+                         "CREATE TRIGGER IF NOT EXISTS history_stamp AFTER INSERT ON history_v1"
+                         " BEGIN INSERT INTO history_time_v1(seq,time)"
+                         " VALUES(NEW.seq,strftime('%Y-%m-%dT%H:%M:%fZ','now')); END;"
                          "CREATE TRIGGER IF NOT EXISTS history_create AFTER INSERT ON head_v1"
                          " BEGIN INSERT INTO history_v1(archive) VALUES(NEW.archive); END;"
                          "CREATE TRIGGER IF NOT EXISTS history_append AFTER UPDATE OF archive ON head_v1"

@@ -376,7 +376,9 @@ def writes(expected: tuple[str, str]) -> None:
         archive = query(url, "sync.getRepo", owner, media="application/vnd.ipld.car")
         check_attestation(url, account, archive)
         with sqlite3.connect(account / "repo.sqlite") as db:
-            seq = db.execute("SELECT MAX(seq) FROM history_v1").fetchone()[0]
+            seq, timestamp = db.execute(
+                "SELECT seq,time FROM history_time_v1 ORDER BY seq DESC LIMIT 1"
+            ).fetchone()
         db.close()
         if snapshots:
             assert head["rev"] > snapshots[-1]["head"]["rev"]
@@ -384,6 +386,7 @@ def writes(expected: tuple[str, str]) -> None:
             {
                 "head": head,
                 "seq": seq,
+                "time": timestamp,
                 "archive": base64.b64encode(archive).decode(),
                 "records": records,
             }
@@ -443,6 +446,13 @@ def writes(expected: tuple[str, str]) -> None:
             with db:
                 check_history(db)
                 db.execute("DROP TRIGGER abort_history")
+                db.execute(
+                    "CREATE TRIGGER abort_stamp BEFORE INSERT ON history_time_v1 BEGIN SELECT RAISE(ABORT, 'stamp'); END"
+                )
+            post(url, "deleteRecord", token, target, 500)
+            with db:
+                check_history(db)
+                db.execute("DROP TRIGGER abort_stamp")
             db.close()
         with launch(args, account) as url:
             assert json.loads(query(url, "repo.getRecord", target))["value"] == second
@@ -502,13 +512,21 @@ def writes(expected: tuple[str, str]) -> None:
         with sqlite3.connect(account / "repo.sqlite") as db:
             check_history(db)
             replay = db.execute(
-                "SELECT seq,archive FROM history_v1 WHERE seq >= ? ORDER BY seq",
+                "SELECT seq,archive,time FROM history_v1 JOIN history_time_v1 USING(seq) "
+                "WHERE seq >= ? ORDER BY seq",
                 (snapshots[0]["seq"],),
             ).fetchall()
         db.close()
         stored = [
-            snapshot | {"seq": seq, "archive": base64.b64encode(packed[3309:]).decode()}
-            for snapshot, (seq, packed) in zip(snapshots, replay, strict=True)
+            snapshot
+            | {
+                "seq": seq,
+                "time": timestamp,
+                "archive": base64.b64encode(packed[3309:]).decode(),
+            }
+            for snapshot, (seq, packed, timestamp) in zip(
+                snapshots, replay, strict=True
+            )
         ]
         assert stored == snapshots
         subprocess.run(
@@ -556,6 +574,9 @@ def writes(expected: tuple[str, str]) -> None:
         with sqlite3.connect(account / "repo.sqlite") as db:
             legacy = (account / "backup.car").read_bytes()
             db.execute("UPDATE head_v1 SET archive=?", (legacy,))
+            # Reproduce a pre-timestamp database without changing the archive.
+            db.execute("DROP TRIGGER history_stamp")
+            db.execute("DROP TABLE history_time_v1")
         db.close()
         assert subprocess.run(args, cwd=account, check=False, timeout=5).returncode == 4
         upgrade = [args[0], "upgrade", did]
@@ -580,6 +601,9 @@ def writes(expected: tuple[str, str]) -> None:
             check_attestation(url, account, legacy)
             with sqlite3.connect(account / "repo.sqlite") as db:
                 previous = db.execute("SELECT MAX(seq) FROM history_v1").fetchone()[0]
+                assert db.execute("SELECT seq FROM history_time_v1").fetchall() == [
+                    (previous,)
+                ]
             for i in range(65):
                 post(
                     url,
@@ -589,6 +613,10 @@ def writes(expected: tuple[str, str]) -> None:
                 )
             rows = db.execute("SELECT seq FROM history_v1 ORDER BY seq").fetchall()
             assert [seq for (seq,) in rows] == list(range(previous + 2, previous + 66))
+            assert (
+                db.execute("SELECT seq FROM history_time_v1 ORDER BY seq").fetchall()
+                == rows
+            )
             db.close()
         print("Retained the latest 64 snapshots across 65 HTTP updates")
         print(

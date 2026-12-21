@@ -12,8 +12,7 @@ const { x, y } = createPublicKey(readFileSync(pem)).export({ format: 'jwk' })
 const point = Buffer.concat([Buffer.from([4]), Buffer.from(x, 'base64url'), Buffer.from(y, 'base64url')])
 const key = formatDidKey('ES256', ECDH.convertKey(point, 'prime256v1', undefined, undefined, 'compressed'))
 let previous
-const time = '2025-01-01T00:00:00.000Z'
-for (const { archive, head, records, seq } of JSON.parse(readFileSync(0, 'utf8'))) {
+for (const { archive, head, records, seq, time } of JSON.parse(readFileSync(0, 'utf8'))) {
   const bytes = Buffer.from(archive, 'base64')
   await verifyRepoCar(bytes, did, key)
   const { blocks, root } = await readCarWithRoot(bytes)
@@ -27,6 +26,7 @@ for (const { archive, head, records, seq } of JSON.parse(readFileSync(0, 'utf8')
   assert.deepEqual(actual, records)
   if (previous) {
     assert.equal(seq, previous.seq + 1)
+    assert.equal(new Date(time).toISOString(), time)
     const args = ['event', did, key, String(seq), time]
     const frame = execFileSync('.work/verify', [...args, previous.archive, archive], { timeout: 5000 })
     const repeat = execFileSync('.work/verify', [...args, previous.archive, archive], { timeout: 5000 })

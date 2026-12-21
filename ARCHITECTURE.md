@@ -99,7 +99,8 @@ block once, even if several paths share it. The signed commit is the CAR
 root. The encoder rejects more than 200 changes or a CAR over 2,000,000
 bytes. A streaming server will need to send a sync event in those cases.
 
-The caller supplies adjacent snapshots, sequence and emission time.
+The caller supplies adjacent snapshots, sequence and commit time.
 Increasing revisions alone cannot establish adjacency. The integration
-harness checks contiguous SQLite sequence numbers. The server does not
-yet store emission times or expose a subscription route.
+harness checks contiguous SQLite sequence numbers. A SQLite trigger stores
+a UTC timestamp when each new revision enters history. Older snapshots have
+no timestamp. The server does not yet expose a subscription route.

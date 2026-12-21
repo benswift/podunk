@@ -30,3 +30,12 @@ This retains up to 256 MiB of historical payloads, including deleted
 records. Treat the database and backups as private. A history entry is
 a local snapshot, not a signed network event. Consumers must verify each
 archive before using it. No history is served over HTTP yet.
+
+## Commit times
+
+An insert trigger on history_v1 records the UTC commit time in
+`history_time_v1(seq, time)`. Both rows belong to the head transaction.
+Deleting a retained snapshot cascades to its timestamp. A separate table
+allows existing databases to keep their snapshots without inventing
+timestamps for earlier revisions. Replay must treat missing timestamps
+as a gap. Sequence numbers determine order even if the clock moves back.
