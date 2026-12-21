@@ -12,7 +12,23 @@ import data/ordering
 import data/option
 import text/base64/encoding (base64-encode-text, base64-raw-standard-encoding)
 
-export tree-root, tree-blocks
+export tree-root, tree-blocks, covering-proof
+
+data Coverage
+  | Entire: Coverage
+  | Paths: List String -> Coverage
+
+-- An exact pivot needs both neighbouring spines for a later merge.
+-- Empty bounds are unbounded because valid keys are non-empty.
+interval: Coverage -> String -> String -> Coverage
+interval coverage low high = case coverage of
+  Entire -> Entire
+  Paths keys -> Paths (filter (\key -> (low == "" || key >= low) && (high == "" || key <= high)) keys)
+
+included: Coverage -> Block -> List Block -> List Block
+included coverage root children = case coverage of
+  Paths Nil -> Nil
+  _ -> Cons root children
 
 data Leaf
   | LeafAt: String -> Nat -> Cid -> Leaf
@@ -48,8 +64,8 @@ entry previous name cid right =
       let key = JObj "$bytes" (JStr text) JObjEnd in
       Some (JObj "p" (JNum (nat-to-int shared)) (JObj "k" key (JObj "v" (as-link cid) (JObj "t" right JObjEnd))))
 
-node: Nat -> List Leaf -> Option (Block, List Block)
-node height leaves = case assemble height "" (partition-level height Nil leaves) of
+node: Coverage -> Nat -> List Leaf -> Option (Block, List Block)
+node coverage height leaves = case assemble coverage height "" (partition-level height Nil leaves) of
   None -> None
   Some (left, entries, descendants) -> case check-document (JObj "l" left (JObj "e" entries JObjEnd)) of
     None -> None
@@ -59,21 +75,21 @@ node height leaves = case assemble height "" (partition-level height Nil leaves)
         None -> None
         Some block -> Some (block, descendants)
 
-child: Nat -> List Leaf -> Option (Json, List Block)
-child height leaves = case leaves of
+child: Coverage -> Nat -> List Leaf -> Option (Json, List Block)
+child coverage height leaves = case leaves of
   Nil -> Some (JNull, Nil)
-  Cons _ _ -> if height == 0 then None else case node (height - 1) leaves of
+  Cons _ _ -> if height == 0 then None else case node coverage (height - 1) leaves of
     None -> None
-    Some (root, children) -> Some (as-link (block-cid root), Cons root children)
+    Some (root, children) -> Some (as-link (block-cid root), included coverage root children)
 
-assemble: Nat -> String -> Layer -> Option (Json, Json, List Block)
-assemble height previous layer = case layer of
-  Final lower -> case child height lower of
+assemble: Coverage -> Nat -> String -> Layer -> Option (Json, Json, List Block)
+assemble coverage height previous layer = case layer of
+  Final lower -> case child (interval coverage previous "") height lower of
     None -> None
     Some (left, blocks) -> Some (left, JArrEnd, blocks)
-  Pivot lower (LeafAt name level cid) rest -> case child height lower of
+  Pivot lower (LeafAt name level cid) rest -> case child (interval coverage previous name) height lower of
     None -> None
-    Some (left, before) -> case assemble height name rest of
+    Some (left, before) -> case assemble coverage height name rest of
       None -> None
       Some (right, entries, after) -> case entry previous name cid right of
         None -> None
@@ -97,16 +113,16 @@ valid-key name = if string-byte-length name > 1024 then False else
     _ -> False
 
 -- Generic byte-order tree input for interop. Repository keys require parse-path.
-collect: Json -> Nat -> List Leaf -> Option (Block, List Block)
-collect value highest leaves = case value of
-  JObjEnd -> node highest (sort-by compare-leaves leaves)
+collect: Coverage -> Json -> Nat -> List Leaf -> Option (Block, List Block)
+collect coverage value highest leaves = case value of
+  JObjEnd -> node coverage highest (sort-by compare-leaves leaves)
   JObj name (JStr text) rest -> case parse-cid text of
     None -> None
     Some cid ->
       let key = string-to-bytes name in
       let height = key-height key in
       if not (valid-key name) then None else
-      collect rest (if height > highest then height else highest) (Cons (LeafAt name height cid) leaves)
+      collect coverage rest (if height > highest then height else highest) (Cons (LeafAt name height cid) leaves)
   _ -> None
 
 tree-root: Document -> Option Cid
@@ -115,4 +131,9 @@ tree-root doc = case tree-blocks doc of
   Some (root, _) -> Some (block-cid root)
 
 tree-blocks: Document -> Option (Block, List Block)
-tree-blocks doc = collect (document-json doc) 0 Nil
+tree-blocks doc = collect Entire (document-json doc) 0 Nil
+
+covering-proof: Document -> List String -> Option (Block, List Block)
+covering-proof doc keys = case keys of
+  Nil -> None
+  Cons _ _ -> if all valid-key keys then collect (Paths keys) (document-json doc) 0 Nil else None

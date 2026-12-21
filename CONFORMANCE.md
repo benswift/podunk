@@ -8,11 +8,11 @@ One case per JSON array element or non-comment, non-empty text line. The manifes
 |---|---:|---:|---:|---:|---:|---:|
 | crypto | 12 | 12 | 0 | 0 | 0 | 0 |
 | data-model | 20 | 20 | 0 | 0 | 0 | 0 |
-| firehose | 6 | 0 | 0 | 6 | 0 | 0 |
+| firehose | 6 | 6 | 0 | 0 | 0 | 0 |
 | lexicon | 63 | 63 | 0 | 0 | 0 | 0 |
 | mst | 178 | 178 | 0 | 0 | 0 | 0 |
 | syntax | 536 | 535 | 1 | 0 | 0 | 0 |
-| Total | 815 | 808 | 1 | 6 | 0 | 0 |
+| Total | 815 | 814 | 1 | 0 | 0 | 0 |
 
 ## Cases requiring review
 
@@ -33,7 +33,7 @@ The [MST history comparison](docs/specs/README.md#empty-tree-regression) found d
 | [data-model/data-model-fixtures.json](vendor/interop/data-model/data-model-fixtures.json) | 3 | 3 | 0 | 0 | 0 | 0 |
 | [data-model/data-model-invalid.json](vendor/interop/data-model/data-model-invalid.json) | 12 | 12 | 0 | 0 | 0 | 0 |
 | [data-model/data-model-valid.json](vendor/interop/data-model/data-model-valid.json) | 5 | 5 | 0 | 0 | 0 | 0 |
-| [firehose/commit-proof-fixtures.json](vendor/interop/firehose/commit-proof-fixtures.json) | 6 | 0 | 0 | 6 | 0 | 0 |
+| [firehose/commit-proof-fixtures.json](vendor/interop/firehose/commit-proof-fixtures.json) | 6 | 6 | 0 | 0 | 0 | 0 |
 | [lexicon/lexicon-invalid.json](vendor/interop/lexicon/lexicon-invalid.json) | 7 | 7 | 0 | 0 | 0 | 0 |
 | [lexicon/lexicon-valid.json](vendor/interop/lexicon/lexicon-valid.json) | 3 | 3 | 0 | 0 | 0 | 0 |
 | [lexicon/record-data-invalid.json](vendor/interop/lexicon/record-data-invalid.json) | 50 | 50 | 0 | 0 | 0 | 0 |

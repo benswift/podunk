@@ -23,6 +23,32 @@ SUPPORTED = {
 STATES = ["PASS", "FAIL", "UNSUPPORTED", "INAPPLICABLE", "ERROR"]
 
 
+def proof_case(item: dict) -> str:
+    index = dict.fromkeys(item["keys"], item["leafValue"])
+    try:
+        before = subprocess.check_output(
+            [".work/syntax", "root", json.dumps(index)], timeout=5, text=True
+        )
+        if before != item["rootBeforeCommit"]:
+            return "FAIL"
+        index.update(dict.fromkeys(item["adds"], item["leafValue"]))
+        for deleted in item["dels"]:
+            del index[deleted]
+        request = {"index": index, "keys": item["adds"] + item["dels"]}
+        archive = subprocess.check_output(
+            [".work/syntax", "proof", json.dumps(request)], timeout=5, text=True
+        )
+        result = subprocess.check_output(
+            ["node", "tools/reference/proof.mjs"],
+            input=json.dumps({"fixture": item, "archive": archive}),
+            text=True,
+            timeout=10,
+        )
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return "ERROR"
+    return result if result in ("PASS", "FAIL") else "ERROR"
+
+
 def didkey_case(item: dict[str, str], curve: str) -> str:
     try:
         point = subprocess.check_output(
@@ -164,6 +190,8 @@ def inventory() -> dict[str, dict[int, str]]:
             data = json.loads(path.read_bytes())
             assert isinstance(data, list)
             cases = dict.fromkeys(range(len(data)), "UNSUPPORTED")
+            if name == "firehose/commit-proof-fixtures.json":
+                cases = {i: proof_case(item) for i, item in enumerate(data)}
             if name.startswith("lexicon/"):
                 cases = {
                     i: lexicon_case(item, catalog, name.endswith("-valid.json"))

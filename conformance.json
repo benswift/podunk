@@ -2,9 +2,9 @@
   "source": "bluesky-social/atproto-interop-tests",
   "revision": "056e5741bb330757205d6b16db5266fffcae937b",
   "totals": {
-    "PASS": 808,
+    "PASS": 814,
     "FAIL": 1,
-    "UNSUPPORTED": 6,
+    "UNSUPPORTED": 0,
     "INAPPLICABLE": 0,
     "ERROR": 0
   },
@@ -54,12 +54,12 @@
       "4": "PASS"
     },
     "firehose/commit-proof-fixtures.json": {
-      "0": "UNSUPPORTED",
-      "1": "UNSUPPORTED",
-      "2": "UNSUPPORTED",
-      "3": "UNSUPPORTED",
-      "4": "UNSUPPORTED",
-      "5": "UNSUPPORTED"
+      "0": "PASS",
+      "1": "PASS",
+      "2": "PASS",
+      "3": "PASS",
+      "4": "PASS",
+      "5": "PASS"
     },
     "lexicon/lexicon-invalid.json": {
       "0": "PASS",

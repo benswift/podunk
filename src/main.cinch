@@ -1,3 +1,4 @@
+import data/json
 import edits
 import language
 import formats
@@ -19,6 +20,12 @@ import data/list
 import data/option
 import data/result
 import effect/process
+
+proof-keys: Json -> List String -> Option (List String)
+proof-keys items acc = case items of
+  JArrEnd -> Some acc
+  JArr (JStr key) rest -> proof-keys rest (Cons key acc)
+  _ -> None
 
 answer: forall a. (a -> String) -> Option a -> String
 answer render parsed = case parsed of
@@ -57,6 +64,17 @@ validate kind text =
       None -> None
     None -> None
   else if kind == "height" then Some (nat-to-string (key-height (string-to-bytes text)))
+  else if kind == "proof" then case parse-document text of
+    None -> Some "invalid"
+    Some input -> case (field "index" (document-json input), field "keys" (document-json input)) of
+      (Some index, Some keys) -> case (check-document index, proof-keys keys Nil) of
+        (Some doc, Some paths) -> case covering-proof doc paths of
+          Some (root, children) -> case write-car root children of
+            Some bytes -> Some (base64-encode bytes)
+            None -> Some "invalid"
+          None -> Some "invalid"
+        _ -> Some "invalid"
+      _ -> Some "invalid"
   else if kind == "tree-car" then case parse-document text of
     Some doc -> case tree-blocks doc of
       Some (root, children) -> case write-car root children of
