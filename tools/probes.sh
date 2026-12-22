@@ -1,5 +1,9 @@
 #!/bin/sh
 set -eu
+# Match build-native.sh, with a locally unpacked development package as a fallback.
+headers=${SQLITE_INCLUDE:-.work/sqlite/usr/include}
+archive=${SQLITE_ARCHIVE:-$(clang -print-file-name=libsqlite3.a)}
+if [ ! -f "$archive" ]; then archive=$(echo .work/sqlite/usr/lib/*/libsqlite3.a); fi
 cinch build probes/json.cinch -o .work/json
 test "$(.work/json '{"b":2,"a":1}')" = '{"a":1,"b":2}'
 test "$(.work/json '{"n":9007199254740993}')" = '{"n":9007199254740993}'
@@ -11,13 +15,13 @@ done
 cinch build probes/http.cinch -o .work/http
 .work/http >.work/http-response
 grep -q '^HTTP/1.1 404 ' .work/http-response
-clang -Wall -Wextra -Werror -I"${SQLITE_INCLUDE:-/usr/include}" -c probes/sqlite.c -o .work/sqlite.o
+clang -Wall -Wextra -Werror -I"$headers" -c probes/sqlite.c -o .work/sqlite.o
 cinch build probes/sqlite.cinch --native-object .work/sqlite.o \
-    --native-object "${SQLITE_ARCHIVE:-$(clang -print-file-name=libsqlite3.a)}" -o .work/sqlite-test
+    --native-object "$archive" -o .work/sqlite-test
 .work/sqlite-test
-clang -Wall -Wextra -Werror -I"${SQLITE_INCLUDE:-/usr/include}" \
+clang -Wall -Wextra -Werror -I"$headers" \
     -I"$(pkg-config --variable=includedir libcrypto)" probes/storage.c native/storage.c \
-    "${SQLITE_ARCHIVE:-$(clang -print-file-name=libsqlite3.a)}" \
+    "$archive" \
     -L"$(pkg-config --variable=libdir libcrypto)" -lcrypto -lm -o .work/storage-test
 (
     probe="$PWD/.work/storage-test"
