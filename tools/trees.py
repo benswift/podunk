@@ -149,7 +149,10 @@ differences = [
     for i, (root, reference) in enumerate(zip(actual, expected, strict=True))
     if root != reference
 ]
-if differences:
-    raise SystemExit(
-        f"FAIL @atproto/repo incremental roots differ at zero-based edits {differences}. Fresh TypeScript trees agree with Cinch."
-    )
+# Edit 59 empties the tree. The bug in docs/specs/README.md then affects every
+# root until edit 79 completes the full tree. Anything else is a regression.
+if differences != list(range(60, 79)):
+    raise SystemExit(f"FAIL unexpected @atproto/repo differences at {differences}")
+print(
+    f"Known @atproto/repo 0.13.0 discrepancy at edits {differences[0]} to {differences[-1]}. Fresh TypeScript and Indigo trees agree with Cinch."
+)

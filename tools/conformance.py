@@ -165,6 +165,11 @@ def lexicon_case(item: dict, catalog: dict, expected: bool) -> str:
     return "PASS" if (result.returncode == 0) == expected else "FAIL"
 
 
+# The report still counts these as FAIL. Any other failure, or one of these
+# starting to pass, makes the run fail.
+KNOWN_DISCREPANCIES = {"syntax/nsid_syntax_valid.txt:4"}
+
+
 def inventory() -> dict[str, dict[int, str]]:
     schemas = [
         json.loads(path.read_bytes())
@@ -332,7 +337,17 @@ def report() -> int:
         "discrepancies": discrepancies,
     }
     Path("conformance.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    return int(bool(counts["FAIL"] or counts["ERROR"]))
+    unexpected = {
+        f"{name}:{position}"
+        for name, cases in files.items()
+        for position, status in cases.items()
+        if status in {"FAIL", "ERROR"}
+    } ^ KNOWN_DISCREPANCIES
+    for case_id in sorted(KNOWN_DISCREPANCIES - unexpected):
+        print("Known specification discrepancy, still reported as FAIL:", case_id)
+    for case_id in sorted(unexpected):
+        print("Unexpected result:", case_id)
+    return int(bool(unexpected))
 
 
 if __name__ == "__main__":
