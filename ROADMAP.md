@@ -59,5 +59,5 @@
 - [x] 0.1.0-alpha.1. Extract the Linux package into a fresh directory and repeat the official client workflow after an offline restore.
 - [ ] Verify systemd installation on a clean host.
 - [x] 0.1.0-alpha.2. Resolve a test domain, synchronise with an isolated relay and recover a durable event stream after restart.
-- [ ] 0.1.0-alpha.3. Exercise login, posting and social interactions through an existing Bluesky client and isolated AppView.
+- [x] 0.1.0-alpha.3. Exercise login, posting and social interactions through an existing Bluesky client and isolated AppView.
 - [ ] 0.1.0. Verify migration, recovery, deployment and security review. Resolve outstanding conformance failures and document remaining limitations.

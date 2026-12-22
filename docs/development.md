@@ -184,7 +184,7 @@ for how the local identity directory works.
 
 Run `mise run setup:appview` once, then `mise run test:appview` as an
 unprivileged user. The test creates a temporary PostgreSQL cluster with
-a private Unix socket. Two Cinch servers each host one account. The
+a private Unix socket. Two servers from the extracted Cinch package each host one account. The
 official SDK logs into both, publishes a post, follows the author, likes
 the post and deletes all three records.
 

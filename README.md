@@ -6,8 +6,9 @@ records over XRPC, restart the server and export the signed repository from
 SQLite.
 
 The official TypeScript client can log in with a local app password and
-publish a post with an image. The Linux 0.1.0-alpha.2 package supports one
-WebSocket subscriber and replay across restarts. Tests use an isolated
+publish a post with an image. The Linux 0.1.0-alpha.3 package supports one
+WebSocket subscriber, replay across restarts and authenticated reads
+from a local AppView. Tests use two isolated accounts and an
 Indigo relay. Keep this server on loopback. OAuth and
 federation are still on the [roadmap](ROADMAP.md).
 

@@ -61,7 +61,7 @@ const reader = new AtpAgent({ service: app.url })
 async function provision(name) {
   const dir = process.env.PGHOST + '/' + name
   const handle = name + '.test'
-  execFileSync('sh', ['tools/init-local.sh', dir, handle])
+  execFileSync('sh', [resolve(process.env.PDS_BIN, 'init-local.sh'), dir, handle])
   writeFileSync(dir + '/appview.did', app.serverDid)
   writeFileSync(dir + '/appview.port', String(app.port))
   const { x, y } = createPublicKey(readFileSync(dir + '/signing.pem')).export({
@@ -90,7 +90,7 @@ async function provision(name) {
     signer,
   })
   handles.set(handle, did)
-  const server = spawn(resolve('.work/server'), ['local', did, String(port)], {
+  const server = spawn(resolve(process.env.PDS_BIN, 'server'), ['local', did, String(port)], {
     cwd: dir,
     stdio: ['ignore', 'pipe', 'inherit'],
   })

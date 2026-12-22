@@ -1,13 +1,19 @@
 """Run the official AppView and PLC directory against disposable local storage."""
 
 import os
+import tarfile
 from pathlib import Path
 from subprocess import run
 from tempfile import TemporaryDirectory
 
+from package_local import ARCHIVE, NAME
+
 
 def check() -> None:
     with TemporaryDirectory(dir="/tmp") as tmp:
+        with tarfile.open(ARCHIVE) as archive:
+            archive.extractall(tmp, filter="data")
+        binaries = Path(tmp) / NAME / "bin"
         db = Path(tmp) / "db"
         run(
             [
@@ -45,7 +51,12 @@ def check() -> None:
                     "--dns-result-order=ipv4first",
                     "tools/appview/social.mjs",
                 ],
-                env={**os.environ, "PGHOST": tmp, "LOG_ENABLED": "false"},
+                env={
+                    **os.environ,
+                    "PGHOST": tmp,
+                    "PDS_BIN": str(binaries),
+                    "LOG_ENABLED": "false",
+                },
                 check=True,
                 timeout=60,
             )

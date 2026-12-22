@@ -1,4 +1,4 @@
-# cinch-pds 0.1.0-alpha.2
+# cinch-pds 0.1.0-alpha.3
 
 Local testing only. Use a disposable identity. The server binds to
 127.0.0.1. Anyone on the host can read published records and linked images.
@@ -63,3 +63,12 @@ image files. WebSocket replay can disclose deleted records from retained
 snapshots. Only one subscription is supported on the local port. The test account
 has no public DID registration or recovery service.
 The database keeps up to 64 snapshots including deleted records (up to 256 MiB).
+
+## Optional local AppView
+
+For a test AppView listening on 127.0.0.1, put its DID in `appview.did`
+and its decimal TCP port in `appview.port` in the account directory.
+Use no trailing newline. Restarting is unnecessary. Authenticated clients
+can request getProfile, getPosts, getLikes and getFollowers. The proxy
+uses plaintext loopback and can stall if the AppView stops responding.
+The package includes no AppView or identity directory.
