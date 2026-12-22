@@ -12,7 +12,7 @@ from a local AppView. Tests use two isolated accounts and an
 Indigo relay. The [development guide](docs/development.md) covers offline
 migration, a read-only Caddy endpoint and loopback OAuth. The operator can
 approve identity access or allow a pinned client to create posts.
-Keep this alpha on an isolated network.
+Keep this alpha on an isolated network. See the [security review](docs/security.md).
 
 ## Local test account
 

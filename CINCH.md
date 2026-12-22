@@ -170,3 +170,26 @@ Authorization header. The HTTPS fixture checks the headers received
 by the client server. Caddy terminates upstream TLS for the configured
 client. This test does not establish the behaviour of a native Cinch
 TLS client.
+
+## ELF text relocations on Linux x86_64
+
+With Cinch `65ea4eeaa34be0b5844f7129146261ee3b74182a`, both the server
+and pq executables set DT_TEXTREL. This small program reproduces it
+without project modules or native objects.
+
+```cinch
+import data/list
+import data/nat
+
+main: [IO] Int
+main = if length (map (\n -> n + 1) [1,2,3]) == 3 then 0 else 1
+```
+
+Save as `.work/textrel.cinch`. Run `mise exec -- cinch build
+.work/textrel.cinch -o .work/textrel` and `readelf -d .work/textrel`.
+The program exits successfully and readelf reports PIE and TEXTREL.
+The pinned compiler's `seed/src/codegen.rs` documents absolute addresses
+in ELF apply stubs for indirect tail calls. Its shared-library path
+disables this optimisation. A compiler option for position-independent
+executable stubs would help deployments that restrict text relocations.
+We have not changed the compiler or relaxed host policy.
