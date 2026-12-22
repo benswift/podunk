@@ -37,6 +37,7 @@
 - [x] 7. Compare record CRUD, preconditions and record CIDs across both local servers.
 - [x] 7. Test a provisioned local handle and generated app password using the official client.
 - [x] 7. Upload a PNG, publish a post, resume a session after restart, fetch the image and log out.
+- [x] 7. Verify ES256 DPoP proofs in Cinch and compare key thumbprints with jose.
 - [ ] 7. Exercise local account, session, OAuth and write workflows against both servers.
 - [x] 8. Resolve a matching local did:web and handle and verify the repository with the resulting key.
 - [x] 8. Generate covering proofs and verify all six firehose cases with the TypeScript consumer.

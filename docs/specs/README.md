@@ -129,3 +129,14 @@ defines the signed commit and MST. The test uses the official PDS to
 create the source and @atproto/repo to check both signatures and compare
 the data roots across a change of signer. The isolated AppView test also rotates the PLC signing key and
 service endpoint. Account activation and deactivation remain untested.
+
+## OAuth proof checks
+
+Run `mise run setup:appview` and `mise run test:dpop`. The test uses
+jose to sign ES256 proofs and compute the public key thumbprint.
+Cinch checks the signature with crypto/ecdsa and validates the request
+method, target, timestamp, nonce and access token hash. The caller
+must bind the verified key to the grant and reject repeated proof IDs.
+See [the AT Protocol OAuth profile](https://atproto.com/specs/oauth),
+[DPoP](https://www.rfc-editor.org/rfc/rfc9449) and
+[JWK thumbprints](https://www.rfc-editor.org/rfc/rfc7638).

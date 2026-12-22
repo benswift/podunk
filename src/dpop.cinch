@@ -1,0 +1,93 @@
+import crypto/ecdsa (ecdsa-verify)
+import crypto/p256 (P256PublicKey, p256-public-key)
+import data/bytes
+import data/bytes/build (bytes-concat)
+import data/json
+import data/list
+import data/option
+import data/result
+import data/string
+import model (field)
+import text/base64/encoding (base64-raw-url-encoding, base64-decode-bytes, base64-encode-text)
+import text/json (parse-json, print-json)
+import text/parse (ParseOutcome, Parsed, Failed)
+
+export Proof, proof-id, proof-key, verify-proof, url-hash
+
+-- The caller must still bind the thumbprint to the grant and consume
+-- the proof ID atomically before authorising an operation.
+data Proof
+  | CheckedProof: String -> String -> Proof
+
+proof-key: Proof -> String
+proof-key item = case item of CheckedProof key _ -> key
+
+proof-id: Proof -> String
+proof-id item = case item of CheckedProof _ name -> name
+
+url-hash: String -> Option String
+url-hash value = base64-encode-text base64-raw-url-encoding (sha256-bytes (string-to-bytes value))
+
+decode: String -> Option Bytes
+decode text = case base64-decode-bytes base64-raw-url-encoding (string-to-bytes text) of
+  Err _ -> None
+  Ok raw -> case base64-encode-text base64-raw-url-encoding raw of
+    Some encoded -> if text == encoded then Some raw else None
+    None -> None
+
+json-part: String -> Option Json
+json-part text = case decode text of
+  None -> None
+  Some raw -> case parse-json "proof" raw of
+    Parsed obj _ -> Some obj
+    Failed _ -> None
+
+absent: String -> Json -> Bool
+absent name obj = case field name obj of None -> True; Some _ -> False
+
+matches: Json -> String -> String -> Bool
+matches obj name text = case field name obj of Some (JStr value) -> value == text; _ -> False
+
+public-jwk: Json -> Option (P256PublicKey, String)
+public-jwk jwk =
+  if not (matches jwk "kty" "EC" && matches jwk "crv" "P-256" && absent "d" jwk) then None
+  else case (field "x" jwk, field "y" jwk) of
+    (Some (JStr x), Some (JStr y)) -> case (decode x, decode y) of
+      (Some a, Some b) -> if bytes-len a /= 32 || bytes-len b /= 32 then None else
+        let coords = JObj "x" (JStr x) (JObj "y" (JStr y) JObjEnd) in
+        let canonical = JObj "crv" (JStr "P-256") (JObj "kty" (JStr "EC") coords) in
+        case (p256-public-key (bytes-concat [bytes-from-list [4], a, b]), url-hash (print-json canonical)) of
+          (Ok key, Some thumb) -> Some (key, thumb)
+          _ -> None
+      _ -> None
+    _ -> None
+
+ath-valid: Json -> Option String -> Bool
+ath-valid claims access = case access of
+  None -> absent "ath" claims
+  Some token -> case url-hash token of Some digest -> matches claims "ath" digest; None -> False
+
+verify-parts: String -> String -> String -> Int -> Option String -> String -> String -> String -> Option Proof
+verify-parts method url nonce now access h p s = case (json-part h, json-part p, decode s) of
+  (Some header, Some claims, Some sig) ->
+    if not (matches header "typ" "dpop+jwt" && matches header "alg" "ES256" && absent "crit" header && absent "b64" header) then None
+    else if not (matches claims "htm" method && matches claims "htu" url && matches claims "nonce" nonce && ath-valid claims access) then None
+    else case (field "jwk" header, field "jti" claims, field "iat" claims) of
+      (Some jwk, Some (JStr name), Some (JNum issued)) ->
+        if name == "" || string-byte-length name > 256 || issued < now - 60 || issued > now + 5 then None
+        else case public-jwk jwk of
+          None -> None
+          Some (key, thumb) ->
+            let digest = sha256-bytes (string-to-bytes (string-concat-all [h,".",p])) in
+            if ecdsa-verify key digest sig then Some (CheckedProof thumb name) else None
+      _ -> None
+  _ -> None
+
+verify-proof: String -> String -> String -> Int -> Option String -> String -> Option Proof
+verify-proof method url nonce now access jwt =
+  if nonce == "" || string-byte-length jwt > 8192 then None else
+  case break (\c -> c == '.') (unpack jwt) of
+    (h, Cons _ rest) -> case break (\c -> c == '.') rest of
+      (p, Cons _ s) -> verify-parts method url nonce now access (pack h) (pack p) (pack s)
+      _ -> None
+    _ -> None
