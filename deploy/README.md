@@ -1,4 +1,4 @@
-# cinch-pds 0.1.0-alpha.1
+# cinch-pds 0.1.0-alpha.2
 
 Local testing only. Use a disposable identity. The server binds to
 127.0.0.1. Anyone on the host can read published records and linked images.

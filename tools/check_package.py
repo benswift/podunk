@@ -4,7 +4,7 @@ import tarfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from integration import launch
+from integration import launch, stream_workflow
 from package_local import ARCHIVE, NAME
 
 
@@ -14,6 +14,7 @@ def check() -> None:
         with tarfile.open(ARCHIVE) as archive:
             archive.extractall(root, filter="data")
         binaries = root / NAME / "bin"
+        stream_workflow(binaries / "server", binaries / "init-local.sh")
         state = root / "account"
         env = {"PATH": "/usr/bin:/bin"}
         subprocess.run(
