@@ -4,7 +4,7 @@ from platform import machine, system
 from tarfile import open as tar_open
 
 VERSION = "0.1.0"
-NAME = f"cinch-pds-{VERSION}-{system().lower()}-{machine()}"
+NAME = f"podunk-{VERSION}-{system().lower()}-{machine()}"
 ARCHIVE = Path(".work") / (NAME + ".tar.gz")
 
 
@@ -18,7 +18,7 @@ def package() -> None:
         "ATPROTO-NOTICE": "vendor/atproto/NOTICE",
         "cinch-revision": "tools/cinch-revision",
         "README.md": "deploy/README.md",
-        "cinch-pds.service": "deploy/cinch-pds.service",
+        "podunk.service": "deploy/podunk.service",
         "Caddyfile": "deploy/Caddyfile",
         "ClientCaddyfile": "deploy/ClientCaddyfile",
         "bin/approve.sh": "tools/approve.sh",

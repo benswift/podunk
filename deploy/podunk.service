@@ -1,15 +1,15 @@
 [Unit]
-Description=Cinch single-account PDS (loopback)
+Description=Podunk single-account PDS (loopback)
 After=network.target
 
 [Service]
-User=cinch-pds
-Group=cinch-pds
-StateDirectory=cinch-pds
+User=podunk
+Group=podunk
+StateDirectory=podunk
 StateDirectoryMode=0700
-WorkingDirectory=/var/lib/cinch-pds
-EnvironmentFile=/etc/cinch-pds.conf
-ExecStart=/opt/cinch-pds/bin/server local ${PDS_DID} 2583
+WorkingDirectory=/var/lib/podunk
+EnvironmentFile=/etc/podunk.conf
+ExecStart=/opt/podunk/bin/server local ${PDS_DID} 2583
 Restart=on-failure
 RestartSec=10
 UMask=0077

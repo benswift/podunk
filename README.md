@@ -1,6 +1,6 @@
-# cinch-pds
+# podunk
 
-A single-user [AT Protocol](https://atproto.com/specs/atp) Personal Data Server
+Podunk is a single-user [AT Protocol](https://atproto.com/specs/atp) Personal Data Server
 written in [Cinch](https://cinch.systems/). You can create, update and delete
 records over XRPC, restart the server and export the signed repository from
 SQLite.

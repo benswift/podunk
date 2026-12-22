@@ -12,8 +12,8 @@ trap 'podman rm "$container" >/dev/null; rm -rf "$tmp"' EXIT
 podman unshare sh -seu "$container" "$tmp" "$archive" <<'BUILD'
 root=$(podman mount "$1")
 trap 'podman unmount "$1" >/dev/null' EXIT
-mkdir "$root/opt/cinch-pds"
-tar xzf "$3" --strip-components=1 -C "$root/opt/cinch-pds"
+mkdir "$root/opt/podunk"
+tar xzf "$3" --strip-components=1 -C "$root/opt/podunk"
 cat tools/systemd/verify.sh tools/vm/isolation.sh >"$root/verify.sh"
 cp tools/vm/verify.service "$root/etc/systemd/system/"
 ln -s ../verify.service "$root/etc/systemd/system/multi-user.target.wants/verify.service"

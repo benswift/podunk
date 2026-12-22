@@ -7,7 +7,8 @@ complete local CAR, including that commit, with a separate ML-DSA-65 key.
 Changing the block order also invalidates this signature.
 
 Use pure [ML-DSA-65](https://csrc.nist.gov/pubs/fips/204/final) with the
-ASCII context `cinch-pds/car-v1` and 32 fresh random bytes per signature.
+ASCII context `cinch-pds/car-v1` (the original project name, kept so that
+existing signatures verify) and 32 fresh random bytes per signature.
 Cinch's Crypto.MlDsa derives the key from a 32-byte seed. The public key
 is a raw 1,952-byte FIPS 204 encoding. Pin it independently of the backup.
 

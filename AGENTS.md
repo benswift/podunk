@@ -1,4 +1,4 @@
-# cinch-pds
+# podunk
 
 Read [the roadmap](ROADMAP.md), [conformance report](CONFORMANCE.md) and
 [development guide](docs/development.md). Check the current implementation

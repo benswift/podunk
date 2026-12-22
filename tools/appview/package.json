@@ -1,5 +1,5 @@
 {
-  "name": "cinch-pds-appview-test",
+  "name": "podunk-appview-test",
   "private": true,
   "dependencies": {
     "@atproto/api": "0.34.2",

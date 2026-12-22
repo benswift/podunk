@@ -1,4 +1,4 @@
-# cinch-pds 0.1.0
+# podunk 0.1.0
 
 For isolated testing on Linux. Use a disposable identity. The server binds to
 127.0.0.1. Anyone on the host can read published records and linked images.
@@ -12,9 +12,9 @@ Use x86_64 Ubuntu 26.04 with OpenSSL 3.5, ICU and SQLite. Verify
 the archive checksum before unpacking. From the extracted directory run
 
 ```sh
-bin/init-local.sh "$HOME/.cinch-pds-test" repository.test
+bin/init-local.sh "$HOME/.podunk-test" repository.test
 server="$PWD/bin/server"
-(cd "$HOME/.cinch-pds-test" && "$server" local did:web:repository.test 2583)
+(cd "$HOME/.podunk-test" && "$server" local did:web:repository.test 2583)
 ```
 
 Initialise a fresh directory only once. Restart with the same DID. Connect
@@ -30,16 +30,16 @@ certificate and support this group can connect.
 ## Optional systemd service
 
 On a disposable Ubuntu machine, copy the extracted directory to
-`/opt/cinch-pds`. The following commands assume root and a fresh installation.
+`/opt/podunk`. The following commands assume root and a fresh installation.
 
 ```sh
-useradd --system --home-dir /var/lib/cinch-pds --shell /usr/sbin/nologin cinch-pds
-/opt/cinch-pds/bin/init-local.sh /var/lib/cinch-pds repository.test
-chown -R cinch-pds:cinch-pds /var/lib/cinch-pds
-printf '%s\n' 'PDS_DID=did:web:repository.test' >/etc/cinch-pds.conf
-install -m 0644 /opt/cinch-pds/cinch-pds.service /etc/systemd/system/
+useradd --system --home-dir /var/lib/podunk --shell /usr/sbin/nologin podunk
+/opt/podunk/bin/init-local.sh /var/lib/podunk repository.test
+chown -R podunk:podunk /var/lib/podunk
+printf '%s\n' 'PDS_DID=did:web:repository.test' >/etc/podunk.conf
+install -m 0644 /opt/podunk/podunk.service /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now cinch-pds
+systemctl enable --now podunk
 ```
 
 ## Backup and restore
@@ -121,7 +121,7 @@ a browser on the PDS host. Use the decoded values from the URL and
 the callback registered by the client.
 
 ```sh
-bin/approve.sh "$HOME/.cinch-pds-test" 2583 "$client_id" "$redirect_uri" "$request_uri"
+bin/approve.sh "$HOME/.podunk-test" 2583 "$client_id" "$redirect_uri" "$request_uri"
 ```
 
 This command needs curl. Check the client ID, callback and scope before
