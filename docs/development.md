@@ -179,3 +179,20 @@ The same test runs against the official TypeScript PDS and Cinch. It
 compares each write response to the corresponding downstream event
 received through Indigo. See [the relay test](specs/README.md#indigo-relay)
 for how the local identity directory works.
+
+## Two local accounts and the official AppView
+
+Run `mise run setup:appview` once, then `mise run test:appview` as an
+unprivileged user. The test creates a temporary PostgreSQL cluster with
+a private Unix socket. Two Cinch servers each host one account. The
+official SDK logs into both, publishes a post, follows the author, likes
+the post and deletes all three records.
+
+The test uses a local PLC directory and an in-memory handle map. The
+official AppView subscribes to each PDS separately. A third SDK client
+reads directly from the AppView. The test checks what other readers
+can see, including the author, record CID, followers and like count.
+It does not exercise authenticated AppView requests via the PDS.
+
+The test pins pg 8.10.0 to match the TypeScript reference lockfile.
+Newer pg versions warn about concurrent queries in BsyncService.setupAppEvents.

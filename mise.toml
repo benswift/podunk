@@ -1,5 +1,6 @@
 [tools]
 go = "1.27.5"
+postgres = "17.11"
 python = "3.13"
 shellcheck = "latest"
 "aqua:rhysd/actionlint" = "latest"
@@ -116,3 +117,10 @@ run = ["sh tools/setup.sh relay", "cd .work/indigo && go build -mod=readonly -o 
 [tasks."test:relay"]
 depends = ["server-build"]
 run = "LOG_ENABLED=false uv run --no-project python -B tools/check_relay.py"
+
+[tasks."setup:appview"]
+run = "npm ci --prefix tools/appview --ignore-scripts --no-audit --no-fund"
+
+[tasks."test:appview"]
+depends = ["server-build"]
+run = "uv run --no-project python -B tools/check_appview.py"

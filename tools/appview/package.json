@@ -1,0 +1,11 @@
+{
+  "name": "cinch-pds-appview-test",
+  "private": true,
+  "dependencies": {
+    "@atproto/api": "0.34.2",
+    "@atproto/bsky": "0.6.2",
+    "@atproto/crypto": "0.5.9",
+    "@atproto/dev-env": "0.10.2"
+  },
+  "overrides": { "pg": "8.10.0" }
+}

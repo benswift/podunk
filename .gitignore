@@ -10,3 +10,4 @@ mldsa.seed
 tls.key
 session.key
 app-password
+tools/appview/node_modules/

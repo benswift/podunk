@@ -62,6 +62,11 @@ jobs:
         run: |
           mise run setup:relay
           mise run test:relay
+      - name: Index two local repositories with the official AppView
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          mise run setup:appview
+          mise run test:appview
       - name: Extract package and restore an account
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: mise run test:package
