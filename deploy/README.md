@@ -1,9 +1,9 @@
-# cinch-pds 0.1.0-alpha.3
+# cinch-pds 0.1.0-alpha.4
 
 Local testing only. Use a disposable identity. The server binds to
 127.0.0.1. Anyone on the host can read published records and linked images.
-The application does not provide OAuth, public federation or migration
-between PDS operators.
+Use app passwords for writes. Loopback OAuth supports getSession with
+operator approval. Public-network operation has not been tested.
 
 ## Run
 
@@ -70,5 +70,17 @@ For a test AppView listening on 127.0.0.1, put its DID in `appview.did`
 and its decimal TCP port in `appview.port` in the account directory.
 Use no trailing newline. Restarting is unnecessary. Authenticated clients
 can request getProfile, getPosts, getLikes and getFollowers. The proxy
-uses plaintext loopback and can stall if the AppView stops responding.
+uses plaintext loopback and a three-second deadline.
 The package includes no AppView or identity directory.
+
+## Account controls
+
+Use the local operator token for com.atproto.server.deactivateAccount
+with an empty JSON object and com.atproto.server.activateAccount with
+no body. Deactivation revokes sessions and discards previous event
+history. It retains the signed head and files. Back up before moving
+the account.
+
+The included Caddyfile is a read-only test configuration. It defaults
+to loopback and needs PDS_HOST, PDS_CERT and PDS_KEY. The private
+operator endpoints and OAuth routes stay on the native port.

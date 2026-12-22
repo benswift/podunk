@@ -61,6 +61,7 @@
 - [ ] 8. Verify identity resolution, subscriptions, relay sync, proxying and migration in isolation.
 - [x] 9. Verify detached ML-DSA-65 signatures and hybrid-only TLS with OpenSSL 3.5.
 - [ ] 9. Review key rotation, offline pinning, replay protection and Cinch crypto assurance.
+- [x] 9. Bound AppView requests and test independent login, OAuth and account limits across restarts and database failures.
 - [ ] 9. Review secrets, limits, backups, deployment, performance and security.
 
 ## Release criteria
@@ -70,4 +71,5 @@
 - [ ] Verify deployment and host isolation on a fresh Linux VM.
 - [x] 0.1.0-alpha.2. Resolve a test domain, synchronise with an isolated relay and recover a durable event stream after restart.
 - [x] 0.1.0-alpha.3. Exercise login, posting and social interactions through an existing Bluesky client and isolated AppView.
+- [x] 0.1.0-alpha.4. Test operator-controlled account transitions, proof-bound loopback OAuth and read-only HTTPS federation in isolation.
 - [ ] 0.1.0. Verify migration, recovery, deployment and security review. Resolve outstanding conformance failures and document remaining limitations.

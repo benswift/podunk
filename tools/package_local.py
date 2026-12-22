@@ -3,7 +3,7 @@ from pathlib import Path
 from platform import machine, system
 from tarfile import open as tar_open
 
-VERSION = "0.1.0-alpha.3"
+VERSION = "0.1.0-alpha.4"
 NAME = f"cinch-pds-{VERSION}-{system().lower()}-{machine()}"
 ARCHIVE = Path(".work") / (NAME + ".tar.gz")
 
@@ -19,6 +19,7 @@ def package() -> None:
         "cinch-revision": "tools/cinch-revision",
         "README.md": "deploy/README.md",
         "cinch-pds.service": "deploy/cinch-pds.service",
+        "Caddyfile": "deploy/Caddyfile",
     }
     for script in ("init-local.sh", "init-session.sh", "init-pq.sh"):
         files["bin/" + script] = "tools/" + script
