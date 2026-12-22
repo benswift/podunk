@@ -44,13 +44,33 @@ systemctl enable --now cinch-pds
 
 ## Backup and restore
 
-Stop the service before copying the entire private directory. Include
-`repo.sqlite`, all blobs and all keys. Keep a separate trusted copy of
-`mldsa.pub`. Restore to an empty private directory owned by the service
-user with mode 0700. Compare the public key with the trusted copy, then
-start the server with the same DID. Verify the latest commit and retrieve
-a known image. Restoring an older database can revive revoked sessions.
-Keep old backups offline. A repository CAR alone omits the images and keys.
+Keep a trusted copy of `mldsa.pub` outside the account directory.
+Quiesce writers and record the `cid` returned by
+`com.atproto.sync.getLatestCommit` independently. Stop the service and
+back up the entire private directory, including SQLite, all blobs and
+all keys. Encrypt backups and keep them offline.
+
+Restore into an empty private directory owned by the service user with
+mode 0700. Keep the service stopped. From the extracted package, run
+the following as the service user with the independently saved CID and
+an absolute path to the pinned public key.
+
+```sh
+bin/recover.sh "$restored" "$did" "$expected_cid" "$pinned_public_key"
+```
+
+The command checks the signed head, both local signing keys and linked
+blobs. It clears restored sessions and OAuth grants and replaces the
+operator token, app password and session key. Each file replacement is
+atomic. If interrupted, rerun the command before starting the service.
+A failure requires investigation. Do not substitute values taken from
+the restored directory for the independent pins.
+
+Start the server with the same DID, check the latest commit, retrieve
+a known image and sign in with the new app password. Starting a restored
+copy directly can revive previously revoked credentials. The signed
+head authenticates repository contents only. Protect the rest of the
+backup, including account status, event history and configuration.
 
 To verify an exported CAR against its detached signature downloaded from
 `/local/archive.mldsa65`, use `bin/pq verify PINNED_PUBLIC_KEY CAR SIGNATURE`.

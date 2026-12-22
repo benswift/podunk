@@ -13,6 +13,7 @@ import data/option
 import syntax
 
 export unpack-head, generated-key, now-seconds, authorised, load-packed, load-head, save-head, revision-now
+export clear-restored-grants
 
 foreign import ccall "pds_store" store-raw: I64 -> I64 -> I64 -> I64 -> [IO] I64
 foreign import ccall "pds_read" read-raw: I64 -> I64 -> [IO] I64
@@ -85,3 +86,10 @@ now-seconds ignored = case checked-nat-from-i64 (micros 0) of
 -- The local clock leaves ten low bits free. Batch sizes are capped at 200.
 generated-key: Tid -> Nat -> String
 generated-key rev index = string-concat (pack (take 11 (unpack (render-tid rev)))) (pack (digits index 2 Nil))
+
+foreign import ccall "pds_clear_grants" clear-raw: I64 -> I64 -> [IO] I64
+
+clear-restored-grants: Bytes -> [IO] Bool
+clear-restored-grants packed = case retain packed (clear-raw (bytes-data packed) (bytes-len-i64 packed)) of
+  1 -> True
+  _ -> False

@@ -1,3 +1,4 @@
+import recovery (recover-account)
 import model (field)
 import oauth (oauth-route, oauth-request, write-proof)
 import migration (import-archive)
@@ -385,6 +386,9 @@ start-local mode did port =
 main: [IO] Int
 main = case process-args of
   Ok Nil -> listen Empty 0
+  Ok (Cons "recover" (Cons did (Cons head (Cons pin Nil)))) -> case (parse-did did, parse-cid head) of
+    (Some owner, Some expected) -> recover-account owner expected pin
+    _ -> 2
   Ok (Cons "import" (Cons did (Cons key (Cons expected (Cons file Nil))))) -> case (parse-did did, parse-did-key key) of
     (Some owner, Some pub) -> case fs-read (path-from-string file) of
       Err _ -> 3

@@ -102,7 +102,15 @@ if (phase === 'create') {
   writeFileSync(file, JSON.stringify({ session: agent.session, cid, root: made.data.cid }), { mode: 0o600, flag: 'wx' })
 } else {
   const { session, cid, root } = JSON.parse(readFileSync(file))
-  await agent.resumeSession(session)
+  if (phase === 'recovered') {
+    await rejected('refreshSession', session.refreshJwt, 'POST')
+    await rejected('getSession', session.accessJwt, 'GET')
+    await agent.login({
+      identifier: did, password: read('app-password').toString().trim(),
+    })
+  } else {
+    await agent.resumeSession(session)
+  }
   await rejected('refreshSession', session.refreshJwt, 'POST')
   await rejected('getSession', session.accessJwt, 'GET')
   const { data } = await agent.com.atproto.repo.getRecord(target)

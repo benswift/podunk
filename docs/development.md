@@ -216,7 +216,12 @@ build downloads Ubuntu packages. The test boots systemd without external
 network access or host mounts. It extracts the package, installs the
 unit, writes a record and checks the signed head across restart. It then
 stops the service, backs up the account, moves the original aside and
-checks the restored public key, directory permissions, head and record.
+runs the [offline recovery command](../deploy/README.md#backup-and-restore)
+and checks the restored key, directory permissions, rotated credentials,
+head and record. `mise run test:package` also changes the expected head,
+pin, DID and image independently and injects a failure in the second
+credential deletion. It checks that both credential tables survive that
+failure and that successful recovery requires fresh login.
 
 The container needs SYS_ADMIN within its user namespace for systemd to
 apply the unit's mount restrictions. The script checks for rootless

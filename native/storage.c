@@ -321,3 +321,31 @@ int64_t pds_allow(int64_t bucket, int64_t limit) {
     sqlite3_close(db);
     return allowed;
 }
+
+// Recovery must invalidate both credential stores or neither. Compare
+// the verified head again under the write lock before changing anything.
+int64_t pds_clear_grants(uintptr_t packed, int64_t size) {
+    if (!packed || size <= 0 || size > 4194304) return -1;
+    sqlite3 *db = open_store();
+    if (!db) return -1;
+    sqlite3_stmt *stmt = NULL;
+    int64_t result = -1;
+    if (sqlite3_exec(db, "BEGIN IMMEDIATE", NULL, NULL, NULL) != SQLITE_OK)
+        goto done;
+    if (sqlite3_prepare_v2(db, "SELECT 1 FROM head_v1 WHERE id=1 AND archive=?1",
+                           -1, &stmt, NULL) != SQLITE_OK ||
+        sqlite3_bind_blob(stmt, 1, (void *)packed, size, SQLITE_STATIC) != SQLITE_OK ||
+        sqlite3_step(stmt) != SQLITE_ROW)
+        goto done;
+    int rc = sqlite3_finalize(stmt);
+    stmt = NULL;
+    if (rc == SQLITE_OK &&
+        sqlite3_exec(db, "DELETE FROM session_v1;DELETE FROM ticket_v1;COMMIT",
+                     NULL, NULL, NULL) == SQLITE_OK)
+        result = 1;
+done:
+    sqlite3_finalize(stmt);
+    if (!sqlite3_get_autocommit(db)) sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
+    sqlite3_close(db);
+    return result;
+}

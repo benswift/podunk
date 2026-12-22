@@ -63,6 +63,7 @@
 - [x] 8. Move a disposable did:plc account between two Cinch instances using a test directory, then verify a new signed request through the AppView.
 - [ ] 8. Verify identity resolution, subscriptions, relay sync, proxying and migration in isolation.
 - [x] 9. Verify detached ML-DSA-65 signatures and hybrid-only TLS with OpenSSL 3.5.
+- [x] 9. Verify independent recovery pins, linked blobs and credential revocation before restarting a restored account.
 - [ ] 9. Review key rotation, offline pinning, replay protection and Cinch crypto assurance.
 - [x] 9. Bound AppView requests and test independent login, OAuth and account limits across restarts and database failures.
 - [ ] 9. Review secrets, limits, backups, deployment, performance and security.

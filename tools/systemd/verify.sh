@@ -39,6 +39,14 @@ mv "$state" /var/lib/before-restore
 tar -C /var/lib -xf /tmp/account.tar
 test "$(stat -c '%U %G %a' "$state")" = 'cinch-pds cinch-pds 700'
 test "$(sha256sum <"$state/mldsa.pub")" = "$(sha256sum </tmp/trusted)"
+head=$(printf '%s' "$before" | sed -n 's/.*"cid":"\([^"]*\)".*/\1/p')
+test -n "$head"
+chmod 644 /tmp/trusted
+runuser -u cinch-pds -- /opt/cinch-pds/bin/recover.sh "$state" "$did" "$head" /tmp/trusted
+for file in access.token app-password session.key; do
+    test "$(stat -c '%U %a' "$state/$file")" = 'cinch-pds 600'
+    test "$(sha256sum <"$state/$file")" != "$(sha256sum <"/var/lib/before-restore/$file")"
+done
 systemctl start cinch-pds
 test "$before" = "$(check_head)"
 curl -fsS "$query" >/tmp/actual

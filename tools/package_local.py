@@ -23,7 +23,7 @@ def package() -> None:
         "ClientCaddyfile": "deploy/ClientCaddyfile",
         "bin/approve.sh": "tools/approve.sh",
     }
-    for script in ("init-local.sh", "init-session.sh", "init-pq.sh"):
+    for script in ("init-local.sh", "init-session.sh", "init-pq.sh", "recover.sh"):
         files["bin/" + script] = "tools/" + script
     with tar_open(ARCHIVE, "w:gz") as tar:
         for dest, src in files.items():

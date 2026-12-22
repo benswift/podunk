@@ -209,3 +209,18 @@ issuer and proof key. The post-create scope permits only createRecord
 on app.bsky.feed.post with validation enabled. The regular repository
 writer checks the owner, key, record and existing state. The scope
 does not authorise batch, update, delete or blob operations.
+
+## Offline recovery
+
+`server recover DID CID PIN` checks the ML-DSA public key derived from
+the restored seed against the independent pin, verifies the signed
+snapshot, derives the local repository public key and verifies the CAR
+against it. The head CID and DID must match. All referenced blobs must
+match their CIDs, media types and sizes.
+
+SQLite compares the verified snapshot again under a write lock. It
+deletes sessions and OAuth tickets in the same transaction. The
+[recovery script](tools/recover.sh) stages fresh credentials and
+installs them after the commit. The operator must keep the service
+stopped until all replacements succeed. Normal restarts retain sessions.
+The trust boundary includes the database schema and the backup medium.
