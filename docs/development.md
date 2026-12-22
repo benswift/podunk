@@ -15,7 +15,7 @@ mise run test
 
 A valid identifier prints `valid:` followed by its original spelling. Rejection prints `invalid`. Both exit successfully. The `cbor` operation returns padded Base64. An unknown operation or wrong argument count exits 2.
 
-The default tests run offline after setup and the first build. Run `mise run conformance` to regenerate [the report](../CONFORMANCE.md) and conformance.json. To update the CC0 snapshot from a clean vendor tree run `mise exec -- sh tools/update-interop.sh FULL_COMMIT_SHA` and review both diffs. The formatter covers Python tooling. The smoke task exits 2 until a Bluesky browser client runs locally with the two test accounts.
+The default tests run offline after setup and the first build. Run `mise run conformance` to regenerate [the report](../CONFORMANCE.md) and conformance.json. To update the CC0 snapshot from a clean vendor tree run `mise exec -- sh tools/update-interop.sh FULL_COMMIT_SHA` and review both diffs. To update Cinch, write the full commit hash to tools/cinch-revision, run `mise run setup` and build the server, because `cinch check` does not report code generation errors. The formatter covers Python tooling. The smoke task exits 2 until a Bluesky browser client runs locally with the two test accounts.
 
 Two upstream discrepancies are pinned by exact position. One NSID fixture exceeds the specified authority limit, and the report still counts it as FAIL. The incremental TypeScript MST differs from Cinch, Indigo and fresh TypeScript trees after deleting the last key. The tasks print both and pass. Any other failure, or either discrepancy disappearing, fails the run. See [the reproducer](specs/README.md#empty-tree-regression).
 

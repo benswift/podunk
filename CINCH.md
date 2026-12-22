@@ -2,7 +2,7 @@
 
 ## Style
 
-The source follows [design/coding-style.md](https://github.com/iand675/cinch/blob/65ea4eeaa34be0b5844f7129146261ee3b74182a/design/coding-style.md)
+The source follows [design/coding-style.md](https://github.com/iand675/cinch/blob/afc1a8f94197e7930b1c14a82b44cc1e15d95964/design/coding-style.md)
 in the pinned compiler repository. Its samples use an older spelling. The
 pinned compiler wants `:` for signatures and lower-case module paths such
 as `data/char`.
@@ -84,8 +84,9 @@ returns an enum.
   statement. Indent it further.
 - `x : xs` infers the element type before it checks a refinement. Use
   `Cons x xs` for a list such as `List (InRange 0 255 Nat)`.
-- A local module named `text` hides the standard library's `text/...`
-  modules. The shared string helpers are in src/strings.cinch.
+- A local module named `text` hides standard library modules such as
+  `text/scan`, though `text/show` still resolves. The shared string helpers
+  are in src/strings.cinch.
 - Matching on a borrowed value gives references to its fields. Use `copyOut` to read
   a machine word through `Ref r a`.
 
@@ -102,23 +103,45 @@ explicit helper functions for this reason.
 
 ## Compiler and native builds
 
-On Linux x86_64 the [nightly](https://github.com/iand675/cinch/releases/tag/nightly-20261219-2b438d11fc70-50551929362) and the [bootstrap CLI](https://github.com/iand675/cinch/tree/65ea4eeaa34be0b5844f7129146261ee3b74182a/seed) have different interfaces. Reproduce with a two-line file containing `main: Int` and `main = 42`. The nightly exits 1 without output for `cinch build a.cinch -o a` and `cinch --help`. Its installer probe `cinch --check a.cinch check` exits 0. Documenting these interfaces separately would help. This project builds the Rust seed with Cargo and Tree-sitter. Rust 1.100.1 emits warnings in upstream code.
+tools/cinch-revision pins the source, and `mise run setup` builds its Rust seed with Cargo. Rust 1.100.1 emits warnings in upstream code. The [nightly](https://github.com/iand675/cinch/releases/tag/nightly-20261222-e5cec2255531-51054249989) is the self-hosted compiler. It has a different interface and ships without the standard library. On Linux x86_64 its `cinch build a.cinch -o a` exits 1 with `invalid arguments`. `cinch --check` on a program that imports `data/option` exits 4 with `missing source module or checked interface`.
 
 Even `cinch check src/main.cinch` compiles the base library on a cold cache. Clang 18 rejects the LLVM return attribute `range(i64 -1, 2)` in base.ll. Use Clang 21 on PATH. The cache lives outside the project. The seed help lists no fmt command.
 
+## SHA-512 on later revisions
+
+The pin is one merge behind upstream `main` as of 22 December 2026. The
+next revision, [e5cec225](https://github.com/iand675/cinch/commit/e5cec2255531d9e3b21e5fb053213d3e2272aa79),
+passes the server in `cinch check` and then fails to build it. Small
+programs that call `sha384-sum` or `sha512-sum` fail the same way. TLS uses
+both hashes. This program builds with the pinned compiler and exits 0.
+
+```cinch
+import data/bytes
+import text/sha512
+
+main: Int
+main = if bytes-len (sha512-sum (bytes-from-list [])) == 64 then 0 else 1
+```
+
+With e5cec225 `cinch build` exits 1. It reports that
+`text/sha512.sha512-rounds` takes words and is passed an `I128`/`U128`
+value. Commit [271be41f](https://github.com/iand675/cinch/commit/271be41f76c5366551694082045e2e1b581797b8)
+set `lend_prims = true` in seed/src/rc.rs. Putting back the earlier value,
+`boundary.closed`, lets this program build. Build it before moving the pin.
+
 ## Standard library survey
 
-The [source tree](https://github.com/iand675/cinch/tree/65ea4eeaa34be0b5844f7129146261ee3b74182a/packages/stdlib) includes Data.Bytes, Data.NonEmpty, Text.Json, Effect.Http, Effect.Http.Server, Effect.Tls, Effect.Concurrent, Effect.Fs and Effect.Test.Quick. Effect.Sql defines a backend protocol. SQLite and WebSocket support remain unverified. Test the C ABI, ownership across callbacks, refinement proofs, HTTP cancellation and cross-target builds before relying on them.
+The [source tree](https://github.com/iand675/cinch/tree/afc1a8f94197e7930b1c14a82b44cc1e15d95964/packages/stdlib) includes Data.Bytes, Data.NonEmpty, Text.Json, Effect.Http, Effect.Http.Server, Effect.Tls, Effect.Concurrent, Effect.Fs and Effect.Test.Quick. Effect.Sql defines a backend protocol. SQLite and WebSocket support remain unverified. Test the C ABI, ownership across callbacks, refinement proofs, HTTP cancellation and cross-target builds before relying on them.
 
 ## Effects and identifiers
 
-The string-scalars benchmark uses `with (io = newIO ()) in case process-args () of`. The pinned seed rejects newIO as retired. Use `case process-args of` inside an IO computation. Binding ioWrite with an ordinary let also fails because let requires purity. The driver sequences output with do.
+The string-scalars benchmark uses `with (io = newIO ()) in case process-args () of`. The pinned seed reports newIO as an unknown name. Use `case process-args of` inside an IO computation. Binding ioWrite with an ordinary let also fails because let requires purity. The driver sequences output with do.
 
 Plain type exports hide constructors. Validate byte length before unpacking bounded ASCII identifiers. The 512-byte boundary passed through process arguments, unpack, validation and rendering. A warm test run with an unchanged executable took about 0.3 seconds on the development host.
 
 ## Using stdlib patterns
 
-[Data.Ascii](https://github.com/iand675/cinch/blob/65ea4eeaa34be0b5844f7129146261ee3b74182a/packages/stdlib/data/ascii.cinch) defines an erased String refinement. The record key constructor now requires Ascii. Use to-ascii for runtime evidence and unrefine for rendering. Returning the payload directly as String produces a refinement mismatch. The compiler checks ASCII evidence, while the parser checks punctuation, reserved names and length.
+[Data.Ascii](https://github.com/iand675/cinch/blob/afc1a8f94197e7930b1c14a82b44cc1e15d95964/packages/stdlib/data/ascii.cinch) defines an erased String refinement. The record key constructor now requires Ascii. Use to-ascii for runtime evidence and unrefine for rendering. Returning the payload directly as String produces a refinement mismatch. The compiler checks ASCII evidence, while the parser checks punctuation, reserved names and length.
 
 Text.Cookie scans one label at a time. Its leading-dot and numeric host rules differ from AT handles. The first parser called itself on the remainder of Data.List.break. The compiler could not prove that remainder smaller. Pattern matching on Cons and recurring on the tail establishes structural descent. The accumulator holds a reversed label, so its endpoints swap and the TLD check must inspect the original first character.
 
@@ -234,12 +257,14 @@ nested calls to uncancellable `#[diverges]` functions. To reproduce,
 replace the worker body in probes/workers.cinch with a call to a
 diverging function that does not poll for cancellation.
 
-The socket-only worker in probes/workers.cinch builds in isolation.
-In the full server even spawning just a loop over net-accept and
-sender-send-or-cancel produced a diagnostic about uncancellable
-crypto/tls.hmac-sha384. The cause remains open. While a subscriber
-is connected, native/accept.c uses one pthread to wait for a socket
-through the pinned runtime's cinch_net_tcp_accept. Check this symbol
+The socket-only worker in probes/workers.cinch builds in isolation. A
+loop over net-accept and sender-send-or-cancel also needs a call to
+`poll-cancel`, because the checker does not count the send as a checkpoint.
+With that call the loop passes in a small program that serves TLS. It still
+fails in the full server, where the diagnostic names `cbor.encode`. The
+loop does not call that function and the cause remains open. While a
+subscriber is connected, native/accept.c uses one pthread to wait for a
+socket through the pinned runtime's cinch_net_tcp_accept. Check this symbol
 and the positive handle convention when updating Cinch.
 
 ## Duplicate values in data/list
@@ -273,7 +298,7 @@ TLS client.
 
 ## ELF text relocations on Linux x86_64
 
-With Cinch `65ea4eeaa34be0b5844f7129146261ee3b74182a`, both the server
+With Cinch `afc1a8f94197e7930b1c14a82b44cc1e15d95964`, both the server
 and pq executables set DT_TEXTREL. This small program reproduces it
 without project modules or native objects.
 
