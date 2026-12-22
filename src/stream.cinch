@@ -1,3 +1,4 @@
+import effect/clock (clock-monotonic-ns)
 import replay
 import wire
 import event (cursor-notice)
@@ -41,21 +42,23 @@ dispatch-wire sock hdl busy buf request =
     _ -> reject sock "400 Bad Request"
 
 #[diverges]
-receive-request: Socket -> HttpHandler -> Bool -> Bytes -> [IO] Option (Bytes, Option Nat)
-receive-request sock hdl busy pending = case net-read sock 16384 of
+receive-request: I64 -> Socket -> HttpHandler -> Bool -> Bytes -> [IO] Option (Bytes, Option Nat)
+receive-request deadline sock hdl busy pending = case net-read-deadline sock 16384 deadline of
   Err _ -> None
   Ok chunk -> if bytes-len chunk == 0 then None else
     let buf = bytes-concat [pending, chunk] in
     if bytes-len buf > 1081920 then reject sock "413 Content Too Large"
     else case http-parse-request-limit 16384 1000000 buf of
-      Err HttpProtoIncomplete -> receive-request sock hdl busy buf
+      Err HttpProtoIncomplete -> receive-request deadline sock hdl busy buf
       Err _ -> reject sock "400 Bad Request"
       Ok (request, _) -> dispatch-wire sock hdl busy buf request
 
 #[diverges]
 request-once: Socket -> HttpHandler -> Bool -> [IO] Option (Bytes, Option Nat)
 request-once sock hdl busy = case (net-set-read-timeout sock 5000, net-set-write-timeout sock 5000) of
-  (Ok _, Ok _) -> receive-request sock hdl busy (bytes-new 0)
+  (Ok _, Ok _) -> do
+    now <- clock-monotonic-ns
+    receive-request (wrapping-add-i64 (wrapping-u64-to-i64 now) 5000000000) sock hdl busy (bytes-new 0)
   _ -> None
 
 #[diverges]

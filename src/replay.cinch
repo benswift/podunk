@@ -13,6 +13,7 @@ import data/machine
 
 export latest, earliest, replay-frame
 
+foreign import ccall "pds_event_kind" event-kind: I64 -> [IO] I64
 foreign import ccall "pds_bound" bound: I64 -> [IO] I64
 foreign import ccall "pds_history" history-row: I64 -> I64 -> I64 -> [IO] I64
 
@@ -44,12 +45,15 @@ load-revision owner key seq = if seq > 9223372036854775807 then None else do
         _ -> None
 
 replay-frame: Did -> PublicKey -> Nat -> Nat -> [IO] Option Bytes
-replay-frame owner key first seq = case load-revision owner key seq of
+replay-frame owner key first seq = if seq > 9223372036854775807 then None else case load-revision owner key seq of
   None -> None
-  Some (time, after, archive) ->
-    if seq == first then sync-frame (nat-to-int seq) time after archive
-    else if seq < first || seq == 0 then None else case load-revision owner key (seq - 1) of
-      None -> None
-      Some (_, before, _) -> case commit-frame (nat-to-int seq) time before after archive of
-        Some bytes -> Some bytes
-        None -> sync-frame (nat-to-int seq) time after archive
+  Some (time, after, archive) -> do
+    kind <- event-kind (nat-to-i64 seq)
+    if kind < 0 then None
+      else if kind > 0 then account-frame (nat-to-int seq) time owner (kind == 2)
+      else if seq == first then sync-frame (nat-to-int seq) time after archive
+      else if seq < first || seq == 0 then None else case load-revision owner key (seq - 1) of
+        None -> None
+        Some (_, before, _) -> case commit-frame (nat-to-int seq) time before after archive of
+          Some bytes -> Some bytes
+          None -> sync-frame (nat-to-int seq) time after archive

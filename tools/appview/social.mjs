@@ -85,6 +85,21 @@ async function transfer(source, dir) {
   )
 }
 
+async function transition(service, dir, did, active) {
+  const method = active ? 'activateAccount' : 'deactivateAccount'
+  const response = await fetch(service + '/xrpc/com.atproto.server.' + method, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      authorization: 'Bearer ' + readFileSync(dir + '/access.token', 'utf8').trim(),
+    },
+    body: active ? undefined : '{}',
+  })
+  assert.equal(response.status, 200)
+  const check = await new AtpAgent({service}).com.atproto.sync.getRepoStatus({did})
+  assert.equal(check.data.active, active)
+}
+
 async function provision(name, source) {
   const dir = process.env.PGHOST + '/' + name
   const handle = source?.handle ?? name + '.test'
@@ -154,13 +169,8 @@ async function provision(name, source) {
     })
     assert.equal(address.toString().trim(), service)
     const agent = new AtpAgent({ service })
-    await agent.login({
-      identifier: handle,
-      password: readFileSync(dir + '/app-password', 'utf8').trim(),
-    })
-    assert.equal(agent.session.did, did)
     if (source) {
-      await source[Symbol.asyncDispose]()
+      await transition(service, dir, did, false)
       await plc.getClient().updateData(did, signer, (op) => {
         op.verificationMethods.atproto = signingKey
         op.services.atproto_pds.endpoint = service
@@ -170,7 +180,15 @@ async function provision(name, source) {
       assert.equal(current.signingKey, signingKey)
       assert.equal(current.pds, service)
       assert.equal(current.handle, handle)
+      await transition(service, dir, did, true)
+      await transition(source.service, source.dir, did, false)
+      await source[Symbol.asyncDispose]()
     }
+    await agent.login({
+      identifier: handle,
+      password: readFileSync(dir + '/app-password', 'utf8').trim(),
+    })
+    assert.equal(agent.session.did, did)
     await sub.start()
     return {
       agent,

@@ -27,7 +27,9 @@ import data/list
 import data/option
 import data/result
 import data/json
-import text/json (print-json)
+import text/json (print-json, parse-json)
+import text/parse (ParseOutcome, Parsed, Failed)
+import formats (parse-datetime)
 import text/http
 import effect/net
 import effect/http/server
@@ -231,8 +233,8 @@ identity-response repo key request =
         else problem 400 "InvalidRequest" "Unknown repository"
 
 #[diverges]
-handle-request: Did -> State -> HttpWireRequest -> [IO] HttpWireResponse
-handle-request service state request = case state of
+active-request: Did -> State -> HttpWireRequest -> [IO] HttpWireResponse
+active-request service state request = case state of
   Local owner key _ -> case session-action request of
     Some action -> session-response service owner action request
     None -> case current owner key of
@@ -250,6 +252,42 @@ handle-request service state request = case state of
             else case view-query owner method (req-raw-query request) of
               None -> problem 502 "UpstreamFailure" "AppView unavailable"
               Some result -> result
+  _ -> dispatch service state request
+
+foreign import ccall "pds_active" account-state: I64 -> [IO] I64
+
+valid-advice: Bytes -> Bool
+valid-advice body = if bytes-len body > 4096 then False else case parse-json "deactivate" body of
+  Parsed JObjEnd _ -> True
+  Parsed (JObj "deleteAfter" (JStr text) JObjEnd) _ -> case parse-datetime text of Some _ -> True; None -> False
+  _ -> False
+
+change-status: Bool -> HttpWireRequest -> [IO] HttpWireResponse
+change-status activate request =
+  if not (authorised (token-header request)) then problem 401 "AuthenticationRequired" "Operator token required"
+  else if (if activate then bytes-len (req-body request) /= 0 else not (json-input request && valid-advice (req-body request))) then problem 400 "InvalidRequest" "Invalid account request"
+  else do
+    result <- account-state (if activate then 1 else 2)
+    if result < 0 then problem 500 "InternalServerError" "Account transition failed" else http-response-bytes 200 "application/octet-stream" (bytes-new 0)
+
+#[diverges]
+handle-request: Did -> State -> HttpWireRequest -> [IO] HttpWireResponse
+handle-request service state request = case state of
+  Local owner key _ ->
+    let route = req-path request in
+    let post = req-method request == "POST" in
+    if post && route == "/xrpc/com.atproto.server.deactivateAccount" then change-status False request
+    else if post && route == "/xrpc/com.atproto.server.activateAccount" then
+      (case current owner key of
+        None -> problem 500 "InternalServerError" "Cannot verify stored repository"
+        Some _ -> change-status True request)
+    else case account-state 0 of
+      1 -> active-request service state request
+      0 -> if req-method request == "GET" && route == "/xrpc/com.atproto.sync.getRepoStatus" then
+        (if same-param request "did" (render-did owner) then reply 200 (JObj "did" (JStr (render-did owner)) (JObj "active" (JBool False) (JObj "status" (JStr "deactivated") JObjEnd))) else problem 400 "RepoNotFound" "Unknown repository")
+        else if route == "/xrpc/com.atproto.server.describeServer" then dispatch service Empty request
+        else problem 400 "RepoDeactivated" "Account is deactivated"
+      _ -> problem 500 "InternalServerError" "Account state unavailable"
   _ -> dispatch service state request
 
 #[diverges]

@@ -62,7 +62,7 @@ run = "mise run --continue-on-error test:unit ::: test:property ::: test:differe
 
 [tasks."test:integration"]
 depends = ["server-build", "verify-build"]
-run = ["LOG_ENABLED=false uv run --no-project python -B tools/integration.py", "uv run --no-project python -B tools/check_blobs.py"]
+run = ["LOG_ENABLED=false uv run --no-project python -B tools/integration.py", "uv run --no-project python -B tools/check_blobs.py", "uv run --no-project python -B tools/check_account.py"]
 
 [tasks."test:smoke"]
 run = "echo 'UNSUPPORTED - isolated Bluesky browser client required' >&2; exit 2"

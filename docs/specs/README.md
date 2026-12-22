@@ -128,7 +128,7 @@ The [repository specification](https://atproto.com/specs/repository)
 defines the signed commit and MST. The test uses the official PDS to
 create the source and @atproto/repo to check both signatures and compare
 the data roots across a change of signer. The isolated AppView test also rotates the PLC signing key and
-service endpoint. Account activation and deactivation remain untested.
+service endpoint. It activates the destination and deactivates the source through the operator endpoints.
 
 ## OAuth proof checks
 

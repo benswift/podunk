@@ -196,9 +196,9 @@ identifies the records that Bob created.
 
 The AppView scenario also transfers Alice's repository to a fresh
 Cinch account. The harness owns the disposable PLC rotation key. After
-the destination imports the CAR and accepts a login, the harness stops
-the old process and updates the signing key and endpoint together in
-the local directory. It checks the original record CID, rejection of
+the destination imports the CAR, the harness deactivates it,
+updates the signing key and endpoint together in
+the local directory, activates the destination and deactivates the source. It checks the original record CID, rejection of
 the old session and a new authenticated like through the AppView.
 The harness performs the directory update outside the PDS.
 

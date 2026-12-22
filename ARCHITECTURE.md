@@ -111,8 +111,8 @@ The plaintext loopback server uses a pthread to accept one pending
 connection during a subscription. The foreground
 owns all repository operations. It services one pending HTTP request
 between subscription events or idle polls. A second subscriber gets
-HTTP 503. A slow ordinary request can delay delivery. The five
-second socket timeouts apply to individual operations. They do not
+HTTP 503. A slow ordinary request can delay delivery. A single five
+second monotonic deadline covers reading the entire HTTP request. It does not
 limit total request duration. The separate hybrid TLS server handles
 ordinary XRPC requests only.
 
@@ -129,7 +129,7 @@ timeout, then polls SQLite again. Before sending historical data it
 checks the detached ML-DSA attestation, the commit signature, the DID
 and the repository contents. A verification failure stops delivery.
 The database contains the only replay buffer. The listener has no
-identity or account event feed yet.
+identity events yet.
 
 ## Local AppView reads
 
@@ -148,3 +148,16 @@ and status without upstream cookies or other headers.
 The standard library's execute-tcp-hop has no deadline. An unresponsive
 AppView can stall the single foreground server, including subscriptions.
 Keep the proxy in isolated development environments.
+
+## Account lifecycle
+
+The account starts active. Only the operator token can change its status.
+A SQLite trigger records the transition and its event in one statement.
+Deactivation clears login sessions and the previous replay history.
+The head and linked image files remain on disk. New and existing
+subscribers can see the deactivation event. They cannot replay prior
+record contents. Reactivation verifies the head and appends an account
+event and a sync event. Repeating a transition has no effect.
+
+The server validates deleteAfter when supplied. It has no automatic
+deletion policy. Restoring a backup also restores its account status.

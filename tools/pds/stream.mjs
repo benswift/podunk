@@ -61,6 +61,55 @@ async function write(text) {
   return response.json()
 }
 
+if (phase === 'deactivate' || phase === 'activate') {
+  const endpoint = base + '/xrpc/com.atproto.'
+  async function transition(active, status = 200, bearer = token, body = '{}') {
+    const res = await fetch(endpoint + 'server.' + (active ? 'activateAccount' : 'deactivateAccount'), {
+      method: 'POST', headers: { authorization: 'Bearer ' + bearer, 'content-type': 'application/json' },
+      body: active ? undefined : body,
+    })
+    assert.equal(res.status, status)
+    if (status === 200) assert.equal((await res.arrayBuffer()).byteLength, 0)
+    else assert.ok((await res.json()).error)
+  }
+  const status = async () => (await fetch(endpoint + 'sync.getRepoStatus?did=' + did)).json()
+  const inactive = { did, active: false, status: 'deactivated' }
+  const live = await connect(phase === 'activate' ? 0 : undefined)
+  async function account(seq, active) {
+    const { header, body } = await live.read()
+    assert.deepEqual(header, { op: 1, t: '#account' })
+    assert.ok(Number.isFinite(Date.parse(body.time)))
+    assert.deepEqual(body, { ...(active ? {did, active} : inactive), seq, time:body.time })
+  }
+  if (phase === 'deactivate') {
+    await transition(false, 401, 'invalid')
+    await transition(false, 400, token, '{"deleteAfter":"bad"}')
+    await transition(false, 200, token, '{"deleteAfter":"2030-01-01T00:00:00Z"}')
+    await account(3, false)
+    await transition(false)
+    assert.deepEqual(await status(), inactive)
+  } else {
+    assert.deepEqual(await status(), inactive)
+    assert.equal((await live.read()).body.name, 'OutdatedCursor')
+    await account(3, false)
+    await transition(true, 401, 'invalid')
+    await transition(true)
+    await account(4, true)
+    const sync = await live.read()
+    assert.equal(sync.header.t, '#sync')
+    assert.equal(sync.body.seq, 5)
+    await transition(true)
+    assert.equal((await status()).active, true)
+    await write('after activation')
+    const next = await live.read()
+    assert.equal(next.header.t, '#commit')
+    assert.equal(next.body.seq, 6)
+  }
+  await live.close()
+  clearTimeout(timeout)
+  process.exit(0)
+}
+
 if (phase === 'expired') {
   const first = Number(process.argv[5])
   const replay = await connect(0)

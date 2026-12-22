@@ -9,6 +9,7 @@
 | com.atproto.sync.getLatestCommit | local DID | TypeScript commit CID and revision |
 | com.atproto.sync.listBlobs | linked CIDs in ascending order, cursor and limit, no since filter | shared image references and deletion compared with the official PDS |
 | com.atproto.sync.getRepoStatus | local DID only | official client |
+| com.atproto.server.activateAccount, com.atproto.server.deactivateAccount | operator token, local status and stream events | restart, rollback, session revocation and two-server migration |
 | com.atproto.repo.describeRepo | matching did:web and handle | official client |
 | com.atproto.identity.resolveHandle | configured did:web host | @atproto/common-web |
 | com.atproto.identity.resolveDid | configured did:web host | signing key checked against the CAR |

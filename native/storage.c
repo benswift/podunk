@@ -22,6 +22,23 @@ static sqlite3 *open_store(void) {
                          "CREATE TABLE IF NOT EXISTS history_time_v1("
                          "seq INTEGER PRIMARY KEY REFERENCES history_v1(seq) ON DELETE CASCADE,"
                          "time TEXT NOT NULL);"
+                         "CREATE TABLE IF NOT EXISTS account_v1("
+                         "id INTEGER PRIMARY KEY CHECK(id=1), active INTEGER NOT NULL CHECK(active IN (0,1)));"
+                         "INSERT OR IGNORE INTO account_v1 VALUES(1,1);"
+                         "CREATE TABLE IF NOT EXISTS account_event_v1("
+                         "seq INTEGER PRIMARY KEY REFERENCES history_v1(seq) ON DELETE CASCADE,"
+                         "active INTEGER NOT NULL CHECK(active IN (0,1)));"
+                         "CREATE TABLE IF NOT EXISTS session_v1("
+                         "access BLOB PRIMARY KEY,refresh BLOB UNIQUE NOT NULL,"
+                         "access_exp INTEGER NOT NULL,refresh_exp INTEGER NOT NULL) WITHOUT ROWID;"
+                         "CREATE TRIGGER IF NOT EXISTS account_transition AFTER UPDATE OF active ON account_v1"
+                         " WHEN NEW.active != OLD.active BEGIN"
+                         " DELETE FROM session_v1 WHERE NEW.active=0;"
+                         " DELETE FROM history_v1 WHERE NEW.active=0;"
+                         " INSERT INTO history_v1(archive) SELECT archive FROM head_v1;"
+                         " INSERT INTO account_event_v1 VALUES(last_insert_rowid(),NEW.active);"
+                         " INSERT INTO history_v1(archive) SELECT archive FROM head_v1 WHERE NEW.active=1;"
+                         " END;"
                          "CREATE TRIGGER IF NOT EXISTS history_stamp AFTER INSERT ON history_v1"
                          " BEGIN INSERT INTO history_time_v1(seq,time)"
                          " VALUES(NEW.seq,strftime('%Y-%m-%dT%H:%M:%fZ','now')); END;"
@@ -45,7 +62,7 @@ int64_t pds_store(uintptr_t previous, int64_t size, uintptr_t data, int64_t leng
     sqlite3 *db = open_store();
     if (!db) return -1;
     sqlite3_stmt *stmt = NULL;
-    const char *sql = size ? "UPDATE head_v1 SET archive=?1 WHERE id=1 AND archive=?2"
+    const char *sql = size ? "UPDATE head_v1 SET archive=?1 WHERE id=1 AND archive=?2 AND (SELECT active FROM account_v1)=1"
                            : "INSERT OR IGNORE INTO head_v1 VALUES(1,?1)";
     int64_t status = -1;
     if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK &&
@@ -115,11 +132,7 @@ int64_t pds_session(int64_t op, uintptr_t buf, int64_t len, int64_t now,
     sqlite3_stmt *stmt = NULL;
     int64_t result = -1;
     const unsigned char *bytes = (const unsigned char *)buf;
-    if (sqlite3_exec(db, "CREATE TABLE IF NOT EXISTS session_v1("
-            "access BLOB PRIMARY KEY,refresh BLOB UNIQUE NOT NULL,"
-            "access_exp INTEGER NOT NULL,refresh_exp INTEGER NOT NULL) WITHOUT ROWID",
-            NULL, NULL, NULL) != SQLITE_OK ||
-        sqlite3_prepare_v2(db, statements[op], -1, &stmt, NULL) != SQLITE_OK ||
+    if (sqlite3_prepare_v2(db, statements[op], -1, &stmt, NULL) != SQLITE_OK ||
         sqlite3_bind_blob(stmt, 1, bytes, 32, SQLITE_STATIC) != SQLITE_OK ||
         sqlite3_bind_int64(stmt, 2, now) != SQLITE_OK)
         goto done;
@@ -178,6 +191,44 @@ int64_t pds_history(int64_t seq, uintptr_t out, int64_t capacity) {
                 result = n + 24;
             }
         }
+    }
+    sqlite3_finalize(stmt);
+    sqlite3_close(db);
+    return result;
+}
+
+// op 0 reads state, 1 activates, 2 deactivates. A transition and its
+// history entries share the SQLite statement's rollback boundary.
+int64_t pds_active(int64_t op) {
+    sqlite3 *db = open_store();
+    if (!db) return -1;
+    sqlite3_stmt *stmt = NULL;
+    int64_t result = -1;
+    if (op) {
+        if (sqlite3_prepare_v2(db, "UPDATE account_v1 SET active=?1 WHERE id=1"
+                              " AND EXISTS(SELECT 1 FROM head_v1)", -1, &stmt, NULL) == SQLITE_OK &&
+            sqlite3_bind_int(stmt, 1, op == 1) == SQLITE_OK &&
+            sqlite3_step(stmt) == SQLITE_DONE && sqlite3_changes(db) == 1)
+            result = op == 1;
+    } else if (sqlite3_prepare_v2(db, "SELECT active FROM account_v1 WHERE id=1",
+                                  -1, &stmt, NULL) == SQLITE_OK && sqlite3_step(stmt) == SQLITE_ROW) {
+        result = sqlite3_column_int(stmt, 0);
+    }
+    if (sqlite3_finalize(stmt) != SQLITE_OK) result = -1;
+    sqlite3_close(db);
+    return result;
+}
+
+int64_t pds_event_kind(int64_t seq) {
+    sqlite3 *db = open_store();
+    if (!db) return -1;
+    sqlite3_stmt *stmt = NULL;
+    int64_t result = -1;
+    if (sqlite3_prepare_v2(db, "SELECT active FROM account_event_v1 WHERE seq=?1",
+                          -1, &stmt, NULL) == SQLITE_OK && sqlite3_bind_int64(stmt, 1, seq) == SQLITE_OK) {
+        int rc = sqlite3_step(stmt);
+        if (rc == SQLITE_ROW) result = sqlite3_column_int(stmt, 0) + 1;
+        if (rc == SQLITE_DONE) result = 0;
     }
     sqlite3_finalize(stmt);
     sqlite3_close(db);

@@ -18,7 +18,7 @@ import data/list
 import data/option
 import text/base64/encoding (base64-encode-text, base64-raw-standard-encoding)
 
-export commit-frame, sync-frame, cursor-notice
+export commit-frame, sync-frame, cursor-notice, account-frame
 
 payloads: Json -> List String -> List Block -> List String -> List Block -> Option (List Block)
 payloads index keys blocks seen acc = case keys of
@@ -103,3 +103,10 @@ sync-frame seq time repo archive = case (field "rev" (repo-head repo), field "ci
           let body = JObj "blocks" (JObj "$bytes" (JStr encoded) JObjEnd) who in
           message (JObj "op" (JNum 1) (JObj "t" (JStr "#sync") JObjEnd)) body
   _ -> None
+
+account-frame: Int -> Datetime -> Did -> Bool -> Option Bytes
+account-frame seq time owner active =
+  let status = if active then JObjEnd else JObj "status" (JStr "deactivated") JObjEnd in
+  let fields = JObj "active" (JBool active) (JObj "did" (JStr (render-did owner)) status) in
+  let body = JObj "seq" (JNum seq) (JObj "time" (JStr (render-datetime time)) fields) in
+  message (JObj "op" (JNum 1) (JObj "t" (JStr "#account") JObjEnd)) body
