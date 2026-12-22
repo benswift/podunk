@@ -67,6 +67,17 @@ async function transfer(source, dir) {
   const { data: head } = await sync.getLatestCommit({ did })
   const archive = dir + '/source.car'
   writeFileSync(archive, (await sync.getRepo({ did })).data)
+  let cursor
+  do {
+    const { data } = await sync.listBlobs({ did, cursor, limit: 1 })
+    for (const cid of data.cids) {
+      assert.match(cid, /^b[a-z2-7]+$/)
+      const blob = await sync.getBlob({ did, cid })
+      writeFileSync(dir + '/blobs/' + cid, blob.data, { flag: 'wx' })
+    }
+    cursor = data.cursor
+  } while (cursor)
+  assert.deepEqual((await sync.getLatestCommit({ did })).data, head)
   execFileSync(
     resolve(process.env.PDS_BIN, 'server'),
     ['import', did, identity.signingKey, head.cid, archive],
@@ -189,7 +200,18 @@ await using alice = await provision('alice')
 await using bob = await provision('bob')
 const url = bob.service + '/xrpc/app.bsky.actor.getProfile?actor=' + alice.did
 assert.equal((await fetch(url)).status, 401)
+const image = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+  'base64',
+)
+const {
+  data: { blob },
+} = await alice.agent.uploadBlob(image, { encoding: 'image/png' })
 const post = await alice.agent.post({
+  embed: {
+    $type: 'app.bsky.embed.images',
+    images: [{ image: blob, alt: 'pixel' }],
+  },
   text: 'Local test',
   createdAt: new Date().toISOString(),
 })
@@ -238,6 +260,11 @@ const restored = await moved.agent.com.atproto.repo.getRecord({
   rkey: post.uri.split('/').at(-1),
 })
 assert.equal(restored.data.cid, post.cid)
+const transferred = await moved.agent.com.atproto.sync.getBlob({
+  did: moved.did,
+  cid: blob.ref.toString(),
+})
+assert.deepEqual(Buffer.from(transferred.data), image)
 const oldAccess = await fetch(
   moved.service + '/xrpc/com.atproto.server.getSession',
   {

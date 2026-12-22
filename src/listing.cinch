@@ -1,3 +1,4 @@
+import blobs (blob-names)
 import repository
 import model
 import path
@@ -9,7 +10,7 @@ import data/string
 import data/option
 import text/show (nat-to-string)
 
-export list-records
+export list-records, list-blobs, distinct-names
 
 page-limit: String -> Nat -> Option Nat
 page-limit text n = if n == 0 then None else if nat-to-string n == text then Some n else page-limit text (n - 1)
@@ -54,3 +55,30 @@ list-records repo collection limit backwards cursor =
           let tail = case next of None -> JObjEnd; Some key -> JObj "cursor" (JStr key) JObjEnd in
           Some (JObj "records" items tail)
     _ -> None
+
+-- Count each collection or blob once, even when many records share it.
+distinct-sorted: List String -> Option String -> List String
+distinct-sorted names previous = case names of
+  Nil -> Nil
+  Cons name rest -> if after True previous name then
+    Cons name (distinct-sorted rest (Some name))
+    else distinct-sorted rest previous
+
+distinct-names: List String -> List String
+distinct-names names = distinct-sorted (sort names) None
+
+blob-page: List String -> Option String -> (Json, Option String)
+blob-page names last-key = case names of
+  Nil -> (JArrEnd, last-key)
+  Cons name rest -> case blob-page rest (Some name) of
+    (items, next) -> (JArr (JStr name) items, next)
+
+list-blobs: VerifiedRepo -> String -> Option String -> Option Json
+list-blobs repo limit cursor = case (page-limit limit 1000, field "records" (repo-json repo)) of
+  (Some n, Some records) ->
+    let names = distinct-names (filter (after True cursor) (blob-names records)) in
+    case blob-page (take n names) None of
+      (items, next) ->
+        let tail = case next of None -> JObjEnd; Some key -> JObj "cursor" (JStr key) JObjEnd in
+        Some (JObj "cids" items tail)
+  _ -> None

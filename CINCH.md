@@ -141,3 +141,22 @@ crypto/tls.hmac-sha384. The cause remains open. While a subscriber
 is connected, native/accept.c uses one pthread to wait for a socket
 through the pinned runtime's cinch_net_tcp_accept. Check this symbol
 and the positive handle convention when updating Cinch.
+
+## Duplicate values in data/list
+
+The pinned stdlib's `nub` removes repeats of the first element only.
+This program built successfully and exited 1 on x86_64 Linux.
+
+```cinch
+import data/list
+import data/string
+
+main: [IO] Int
+main = if length (nub ["a","b","b"]) == 2 then 0 else 1
+```
+
+In packages/stdlib/data/list.cinch, nub-skip keeps comparing each
+element with the original head after emitting a different value.
+Blob and collection listings use distinct-names in src/listing.cinch. It sorts the input, then
+compares each string with the last one emitted. The integration test
+uses two images, each linked from two records. The migration test checks for duplicate collection names after a new write.

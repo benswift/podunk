@@ -50,6 +50,7 @@
 - [x] 8. Check two writes through a strict Indigo relay and downstream subscriber on both servers.
 - [x] 8. Index posts, follows, likes and deletions from two local accounts in the official AppView.
 - [x] 8. Proxy authenticated AppView reads through the same PDS client session.
+- [x] 8. Verify paginated full blob listings, shared references and deletion against the TypeScript PDS.
 - [x] 8. Import a pinned signed CAR and staged image offline, verify the MST with TypeScript and continue writing under a new key.
 - [x] 8. Move a disposable did:plc account between two Cinch instances using a test directory, then verify a new signed request through the AppView.
 - [ ] 8. Verify identity resolution, subscriptions, relay sync, proxying and migration in isolation.

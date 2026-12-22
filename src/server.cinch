@@ -105,6 +105,14 @@ sync-read repo archive request = case req-query-param request "did" of
     else if req-path request == "/xrpc/com.atproto.sync.getBlocks" then blocks-response archive request
     else if req-path request == "/xrpc/com.atproto.sync.getRecord" then proof-response repo archive request
     else if req-path request == "/xrpc/com.atproto.sync.getLatestCommit" then reply 200 (repo-head repo)
+    else if req-path request == "/xrpc/com.atproto.sync.listBlobs" then
+      case req-query-param request "since" of
+        Some _ -> problem 400 "InvalidRequest" "Incremental blob listing unavailable"
+        None ->
+          let limit = case req-query-param request "limit" of Some text -> text; None -> "500" in
+          case list-blobs repo limit (req-query-param request "cursor") of
+            None -> problem 400 "InvalidRequest" "Invalid blob listing parameters"
+            Some page -> reply 200 page
     else case req-query-param request "since" of
       Some _ -> problem 400 "InvalidRequest" "Incremental sync unavailable"
       None -> http-response-bytes 200 "application/vnd.ipld.car" archive
@@ -121,7 +129,7 @@ dispatch service state request =
     Loaded repo archive ->
       if route == "/xrpc/com.atproto.repo.getRecord" then read-record repo request
       else if route == "/xrpc/com.atproto.repo.listRecords" then list-response repo request
-      else if elem route ["/xrpc/com.atproto.sync.getRepo", "/xrpc/com.atproto.sync.getLatestCommit", "/xrpc/com.atproto.sync.getBlocks", "/xrpc/com.atproto.sync.getRecord"] then sync-read repo archive request
+      else if elem route ["/xrpc/com.atproto.sync.getRepo", "/xrpc/com.atproto.sync.getLatestCommit", "/xrpc/com.atproto.sync.getBlocks", "/xrpc/com.atproto.sync.getRecord", "/xrpc/com.atproto.sync.listBlobs"] then sync-read repo archive request
       else problem 400 "InvalidRequest" "Unknown method"
 
 write-action: String -> Option String

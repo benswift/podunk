@@ -7,6 +7,7 @@
 | com.atproto.repo.listRecords | local DID, cursor, limit, reverse | official client pagination in both directions |
 | com.atproto.repo.applyWrites | atomic batch, unique paths, commit metadata | official client rollback and stale swap tests |
 | com.atproto.sync.getLatestCommit | local DID | TypeScript commit CID and revision |
+| com.atproto.sync.listBlobs | linked CIDs in ascending order, cursor and limit, no since filter | shared image references and deletion compared with the official PDS |
 | com.atproto.sync.getRepoStatus | local DID only | official client |
 | com.atproto.repo.describeRepo | matching did:web and handle | official client |
 | com.atproto.identity.resolveHandle | configured did:web host | @atproto/common-web |

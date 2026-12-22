@@ -1,3 +1,4 @@
+import listing (distinct-names)
 import data/list
 import data/string
 import data/json
@@ -36,6 +37,6 @@ as-array items = case items of
 repo-description: VerifiedRepo -> Handle -> Json -> Json
 repo-description repo name doc =
   let records = case field "records" (repo-json repo) of Some obj -> obj; None -> JObjEnd in
-  let names = as-array (sort (nub (collections records))) in
+  let names = as-array (distinct-names (collections records)) in
   let info = JObj "didDoc" doc (JObj "collections" names (JObj "handleIsCorrect" (JBool True) JObjEnd)) in
   JObj "did" (JStr (render-did (repo-owner repo))) (JObj "handle" (JStr (render-handle name)) info)

@@ -12,7 +12,7 @@ import effect/fs (fs-read, fs-write, fs-rename)
 import effect/random (random-hex)
 import decode (slice)
 
-export upload, retrieve, blobs-valid
+export upload, retrieve, blobs-valid, blob-names
 
 prefix: Bytes -> Bytes -> Bool
 prefix body magic = case slice body 0 (bytes-len magic) of
@@ -87,3 +87,9 @@ blobs-valid obj = if is-blob obj then (case (reference obj, field "mimeType" obj
   JObj _ value tail -> if blobs-valid value then blobs-valid tail else False
   JArr value tail -> if blobs-valid value then blobs-valid tail else False
   _ -> True
+
+blob-names: Json -> List String
+blob-names obj = if is-blob obj then (case reference obj of Some cid -> [cid]; None -> Nil) else case obj of
+  JObj _ value tail -> concat [blob-names value, blob-names tail]
+  JArr value tail -> concat [blob-names value, blob-names tail]
+  _ -> Nil

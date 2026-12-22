@@ -78,6 +78,10 @@ if (phase === 'source') {
   const latest = (await sync.getLatestCommit({ did })).data
   assert.equal(repo.cid.toString(), latest.cid)
   const cid = blob.ref.$link
+  assert.deepEqual((await sync.listBlobs({ did })).data, {
+    cids: [cid],
+    cursor: cid,
+  })
   const bytes = (await sync.getBlob({ did, cid })).data
   assert.deepEqual(Buffer.from(bytes), image)
   writeFileSync(sourceFile, data)
@@ -92,6 +96,11 @@ if (phase === 'source') {
   )
 } else {
   const before = await load(readFileSync(sourceFile), signing)
+  const description = await agent.com.atproto.repo.describeRepo({ repo: did })
+  assert.deepEqual(description.data.collections, [
+    collection,
+    'example.test.entry',
+  ])
   const key = getSigningDidKey(
     await (await fetch(service + '/.well-known/did.json')).json(),
   )
@@ -104,6 +113,10 @@ if (phase === 'source') {
     const { data } = await agent.com.atproto.repo.getRecord(target)
     assert.equal(data.value.text, 'Before migration')
     const cid = data.value.embed.images[0].image.ref.toString()
+    assert.deepEqual((await sync.listBlobs({ did })).data, {
+      cids: [cid],
+      cursor: cid,
+    })
     assert.deepEqual(
       Buffer.from((await sync.getBlob({ did, cid })).data),
       image,
