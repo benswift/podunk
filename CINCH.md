@@ -18,59 +18,47 @@ as `data/char`.
 - Import a module `as` a short name and qualify when its exports are
   common words, as in `repo/head-cid`.
 
-## Enum results in mixed branches
+## Enum results in nested cases
 
-The pinned compiler miscompiles some `case` expressions on an `Option` when
-one branch runs an effect that returns an enum and the other gives a bare
-constructor. The callee returns an unboxed tag and the caller reads it as a
-pointer. This program passes `cinch check`, builds, and exits with SIGSEGV
-on x86_64 Linux.
+A type whose constructors all lack fields is an unboxed tag at run time.
+When one `case` chooses such a value and another matches on it, the pinned
+compiler can read the tag as a pointer. This program passes `cinch check`,
+builds, and exits with SIGSEGV on x86_64 Linux.
 
 ```cinch
-import data/machine
-import data/option
-
-foreign import ccall "llabs" absolute: I64 -> [IO] I64
-
 data Answer
   | Yes
   | No
 
-ask: I64 -> [IO] Answer
-ask n = do
-  r <- absolute n
-  if r == 1 then Yes else No
+answer: Option Int -> Answer
+answer found = case found of
+  Some n -> if n == 1 then Yes else No
+  None -> No
 
-find: [IO] Option I64
-find = do
-  n <- absolute 1
-  Some n
-
-answer: Option I64 -> [IO] Answer
-answer question = case question of
-  Some n -> ask n
-  None -> Yes
-
-code: Answer -> Int
-code result = case result of
+#[noinline]
+code: Option Int -> Int
+code found = case answer found of
   Yes -> 0
   No -> 3
 
-main: [IO] Int
-main = do
-  question <- find
-  result <- answer question
-  code result
+main: Int
+main = code (Some 1)
 ```
 
-Inlining changes the result. The crash went away when both branches ran the
-effect, or when `main` matched on the result directly. `None -> pure Yes`
-fixed this program, but the same change still crashed inside a larger
-function. We avoid the shape. `spend` in src/account.cinch takes a
-`Budget` with an `Unmetered` case, so the caller has nothing to branch on.
-The exact trigger inside the compiler is unknown. The type checker cannot
-report it, so run `mise run test:integration` after changing an effect that
-returns an enum.
+The compiler inlines `answer` into `code`. `case_of_case` in
+seed/src/simplify.rs then moves the outer `case` into each branch of the
+inner one and loses the fact that the value is a tag. A branch that gives a
+bare constructor still works. A branch that gets its result from an `if` or
+a call crashes. `Bool` is unaffected, and so is a type where any constructor
+has a field. Upstream e5cec225 has the same bug. The self-hosted compiler
+from that revision runs an equivalent program correctly.
+
+To avoid the crash, put `#[noinline]` on the function that returns the enum.
+`spend` in src/account.cinch takes a `Budget` with an `Unmetered` case, so
+its caller has nothing to branch on. We compiled all six programs with a copy
+of the pinned compiler that reports each place where it assumes a pointer in
+this way, and it reported none. The type checker cannot find the bug. Run
+`mise run test:integration` after changing a function that returns an enum.
 
 ## Syntax that differs from the guides
 
@@ -128,7 +116,10 @@ main = if bytes-len (sha512-sum (bytes-from-list [])) == 64 then 0 else 1
 With e5cec225 `cinch build` exits 1. It reports that
 `text/sha512.sha512-rounds` takes words and is passed an `I128`/`U128`
 value. Commit [271be41f](https://github.com/iand675/cinch/commit/271be41f76c5366551694082045e2e1b581797b8)
-set `lend_prims = true` in seed/src/rc.rs. Putting back the earlier value,
+set `lend_prims = true` in seed/src/rc.rs, which lets `blocks-loop` borrow
+its `Bytes`. Code generation then gives every function in that recursive
+group a worker that takes 64-bit words, and the worker for `sha512-rounds`
+cannot take its `U128` parameters. Putting back the earlier value,
 `boundary.closed`, lets this program build. Build it before moving the pin.
 
 ## Standard library survey

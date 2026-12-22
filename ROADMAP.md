@@ -74,7 +74,7 @@
 - [x] 9. Review secrets, limits, backups, deployment, performance and security for isolated use.
 - [x] 9. Index blocks by CID so that verification scales linearly with record count.
 - [x] 9. Keep records and tree indexes in typed values from decoding to response. Match 168 responses against the previous server.
-- [ ] 9. Report the enum miscompilation in [CINCH.md](CINCH.md#enum-results-in-mixed-branches) upstream.
+- [ ] 9. Report the enum miscompilation in [CINCH.md](CINCH.md#enum-results-in-nested-cases) upstream.
 - [ ] 9. Report the [SHA-512 build failure](CINCH.md#sha-512-on-later-revisions) upstream, then move the pin to a fixed revision.
 - [x] 9. Bound slow clients, control frames and silent TLS connections. Reject foreign hosts and browser WebSockets.
 - [ ] 9. Serve requests concurrently or cache the verified repository. Support several subscribers.
