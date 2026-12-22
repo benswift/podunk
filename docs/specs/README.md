@@ -147,3 +147,13 @@ The [token revocation tests](../../tools/appview/oauth.mjs) use
 PAR and unknown-token revocation checks. The Cinch tests also exercise
 each credential type, misleading hints, unrelated keys, repeated proofs,
 concurrent grants and rollback after a failed second deletion.
+
+## Commit size limits
+
+The [sync specification](https://atproto.com/specs/sync) deprecates
+`tooBig` and requires producers to keep it false. The WebSocket test
+submits 201 operations and a request over the local 65,536-byte limit,
+checks that the archive is unchanged, then verifies the next sequence
+and a 200-operation diff with `@atproto/repo`. The encoder limits CAR
+slices to two million bytes. It runs after persistence, so the request
+limits alone do not prove that every stored revision is streamable.

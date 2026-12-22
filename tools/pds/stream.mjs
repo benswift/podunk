@@ -131,6 +131,40 @@ const bytes = new Uint8Array(await (await fetch(base + '/xrpc/com.atproto.sync.g
 await verifyRepoCar(bytes, did, key)
 const { root, blocks } = await readCarWithRoot(bytes)
 const repo = await Repo.load(new MemoryBlockstore(blocks), root)
+if (phase === 'limits') {
+  const live = await connect()
+  const writes = Array.from({ length: 201 }, (_, i) => ({
+    $type: 'com.atproto.repo.applyWrites#create',
+    collection, rkey: String(i), value: { $type: collection, text: String(i) },
+  }))
+  async function batch(items, expected) {
+    const res = await fetch(base + '/xrpc/com.atproto.repo.applyWrites', {
+      method: 'POST', signal: controller.signal,
+      headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+      body: JSON.stringify({ repo: did, writes: items }),
+    })
+    assert.equal(res.status, expected)
+    return res.json()
+  }
+  assert.equal((await batch(writes, 400)).error, 'InvalidRequest')
+  const oversized = { ...writes[0], value: { $type: collection, text: 'a'.repeat(65536) } }
+  assert.equal((await batch([oversized], 400)).error, 'InvalidRequest')
+  const unchanged = await fetch(base + '/xrpc/com.atproto.sync.getRepo?did=' + did)
+  assert.deepEqual(new Uint8Array(await unchanged.arrayBuffer()), bytes)
+  const made = await batch(writes.slice(0, 200), 200)
+  const { header, body } = await live.read()
+  assert.equal(header.t, '#commit')
+  assert.equal(body.seq, 2)
+  assert.equal(body.tooBig, false)
+  assert.equal(body.ops.length, 200)
+  assert.ok(body.blocks.length <= 2000000)
+  assert.equal((await verifyDiffCar(repo, body.blocks, did, key)).commit.cid.toString(), made.commit.cid)
+  await live.close()
+  clearTimeout(timeout)
+  console.log('Verified 200-operation commit after rejecting oversized writes without advancing the stream')
+  process.exit(0)
+}
+
 for (const query of ['cursor=-1', 'cursor=1&cursor=2', 'cursor=bad', 'cursor=9007199254740992']) {
   await rejectUpgrade(endpoint + '?' + query, 400)
 }

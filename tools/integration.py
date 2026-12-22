@@ -660,10 +660,11 @@ def stream_workflow(
     server: Path = Path(".work/server"), init: Path = Path("tools/init-local.sh")
 ) -> None:
     with TemporaryDirectory() as tmp:
-        account = Path(tmp) / "stream"
-        subprocess.run(["sh", init, account, "repository.test"], check=True)
         args = [str(server.resolve()), "local", "did:web:repository.test"]
-        for phase in ("first", "resume"):
+        for phase in ("limits", "first", "resume"):
+            account = Path(tmp) / ("limits" if phase == "limits" else "stream")
+            if phase != "resume":
+                subprocess.run(["sh", init, account, "repository.test"], check=True)
             with launch(args, account) as url:
                 subprocess.run(
                     ["node", "tools/pds/stream.mjs", url, account, phase],
