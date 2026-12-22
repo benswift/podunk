@@ -93,3 +93,18 @@ revisions, stored sequence numbers, operations and successful application
 of each embedded CAR via TypeScript verifyDiffCar. Time comes from the stored SQLite
 timestamp. This covers transitions between snapshots, excluding genesis,
 missing history, oversized events and WebSocket delivery.
+
+## Indigo relay
+
+tools/relay/main.go adapts the [Indigo relay test runner](https://github.com/bluesky-social/indigo/blob/1d18feb3822471dc3d2185a29e79d88bc8d4ae92/cmd/relay/testing/runner.go)
+and reuses its consumer. See tools/relay/LICENSE-DUAL and LICENSE-MIT.
+Both HTTP listeners bind to loopback. The harness loads Cinch's DID
+document over HTTP. For the TypeScript reference actor the harness builds
+a document from the disposable actor's signing public key. The in-memory
+directory maps the advertised service to a local HTTP proxy. The proxy
+signals when the upstream WebSocket upgrade succeeds so the first write
+cannot race subscription setup.
+
+The relay performs strict commit validation and checks the account host.
+An admin subscription starts the test. Public DNS, certificate validation,
+PLC registration and requestCrawl discovery are outside its scope.

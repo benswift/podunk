@@ -167,3 +167,15 @@ Inspect `/.well-known/atproto-did` and `/.well-known/did.json` on the
 printed URL. The document describes an HTTPS service at the configured
 host. The server does not configure DNS, issue a publicly trusted
 certificate or verify ownership of the host. Keep this test isolated.
+
+## Isolated relay
+
+Run `mise run setup:integration` and `mise run setup:relay` once after
+setup. The relay task builds the test harness inside a pinned Indigo
+checkout with Go. After installation `mise run test:relay` uses only
+loopback sockets, temporary databases and disposable keys.
+
+The same test runs against the official TypeScript PDS and Cinch. It
+compares each write response to the corresponding downstream event
+received through Indigo. See [the relay test](specs/README.md#indigo-relay)
+for how the local identity directory works.

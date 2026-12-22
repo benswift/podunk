@@ -46,6 +46,7 @@
 - [x] 8. Deliver events over WebSockets, resume after restart and signal future and expired cursors.
 - [ ] 8. Verify oversized commit fallback against external consumers.
 - [ ] 8. Verify partial tree updates in Cinch and publish sequenced events.
+- [x] 8. Check two writes through a strict Indigo relay and downstream subscriber on both servers.
 - [ ] 8. Verify identity resolution, subscriptions, relay sync, proxying and migration in isolation.
 - [x] 9. Verify detached ML-DSA-65 signatures and hybrid-only TLS with OpenSSL 3.5.
 - [ ] 9. Review key rotation, offline pinning, replay protection and Cinch crypto assurance.

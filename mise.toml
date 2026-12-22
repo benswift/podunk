@@ -1,4 +1,5 @@
 [tools]
+go = "1.27.5"
 python = "3.13"
 shellcheck = "latest"
 "aqua:rhysd/actionlint" = "latest"
@@ -108,3 +109,10 @@ run = "uv run --no-project python -B tools/check_package.py"
 run = "sh tools/build-lex.sh"
 sources = ["src/*.cinch", "native/graphemes.c", "tools/build-lex.sh", "tools/cinch-revision"]
 outputs = [".work/lex"]
+
+[tasks."setup:relay"]
+run = ["sh tools/setup.sh relay", "cd .work/indigo && go build -mod=readonly -o ../test-relay ../../tools/relay/main.go"]
+
+[tasks."test:relay"]
+depends = ["server-build"]
+run = "LOG_ENABLED=false uv run --no-project python -B tools/check_relay.py"

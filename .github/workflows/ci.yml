@@ -57,6 +57,11 @@ jobs:
       - name: Loopback integration and hybrid TLS
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: mise run test:integration
+      - name: Exercise strict Indigo relay on loopback
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          mise run setup:relay
+          mise run test:relay
       - name: Extract package and restore an account
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: mise run test:package
