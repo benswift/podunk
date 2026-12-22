@@ -1,3 +1,4 @@
+import oauth (oauth-route, oauth-request)
 import migration (import-archive)
 import appview
 import stream (serve-local)
@@ -271,8 +272,8 @@ change-status activate request =
     if result < 0 then problem 500 "InternalServerError" "Account transition failed" else http-response-bytes 200 "application/octet-stream" (bytes-new 0)
 
 #[diverges]
-handle-request: Did -> State -> HttpWireRequest -> [IO] HttpWireResponse
-handle-request service state request = case state of
+handle-request: String -> Did -> State -> HttpWireRequest -> [IO] HttpWireResponse
+handle-request origin service state request = case state of
   Local owner key _ ->
     let route = req-path request in
     let post = req-method request == "POST" in
@@ -282,7 +283,7 @@ handle-request service state request = case state of
         None -> problem 500 "InternalServerError" "Cannot verify stored repository"
         Some _ -> change-status True request)
     else case account-state 0 of
-      1 -> active-request service state request
+      1 -> if oauth-route request then (case state of Local _ _ False -> oauth-request origin owner request; _ -> problem 400 "InvalidRequest" "Loopback OAuth only") else active-request service state request
       0 -> if req-method request == "GET" && route == "/xrpc/com.atproto.sync.getRepoStatus" then
         (if same-param request "did" (render-did owner) then reply 200 (JObj "did" (JStr (render-did owner)) (JObj "active" (JBool False) (JObj "status" (JStr "deactivated") JObjEnd))) else problem 400 "RepoNotFound" "Unknown repository")
         else if route == "/xrpc/com.atproto.server.describeServer" then dispatch service Empty request
@@ -314,7 +315,7 @@ serve state listener address =
   case parse-did (string-concat "did:web:localhost%3A" port) of
     None -> 2
     Some did ->
-      let hdl = http-handler-func (handle-request did state) in
+      let hdl = http-handler-func (handle-request (string-concat "http://" address) did state) in
       case state of
         Local _ _ True -> https listener address hdl
         Local owner key False -> do

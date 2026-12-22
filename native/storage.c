@@ -31,6 +31,10 @@ static sqlite3 *open_store(void) {
                          "CREATE TABLE IF NOT EXISTS session_v1("
                          "access BLOB PRIMARY KEY,refresh BLOB UNIQUE NOT NULL,"
                          "access_exp INTEGER NOT NULL,refresh_exp INTEGER NOT NULL) WITHOUT ROWID;"
+                         "CREATE TABLE IF NOT EXISTS ticket_v1("
+                         "id BLOB PRIMARY KEY,value BLOB NOT NULL,expires INTEGER NOT NULL) WITHOUT ROWID;"
+                         "CREATE TRIGGER IF NOT EXISTS clear_grants AFTER UPDATE OF active ON account_v1"
+                         " WHEN NEW.active=0 BEGIN DELETE FROM ticket_v1; END;"
                          "CREATE TRIGGER IF NOT EXISTS account_transition AFTER UPDATE OF active ON account_v1"
                          " WHEN NEW.active != OLD.active BEGIN"
                          " DELETE FROM session_v1 WHERE NEW.active=0;"
@@ -231,6 +235,55 @@ int64_t pds_event_kind(int64_t seq) {
         if (rc == SQLITE_DONE) result = 0;
     }
     sqlite3_finalize(stmt);
+    sqlite3_close(db);
+    return result;
+}
+
+// Opaque expiring entries. The caller supplies a domain-separated digest,
+// never the raw credential. Consume uses DELETE RETURNING, so two callers
+// cannot both exchange the same authorisation code or refresh token.
+int64_t pds_ticket(int64_t op, uintptr_t digest, int64_t key_len, uintptr_t payload,
+                   int64_t size, int64_t now, int64_t expires) {
+    static const char *const sql[] = {
+        "SELECT value FROM ticket_v1 WHERE id=?1 AND expires>?2",
+        "DELETE FROM ticket_v1 WHERE id=?1 AND expires>?2 RETURNING value",
+        ("INSERT OR IGNORE INTO ticket_v1(id,value,expires) SELECT ?1,?3,?4"
+        " WHERE (SELECT active FROM account_v1)=1 AND (SELECT count(*) FROM ticket_v1)<4096")
+    };
+    if (op < 0 || op > 2 || key_len != 32 || !digest || !payload ||
+        size < 1 || size > 4096 || now <= 0 || (op == 2 && expires <= now)) return -1;
+    sqlite3 *db = open_store();
+    if (!db) return -1;
+    sqlite3_stmt *stmt = NULL;
+    int64_t result = -1;
+    if (op == 2) {
+        if (sqlite3_prepare_v2(db, "DELETE FROM ticket_v1 WHERE expires<=?1", -1, &stmt, NULL) != SQLITE_OK ||
+            sqlite3_bind_int64(stmt, 1, now) != SQLITE_OK || sqlite3_step(stmt) != SQLITE_DONE)
+            goto done;
+        sqlite3_finalize(stmt);
+        stmt = NULL;
+    }
+    if (sqlite3_prepare_v2(db, sql[op], -1, &stmt, NULL) != SQLITE_OK ||
+        sqlite3_bind_blob(stmt, 1, (void *)digest, 32, SQLITE_STATIC) != SQLITE_OK ||
+        sqlite3_bind_int64(stmt, 2, now) != SQLITE_OK) goto done;
+    if (op == 2) {
+        if (sqlite3_bind_blob(stmt, 3, (void *)payload, size, SQLITE_STATIC) == SQLITE_OK &&
+            sqlite3_bind_int64(stmt, 4, expires) == SQLITE_OK && sqlite3_step(stmt) == SQLITE_DONE)
+            result = sqlite3_changes(db);
+    } else {
+        int rc = sqlite3_step(stmt);
+        if (rc == SQLITE_DONE) result = 0;
+        if (rc == SQLITE_ROW) {
+            int n = sqlite3_column_bytes(stmt, 0);
+            const void *data = sqlite3_column_blob(stmt, 0);
+            if (data && n > 0 && n <= size) {
+                memcpy((void *)payload, data, n);
+                if (sqlite3_step(stmt) == SQLITE_DONE) result = n;
+            }
+        }
+    }
+done:
+    if (sqlite3_finalize(stmt) != SQLITE_OK) result = -1;
     sqlite3_close(db);
     return result;
 }

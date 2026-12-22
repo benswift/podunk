@@ -136,3 +136,7 @@ run = "uv run --no-project python -B tools/check_migration.py"
 
 [tasks."test:dpop"]
 run = ["cinch build src/proofcheck.cinch -o .work/proofcheck", "node tools/appview/dpop.mjs"]
+
+[tasks."test:oauth"]
+depends = ["server-build"]
+run = "uv run --no-project python -B tools/check_oauth.py"

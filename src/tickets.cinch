@@ -1,0 +1,59 @@
+import data/bytes
+import data/string
+import data/list
+import data/option
+import data/nat
+import data/machine
+import decode (slice)
+
+export Ticket (..), issue-ticket, lookup-ticket, consume-ticket
+
+data Ticket
+  | Challenge: Ticket
+  | Replay: Ticket
+  | Request: Ticket
+  | Code: Ticket
+  | Access: Ticket
+  | Refresh: Ticket
+
+prefix: Ticket -> String
+prefix kind = case kind of
+  Challenge -> "nonce:"
+  Replay -> "jti:"
+  Request -> "par:"
+  Code -> "code:"
+  Access -> "access:"
+  Refresh -> "refresh:"
+
+foreign import ccall "pds_ticket" ticket-raw: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
+
+#[inline(never)]
+retain: Bytes -> Bytes -> I64 -> I64
+retain key buf result = let _ = bytes-len key + bytes-len buf in result
+
+ticket: I64 -> Ticket -> String -> Bytes -> Nat -> Nat -> [IO] I64
+ticket op kind name buf now ttl =
+  let key = sha256-bytes (string-to-bytes (string-concat (prefix kind) name)) in
+  case (checked-nat-to-i64 now, checked-nat-to-i64 (now + ttl)) of
+    (Some stamp, Some expiry) -> retain key buf (ticket-raw op (bytes-data key) (bytes-len-i64 key) (bytes-data buf) (bytes-len-i64 buf) stamp expiry)
+    _ -> wrapping-neg-i64 1
+
+issue-ticket: Ticket -> String -> String -> Nat -> Nat -> [IO] Bool
+issue-ticket kind name value now ttl = case ticket 2 kind name (string-to-bytes value) now ttl of
+  1 -> True
+  _ -> False
+
+read-ticket: I64 -> Ticket -> String -> Nat -> [IO] Option String
+read-ticket op kind name now =
+  let buf = bytes-new 4096 in
+  case checked-nat-from-i64 (ticket op kind name buf now 0) of
+    None -> None
+    Some n -> if n == 0 then None else case slice buf 0 n of
+      None -> None
+      Some bytes -> string-from-bytes bytes
+
+lookup-ticket: Ticket -> String -> Nat -> [IO] Option String
+lookup-ticket kind name now = read-ticket 0 kind name now
+
+consume-ticket: Ticket -> String -> Nat -> [IO] Option String
+consume-ticket kind name now = read-ticket 1 kind name now

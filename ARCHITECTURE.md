@@ -161,3 +161,19 @@ event and a sync event. Repeating a transition has no effect.
 
 The server validates deleteAfter when supplied. It has no automatic
 deletion policy. Restoring a backup also restores its account status.
+
+## Loopback OAuth grants
+
+The issuer comes from the bound socket. The PDS ignores caller-supplied
+host and forwarding headers when checking DPoP targets. PAR binds the
+ES256 public key thumbprint, S256 challenge, state, callback and issuer.
+The token exchange verifies the same key and the PKCE verifier before
+consuming the code. Resource proofs include the access token hash.
+
+SQLite stores domain-separated SHA-256 digests of random ticket names
+and associated grant data. DELETE RETURNING consumes single-use tickets.
+A nonce lasts 120 seconds, a pushed request 90 seconds, a code 60 seconds,
+an access token five minutes and a refresh token one hour. Issuance
+prunes expired entries and caps the store at 4096 rows. Account
+deactivation clears the table. Grant consumption and replacement use
+separate statements. An interruption can require a fresh login.

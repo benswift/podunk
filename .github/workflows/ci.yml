@@ -70,6 +70,7 @@ jobs:
         run: |
           mise run setup:appview
           mise run test:dpop
+          mise run test:oauth
           mise run test:appview
       - name: Extract package and restore an account
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

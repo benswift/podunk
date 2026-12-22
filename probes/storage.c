@@ -5,6 +5,9 @@
 int64_t pds_store(uintptr_t, int64_t, uintptr_t, int64_t);
 int64_t pds_read(uintptr_t, int64_t);
 
+int64_t pds_active(int64_t);
+int64_t pds_ticket(int64_t, uintptr_t, int64_t, uintptr_t, int64_t, int64_t, int64_t);
+
 int main(void) {
     uintptr_t initial = (uintptr_t)"one", next = (uintptr_t)"two";
     char buf[3];
@@ -16,5 +19,20 @@ int main(void) {
     assert(pds_read((uintptr_t)buf, 2) < 0);
     assert(pds_read((uintptr_t)buf, 3) == 3);
     assert(memcmp(buf, "two", 3) == 0);
+    unsigned char digest[32] = {0};
+    uintptr_t key = (uintptr_t)digest;
+    assert(pds_ticket(2, key, 32, initial, 3, 100, 105) == 1);
+    assert(pds_ticket(2, key, 32, next, 3, 100, 110) == 0);
+    assert(pds_ticket(0, key, 32, (uintptr_t)buf, 3, 104, 0) == 3);
+    assert(memcmp(buf, "one", 3) == 0);
+    assert(pds_ticket(1, key, 32, (uintptr_t)buf, 3, 105, 0) == 0);
+    assert(pds_ticket(2, key, 32, next, 3, 105, 120) == 1);
+    assert(pds_ticket(1, key, 32, (uintptr_t)buf, 3, 105, 0) == 3);
+    assert(pds_ticket(1, key, 32, (uintptr_t)buf, 3, 105, 0) == 0);
+    assert(pds_ticket(2, key, 32, next, 3, 105, 120) == 1);
+    assert(pds_active(2) == 0);
+    assert(pds_ticket(2, key, 32, next, 3, 105, 120) == 0);
+    assert(pds_active(1) == 1);
+    assert(pds_ticket(0, key, 32, (uintptr_t)buf, 3, 106, 0) == 0);
     return 0;
 }

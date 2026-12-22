@@ -79,7 +79,7 @@ curl --fail-with-body "$base/xrpc/com.atproto.repo.getRecord?repo=did:web:reposi
 Restart with the same server command and update the port. Initialisation
 runs once. Reuse the directory and DID. Reads are public to local processes.
 Only use this mode for testing. The token grants all writes and has no expiry.
-Use an app password for client sessions. OAuth and federation remain unsupported.
+Use an app password for repository writes. The loopback OAuth test covers session identity only.
 
 ## Post-quantum signatures and hybrid TLS
 
@@ -283,3 +283,25 @@ PDS_BIND, PDS_TLS_PORT and PDS_PORT override those defaults. It uses
 a supplied certificate and disables automatic issuance. Only the listed
 GET routes pass through. The server still supports one subscriber and
 has no per-client rate limiter. Keep this test deployment isolated.
+
+## Loopback OAuth
+
+Run `mise run setup:appview`, then `mise run test:dpop` and
+`mise run test:oauth`. These tests use jose and the official
+@atproto/oauth-types schemas. The client and authorisation server run
+on the same host. Start the PDS in local mode on a fixed port to keep
+the issuer stable across restarts.
+
+This development flow accepts the public client ID `http://localhost`
+with an IPv4 loopback callback, explicit port and root path. The only
+scope is `atproto`. A token allows getSession. It grants no record
+writes, account management or AppView access.
+
+The approval step is manual for a real client. GET /oauth/authorize
+returns the pending client, redirect URI and scope as JSON. After
+checking the client and callback, the operator posts the request URI,
+client ID and exact callback to that endpoint using the private operator
+token. The response redirects to the callback. The test automates this
+step with disposable credentials. Never give the operator token to an
+OAuth client. There is no browser consent page or remote client metadata
+fetch. The Caddy allowlist excludes these endpoints.

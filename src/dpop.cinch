@@ -12,7 +12,7 @@ import text/base64/encoding (base64-raw-url-encoding, base64-decode-bytes, base6
 import text/json (parse-json, print-json)
 import text/parse (ParseOutcome, Parsed, Failed)
 
-export Proof, proof-id, proof-key, verify-proof, url-hash
+export proof-nonce, Proof, proof-id, proof-key, verify-proof, url-hash
 
 -- The caller must still bind the thumbprint to the grant and consume
 -- the proof ID atomically before authorising an operation.
@@ -89,5 +89,16 @@ verify-proof method url nonce now access jwt =
   case break (\c -> c == '.') (unpack jwt) of
     (h, Cons _ rest) -> case break (\c -> c == '.') rest of
       (p, Cons _ s) -> verify-parts method url nonce now access (pack h) (pack p) (pack s)
+      _ -> None
+    _ -> None
+
+-- Untrusted until verify-proof succeeds and the nonce is consumed.
+proof-nonce: String -> Option String
+proof-nonce jwt = if string-byte-length jwt > 8192 then None else
+  case break (\c -> c == '.') (unpack jwt) of
+    (_, Cons _ rest) -> case break (\c -> c == '.') rest of
+      (p, Cons _ _) -> case json-part (pack p) of
+        Some obj -> case field "nonce" obj of Some (JStr text) -> Some text; _ -> None
+        None -> None
       _ -> None
     _ -> None
