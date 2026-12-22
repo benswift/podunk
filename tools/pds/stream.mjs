@@ -149,9 +149,16 @@ if (phase === 'limits') {
   assert.equal((await batch(writes, 400)).error, 'InvalidRequest')
   const oversized = { ...writes[0], value: { $type: collection, text: 'a'.repeat(65536) } }
   assert.equal((await batch([oversized], 400)).error, 'InvalidRequest')
+  // Records are capped at 1024 entries per list or map and 65 levels.
+  const members = n => Object.fromEntries(Array.from({ length: n }, (_, i) => ['k' + i, i]))
+  const nested = n => Array.from({ length: n }).reduce(inner => [inner], 0)
+  const shaped = (fields, i) => ({ ...writes[i], value: { $type: collection, ...fields } })
+  const beyond = [{ v: Array(1025).fill(0) }, members(1024), { v: nested(64) }].map(shaped)
+  for (const item of beyond) assert.equal((await batch([item], 400)).error, 'InvalidRequest')
   const unchanged = await fetch(base + '/xrpc/com.atproto.sync.getRepo?did=' + did)
   assert.deepEqual(new Uint8Array(await unchanged.arrayBuffer()), bytes)
-  const made = await batch(writes.slice(0, 200), 200)
+  const largest = [{ v: Array(1024).fill(0) }, members(1023), { v: nested(63) }].map(shaped)
+  const made = await batch([...largest, ...writes.slice(largest.length, 200)], 200)
   const { header, body } = await live.read()
   assert.equal(header.t, '#commit')
   assert.equal(body.seq, 2)

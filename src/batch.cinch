@@ -1,10 +1,12 @@
 import catalog
+import cbor (encode)
 import check
 import data/json
 import data/list
 import data/nat
 import data/option
 import data/string
+import decode (decode)
 import json (field, text-field, parse)
 import lexicon (record-ok)
 import model
@@ -97,7 +99,10 @@ apply-write validation records write = do
     _ <-? ensure (tag == render-nsid (path-collection write.path))
     allowed <- record-allowed validation write.path record
     _ <-? ensure allowed
-    value <-? record-from-json record
+    parsed <-? record-from-json record
+    -- Keep what a reader will decode. The decoder limits length and nesting,
+    -- and a record past them could be signed but never read back.
+    value <-? decode (encode parsed)
     Some ((write.path, value) : rest)
 
 -- | Apply every write or none of them.

@@ -148,7 +148,7 @@ PAR and unknown-token revocation checks. The Cinch tests also exercise
 each credential type, misleading hints, unrelated keys, repeated proofs,
 concurrent grants and rollback after a failed second deletion.
 
-## Commit size limits
+## Commit and record limits
 
 The [sync specification](https://atproto.com/specs/sync) deprecates
 `tooBig` and requires producers to keep it false. The WebSocket test
@@ -160,6 +160,21 @@ function. The [boundary test](../../tools/reference/slice.mjs) builds
 signed TypeScript archives of 2,000,000 and 2,000,001 bytes. The diff
 from an empty tree includes all the new blocks. Both archives must
 verify, and only the first can form a commit event.
+
+The specifications set no limit on nesting or container length. The
+[data validation guide](https://atproto.com/guides/data-validation)
+suggests 32 levels and 131,072 elements. The decoder allows 65 levels,
+counting the record and its innermost value, and 1,024 entries per list
+or map. The WebSocket test writes one record at each limit, which
+`@atproto/repo` must verify, and one just past it, which must return
+`InvalidRequest`.
+
+Tree nodes pass through the same decoder. The
+[repository specification](https://atproto.com/specs/repository#security-considerations)
+advises such a limit, because an account can search for record keys that
+all land in one node. A write that puts more than 1,024 keys in a node
+leaves the repository unchanged, but returns 500 where 400 would be
+correct. No test covers it.
 
 ## Consent and scoped writes
 
