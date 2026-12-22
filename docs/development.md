@@ -223,6 +223,18 @@ apply the unit's mount restrictions. The script checks for rootless
 Podman before starting it. The PDS unit has an empty capability set.
 This test does not exercise a host firewall or reverse proxy.
 
+On Linux x86_64, `mise run test:vm` repeats that workflow in a fresh
+Ubuntu 26.04 guest. Install rootless Podman, QEMU (`qemu-system-x86_64`)
+and e2fsprogs and check that your user can access `/dev/kvm`. The first
+build downloads the Ubuntu virtual kernel and initramfs tools. The guest
+uses a disposable ext4 disk, 1.5 GiB of RAM and no network adapter.
+
+After restoring the account, the guest checks the running process's UID,
+effective capabilities, no-new-privileges flag, read-only root mount,
+writable state directory and private temporary directory. These checks
+cover service isolation inside the VM. They leave firewall policy and
+public ingress untested.
+
 ## Import a signed repository offline
 
 Use a disposable account. Run `mise run setup:integration` and

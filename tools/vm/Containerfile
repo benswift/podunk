@@ -1,0 +1,2 @@
+FROM localhost/cinch-vm-base
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends linux-image-virtual initramfs-tools zstd && update-initramfs -u -k all

@@ -68,7 +68,7 @@
 
 - [x] 0.1.0-alpha.1. Extract the Linux package into a fresh directory and repeat the official client workflow after an offline restore.
 - [x] Verify the package, systemd restart and offline restore in a clean Ubuntu 26.04 container.
-- [ ] Verify deployment and host isolation on a fresh Linux VM.
+- [x] Verify deployment, offline restore and systemd service isolation in a fresh Ubuntu 26.04 VM.
 - [x] 0.1.0-alpha.2. Resolve a test domain, synchronise with an isolated relay and recover a durable event stream after restart.
 - [x] 0.1.0-alpha.3. Exercise login, posting and social interactions through an existing Bluesky client and isolated AppView.
 - [x] 0.1.0-alpha.4. Test operator-controlled account transitions, proof-bound loopback OAuth and read-only HTTPS federation in isolation.
