@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -39,6 +41,23 @@ func main() {
 	ready := make(chan struct{})
 	var once sync.Once
 	proxy := httputil.NewSingleHostReverseProxy(target)
+	if len(os.Args) == 4 {
+		cert, err := os.ReadFile(os.Args[3])
+		check(err)
+		roots := x509.NewCertPool()
+		if !roots.AppendCertsFromPEM(cert) {
+			log.Fatal("test certificate missing")
+		}
+		target.Scheme = "https"
+		proxy.Transport = &http.Transport{TLSClientConfig: &tls.Config{
+			ServerName: "repository.test", RootCAs: roots, MinVersion: tls.VersionTLS12,
+		}}
+		direct := proxy.Director
+		proxy.Director = func(req *http.Request) {
+			direct(req)
+			req.Host = "repository.test"
+		}
+	}
 	proxy.ModifyResponse = func(resp *http.Response) error {
 		if resp.StatusCode == 101 {
 			once.Do(func() { close(ready) })

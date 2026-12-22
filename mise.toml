@@ -1,4 +1,5 @@
 [tools]
+caddy = "2.11.9"
 go = "1.27.5"
 postgres = "17.11"
 python = "3.13"

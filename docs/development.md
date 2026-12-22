@@ -268,3 +268,18 @@ CIDs. The new account has its own app password, sessions, keys and
 event sequence. This command leaves the source account and public DID
 document untouched. It does not implement the network account migration
 workflow or the HTTP importRepo endpoint.
+
+## Read-only federation test
+
+The relay test starts Caddy on 127.0.0.1 with a disposable certificate
+for repository.test. It checks DID discovery, rejects private paths and
+writes, then forwards two writes through a WSS subscription to Indigo.
+The Go test proxy trusts only the temporary certificate for that hop.
+No DNS or public relay registration is involved.
+
+The sample deploy/Caddyfile requires PDS_HOST, PDS_CERT and PDS_KEY.
+It defaults to loopback and port 443, with the native server on port 2583.
+PDS_BIND, PDS_TLS_PORT and PDS_PORT override those defaults. It uses
+a supplied certificate and disables automatic issuance. Only the listed
+GET routes pass through. The server still supports one subscriber and
+has no per-client rate limiter. Keep this test deployment isolated.

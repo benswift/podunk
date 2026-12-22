@@ -48,6 +48,7 @@
 - [ ] 8. Verify oversized commit fallback against external consumers.
 - [ ] 8. Verify partial tree updates in Cinch and publish sequenced events.
 - [x] 8. Check two writes through a strict Indigo relay and downstream subscriber on both servers.
+- [x] 8. Verify read-only DID discovery and a WSS relay subscription through Caddy using an isolated test certificate.
 - [x] 8. Index posts, follows, likes and deletions from two local accounts in the official AppView.
 - [x] 8. Proxy authenticated AppView reads through the same PDS client session.
 - [x] 8. Verify paginated full blob listings, shared references and deletion against the TypeScript PDS.
