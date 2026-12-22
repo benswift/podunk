@@ -108,3 +108,12 @@ cannot race subscription setup.
 The relay performs strict commit validation and checks the account host.
 An admin subscription starts the test. Public DNS, certificate validation,
 PLC registration and requestCrawl discovery are outside its scope.
+
+## AppView service authentication
+
+The [XRPC specification](https://atproto.com/specs/xrpc) describes
+inter-service authentication and proxying. Compare the reference
+[service token implementation](https://github.com/bluesky-social/atproto/blob/c359beb45a1565b88ccae524c5ba6215e45d2bff/packages/xrpc-server/src/auth.ts).
+Run `mise run test:appview` to check authenticated viewer state against
+the official AppView and verify the method, audience, issuer, lifetime,
+nonce and ES256 signature separately using @atproto/crypto.

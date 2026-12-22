@@ -1,3 +1,4 @@
+import appview
 import stream (serve-local)
 import car (read-car, write-blocks)
 import content
@@ -233,7 +234,13 @@ handle-request service state request = case state of
         else if req-method request == "GET" && req-path request == "/local/archive.mldsa65" then http-response-bytes 200 "application/octet-stream" sig
         else if req-method request == "GET" && req-path request == "/xrpc/com.atproto.sync.getBlob" then get-blob repo request
         else if req-method request == "POST" then procedure repo key packed request
-        else dispatch service (Loaded repo bytes) request
+        else case view-method (req-path request) of
+          None -> dispatch service (Loaded repo bytes) request
+          Some method -> if req-method request /= "GET" then problem 400 "InvalidRequest" "Expected GET"
+            else if not (access-ok (token-header request)) then problem 401 "AuthenticationRequired" "Session required"
+            else case view-query owner method (req-raw-query request) of
+              None -> problem 502 "UpstreamFailure" "AppView unavailable"
+              Some result -> result
   _ -> dispatch service state request
 
 #[diverges]

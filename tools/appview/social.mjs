@@ -1,7 +1,8 @@
+import { createServer } from 'node:http'
 import net from 'node:net'
 import assert from 'node:assert/strict'
 import { randomBytes, createPublicKey, ECDH } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { spawn, execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { resolve } from 'node:path'
@@ -47,7 +48,9 @@ await using app = await TestBsky.create({
 })
 assert.ok(app.port)
 console.log('local AppView started')
-const { Secp256k1Keypair, formatDidKey } = await import('@atproto/crypto')
+const { Secp256k1Keypair, formatDidKey, verifySignature } = await import(
+  '@atproto/crypto'
+)
 const { AtpAgent } = await import('@atproto/api')
 const { RepoSubscription } = await import('@atproto/bsky')
 const handles = new Map()
@@ -59,6 +62,8 @@ async function provision(name) {
   const dir = process.env.PGHOST + '/' + name
   const handle = name + '.test'
   execFileSync('sh', ['tools/init-local.sh', dir, handle])
+  writeFileSync(dir + '/appview.did', app.serverDid)
+  writeFileSync(dir + '/appview.port', String(app.port))
   const { x, y } = createPublicKey(readFileSync(dir + '/signing.pem')).export({
     format: 'jwk',
   })
@@ -77,15 +82,13 @@ async function provision(name) {
   const { port } = probe.address()
   await new Promise((done) => probe.close(done))
   const service = 'http://127.0.0.1:' + port
-  const did = await plc
-    .getClient()
-    .createDid({
-      signingKey,
-      rotationKeys: [signer.did()],
-      handle,
-      pds: service,
-      signer,
-    })
+  const did = await plc.getClient().createDid({
+    signingKey,
+    rotationKeys: [signer.did()],
+    handle,
+    pds: service,
+    signer,
+  })
   handles.set(handle, did)
   const server = spawn(resolve('.work/server'), ['local', did, String(port)], {
     cwd: dir,
@@ -116,7 +119,15 @@ async function provision(name) {
     })
     assert.equal(agent.session.did, did)
     await sub.start()
-    return { agent, did, handle, [Symbol.asyncDispose]: close }
+    return {
+      agent,
+      did,
+      handle,
+      service,
+      dir,
+      signingKey,
+      [Symbol.asyncDispose]: close,
+    }
   } catch (error) {
     await close()
     throw error
@@ -133,6 +144,8 @@ async function eventually(label, check) {
 
 await using alice = await provision('alice')
 await using bob = await provision('bob')
+const url = bob.service + '/xrpc/app.bsky.actor.getProfile?actor=' + alice.did
+assert.equal((await fetch(url)).status, 401)
 const post = await alice.agent.post({
   text: 'Local test',
   createdAt: new Date().toISOString(),
@@ -147,19 +160,78 @@ assert.equal(indexed.cid, post.cid)
 assert.equal(indexed.record.text, 'Local test')
 const follow = await bob.agent.follow(alice.did)
 const followers = async () =>
-  (await reader.app.bsky.graph.getFollowers({ actor: alice.did })).data.followers
+  (await reader.app.bsky.graph.getFollowers({ actor: alice.did })).data
+    .followers
 await eventually('follow missing', async () => (await followers()).length === 1)
 assert.equal((await followers())[0].did, bob.did)
 const like = await bob.agent.like(post.uri, post.cid)
 await eventually('like missing', async () => (await getPost()).likeCount === 1)
-const likes = await reader.app.bsky.feed.getLikes({ uri: post.uri })
+const viewed = async () =>
+  (await bob.agent.app.bsky.feed.getPosts({ uris: [post.uri] })).data.posts[0]
+assert.equal((await viewed()).viewer.like, like.uri)
+const profile = await bob.agent.app.bsky.actor.getProfile({ actor: alice.did })
+assert.equal(profile.data.viewer.following, follow.uri)
+const graph = await alice.agent.app.bsky.graph.getFollowers({
+  actor: alice.did,
+})
+assert.equal(graph.data.followers[0].did, bob.did)
+const likes = await alice.agent.app.bsky.feed.getLikes({ uri: post.uri })
 assert.equal(likes.data.likes[0].actor.did, bob.did)
 await bob.agent.deleteLike(like.uri)
 await eventually('like retained', async () => (await getPost()).likeCount === 0)
+assert.equal((await viewed()).viewer.like, undefined)
 await bob.agent.deleteFollow(follow.uri)
-await eventually('follow retained', async () => (await followers()).length === 0)
+await eventually(
+  'follow retained',
+  async () => (await followers()).length === 0,
+)
 await alice.agent.deletePost(post.uri)
 await eventually('post retained', async () => !(await getPost()))
+console.log('AppView indexed a post, a follow, a like and all three deletions')
+
+// Observe the service boundary separately from the real AppView.
+const received = []
+await using redirect = createServer((req, res) => {
+  received.push(req)
+  res.writeHead(302, {
+    Location: bob.service + '/xrpc/com.atproto.server.describeServer',
+  })
+  res.end()
+}).listen(0)
+await once(redirect, 'listening')
+writeFileSync(bob.dir + '/appview.port', String(redirect.address().port))
+const headers = {
+  Authorization: 'Bearer ' + bob.agent.session.accessJwt,
+  Cookie: 'test=private',
+}
+const nonces = new Set()
+for (let i = 0; i < 2; i++) {
+  const response = await fetch(url, {
+    headers,
+    signal: AbortSignal.timeout(4000),
+  })
+  assert.equal(response.status, 502)
+  const req = received[i]
+  assert.equal(req.headers.cookie, undefined)
+  assert.ok(req.headers.authorization !== headers.Authorization)
+  const [h, p, s] = req.headers.authorization.slice(7).split('.')
+  assert.ok(
+    await verifySignature(
+      bob.signingKey,
+      Buffer.from(h + '.' + p),
+      Buffer.from(s, 'base64url'),
+    ),
+  )
+  const claims = JSON.parse(Buffer.from(p, 'base64url'))
+  assert.equal(claims.aud, app.serverDid)
+  assert.equal(claims.iss, bob.did)
+  assert.equal(claims.lxm, 'app.bsky.actor.getProfile')
+  assert.equal(claims.exp - claims.iat, 60)
+  assert.match(claims.jti, /^[0-9a-f]{32}$/i)
+  nonces.add(claims.jti)
+}
+assert.equal(nonces.size, 2)
+assert.equal(received.length, 2)
 console.log(
-  'AppView indexed a post, a follow, a like and all three deletions',
+  'Verified method-scoped service tokens, cookie isolation and redirect rejection',
 )

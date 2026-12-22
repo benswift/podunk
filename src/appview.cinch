@@ -1,0 +1,72 @@
+import session (encode-part)
+import signer (sign-local)
+import storage (now-seconds)
+import syntax
+import data/bytes
+import data/json
+import data/list
+import data/nat
+import data/string
+import data/option
+import data/result
+import data/path (path-from-string)
+import effect/fs (fs-read)
+import effect/random (random-hex)
+import effect/http/server
+import text/http
+import text/base64/encoding (base64-encode-text, base64-raw-url-encoding)
+import text/strconv (parse-uint)
+
+export view-method, view-query
+
+view-method: String -> Option String
+view-method route = case route of
+  "/xrpc/app.bsky.feed.getPosts" -> Some "app.bsky.feed.getPosts"
+  "/xrpc/app.bsky.feed.getLikes" -> Some "app.bsky.feed.getLikes"
+  "/xrpc/app.bsky.graph.getFollowers" -> Some "app.bsky.graph.getFollowers"
+  "/xrpc/app.bsky.actor.getProfile" -> Some "app.bsky.actor.getProfile"
+  _ -> None
+
+service-token: Did -> Did -> String -> [IO] Option String
+service-token owner audience method = case now-seconds 0 of
+  None -> None
+  Some now -> do
+    nonce <- random-hex 16
+    let header = JObj "alg" (JStr "ES256") (JObj "typ" (JStr "JWT") JObjEnd)
+    let times = JObj "iat" (JNum (nat-to-int now)) (JObj "exp" (JNum (nat-to-int (now + 60))) JObjEnd)
+    let scope = JObj "lxm" (JStr method) (JObj "jti" (JStr nonce) times)
+    let claims = JObj "iss" (JStr (render-did owner)) (JObj "aud" (JStr (render-did audience)) scope)
+    case (encode-part header, encode-part claims) of
+      (Some h, Some p) ->
+        let message = string-concat-all [h,".",p] in
+        case sign-local (string-to-bytes message) of
+          None -> None
+          Some (_, sig) -> case base64-encode-text base64-raw-url-encoding sig of
+            None -> None
+            Some encoded -> Some (string-concat-all ["Bearer ",message,".",encoded])
+      _ -> None
+
+setting: String -> [IO] Option String
+setting file = case fs-read (path-from-string file) of
+  Err _ -> None
+  Ok b -> string-from-bytes b
+
+#[diverges]
+view-query: Did -> String -> String -> [IO] Option HttpWireResponse
+view-query owner method query = case (setting "appview.did", setting "appview.port") of
+  (Some name, Some port) -> case (parse-did name, parse-uint port 10 16) of
+    (Some audience, Ok n) ->
+      if n == 0 || not (all (\c -> elem c (unpack "0123456789")) (unpack port)) then None
+      else case service-token owner audience method of
+        None -> None
+        Some token ->
+          let url = string-concat-all ["http://127.0.0.1:",port,"/xrpc/",method,"?",query] in
+          let req = req-with-header (http-new-request "GET" url (bytes-new 0)) "Authorization" token in
+          let client = http-client-with-max-redirects 0 (http-client-with-max-bytes 2000000 http-client-default) in
+          case http-client-do client req of
+            Err _ -> None
+            Ok (response, _) ->
+              let status = resp-status response in
+              if status == 200 || (status >= 400 && status < 600) then Some (http-response-bytes status "application/json" (resp-body response)) else None
+    _ -> None
+  _ -> None

@@ -48,7 +48,7 @@
 - [ ] 8. Verify partial tree updates in Cinch and publish sequenced events.
 - [x] 8. Check two writes through a strict Indigo relay and downstream subscriber on both servers.
 - [x] 8. Index posts, follows, likes and deletions from two local accounts in the official AppView.
-- [ ] 8. Proxy authenticated AppView reads through the same PDS client session.
+- [x] 8. Proxy authenticated AppView reads through the same PDS client session.
 - [ ] 8. Verify identity resolution, subscriptions, relay sync, proxying and migration in isolation.
 - [x] 9. Verify detached ML-DSA-65 signatures and hybrid-only TLS with OpenSSL 3.5.
 - [ ] 9. Review key rotation, offline pinning, replay protection and Cinch crypto assurance.

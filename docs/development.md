@@ -190,9 +190,13 @@ the post and deletes all three records.
 
 The test uses a local PLC directory and an in-memory handle map. The
 official AppView subscribes to each PDS separately. A third SDK client
-reads directly from the AppView. The test checks what other readers
-can see, including the author, record CID, followers and like count.
-It does not exercise authenticated AppView requests via the PDS.
+reads directly from the AppView. The logged-in clients also fetch the
+post, author, followers and likes through their own PDS. Viewer state
+identifies the records that Bob created.
+
+The test writes the AppView service DID to `appview.did` and its decimal
+loopback port to `appview.port` in each account directory. Both files
+contain a single value without a trailing newline.
 
 The test pins pg 8.10.0 to match the TypeScript reference lockfile.
 Newer pg versions warn about concurrent queries in BsyncService.setupAppEvents.

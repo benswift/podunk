@@ -130,3 +130,21 @@ checks the detached ML-DSA attestation, the commit signature, the DID
 and the repository contents. A verification failure stops delivery.
 The database contains the only replay buffer. The listener has no
 identity or account event feed yet.
+
+## Local AppView reads
+
+The PDS checks the local session before forwarding a supported GET.
+The request path comes from a fixed list in src/appview.cinch. The
+account directory supplies the AppView DID and TCP port. The host is
+always 127.0.0.1. Operators must trust the service on that port.
+
+Each outgoing request carries a fresh ES256 JWT signed by the repository
+key. The claims bind the account DID, AppView DID, method, random nonce
+and 60 second validity period. Only the query string passes through
+from the incoming request. The HTTP client follows no redirects and
+limits the response to 2,000,000 bytes. The PDS returns the JSON body
+and status without upstream cookies or other headers.
+
+The standard library's execute-tcp-hop has no deadline. An unresponsive
+AppView can stall the single foreground server, including subscriptions.
+Keep the proxy in isolated development environments.
