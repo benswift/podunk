@@ -124,3 +124,7 @@ run = "npm ci --prefix tools/appview --ignore-scripts --no-audit --no-fund"
 [tasks."test:appview"]
 depends = ["package"]
 run = "uv run --no-project python -B tools/check_appview.py"
+
+[tasks."test:systemd"]
+depends = ["package"]
+run = "sh tools/check_systemd.sh"

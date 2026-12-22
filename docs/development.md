@@ -200,3 +200,17 @@ contain a single value without a trailing newline.
 
 The test pins pg 8.10.0 to match the TypeScript reference lockfile.
 Newer pg versions warn about concurrent queries in BsyncService.setupAppEvents.
+
+## Ubuntu service test
+
+On Linux with rootless Podman, run `mise run test:systemd`. The image
+build downloads Ubuntu packages. The test boots systemd without external
+network access or host mounts. It extracts the package, installs the
+unit, writes a record and checks the signed head across restart. It then
+stops the service, backs up the account, moves the original aside and
+checks the restored public key, directory permissions, head and record.
+
+The container needs SYS_ADMIN within its user namespace for systemd to
+apply the unit's mount restrictions. The script checks for rootless
+Podman before starting it. The PDS unit has an empty capability set.
+This test does not exercise a host firewall or reverse proxy.
