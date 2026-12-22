@@ -1,6 +1,6 @@
 import check
 import content
-import json (object)
+import json (object, array)
 import data/bytes
 import data/json
 import data/list
@@ -112,15 +112,5 @@ to-json value = case value of
   Text text -> JStr text
   Binary bytes -> object [("$bytes", JStr (raw-base64 bytes))]
   Link cid -> object [("$link", JStr (render-cid cid))]
-  Items items -> items-to-json items
-  Fields members -> members-to-json members
-
-items-to-json: List Value -> Json
-items-to-json items = case items of
-  [] -> JArrEnd
-  item : rest -> JArr (to-json item) (items-to-json rest)
-
-members-to-json: List (String, Value) -> Json
-members-to-json members = case members of
-  [] -> JObjEnd
-  (key, item) : rest -> JObj key (to-json item) (members-to-json rest)
+  Items items -> array (map to-json items)
+  Fields members -> object (map (\(key, item) -> (key, to-json item)) members)

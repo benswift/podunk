@@ -97,9 +97,11 @@ or the operator stops them need it. That is the accept loops, the
 subscription loop and the socket readers. Lexicon references can recurse, so src/lexicon.cinch
 passes a depth that decreases on every nested call.
 
-The checker does not see through `map` on a recursive type. `encode` in
-src/cbor.cinch and `to-json` in src/model.cinch recurse over lists with
-explicit helper functions for this reason.
+The checker accepts recursion through `map` and `concat-map` when the list
+is part of the argument, with a named function or a lambda. `to-json` in
+src/model.cinch and `blobs-in` in src/blobs.cinch work this way. It rejects
+recursion over the result of `sort-by`, so `encode` in src/cbor.cinch
+encodes map entries before it sorts them.
 
 ## Compiler and native builds
 

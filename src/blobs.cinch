@@ -59,21 +59,11 @@ as-blob value = case (member "$type" value, member "ref" value, member "mimeType
 -- | Every blob a record refers to.
 blobs-in: Value -> List Blob
 blobs-in value = case value of
-  Items items -> blobs-in-items items
+  Items items -> concat-map blobs-in items
   Fields members -> case as-blob value of
     Some blob -> [blob]
-    None -> blobs-in-members members
+    None -> concat-map (\(_, item) -> blobs-in item) members
   _ -> []
-
-blobs-in-items: List Value -> List Blob
-blobs-in-items items = case items of
-  [] -> []
-  item : rest -> append-list (blobs-in item) (blobs-in-items rest)
-
-blobs-in-members: List (String, Value) -> List Blob
-blobs-in-members members = case members of
-  [] -> []
-  (_, item) : rest -> append-list (blobs-in item) (blobs-in-members rest)
 
 read-blob: Cid -> [IO] Option (String, Bytes)
 read-blob cid = do

@@ -56,18 +56,9 @@ encode value = case value of
   Text body -> text body
   Binary bytes -> bytes-concat [header 64 (bytes-len bytes), bytes]
   Link cid -> bytes-concat [bytes-from-list [216, 42, 88, 37, 0], cid-bytes cid]
-  Items items -> bytes-concat (header 128 (list-length items) : encode-items items)
+  Items items -> bytes-concat (header 128 (list-length items) : map encode items)
   Fields members ->
-    let encoded = sort-by compare-keys (encode-members members)
+    -- Encode before sorting. The checker cannot see that sorted members are
+    -- still part of `value`.
+    let encoded = sort-by compare-keys (map (\(key, item) -> (key, encode item)) members)
     in bytes-concat (header 160 (list-length members) : concat-map (\(key, item) -> [text key, item]) encoded)
-
--- Explicit recursion lets the checker see that each call gets a smaller value.
-encode-items: List Value -> List Bytes
-encode-items items = case items of
-  [] -> []
-  item : rest -> encode item : encode-items rest
-
-encode-members: List (String, Value) -> List (String, Bytes)
-encode-members members = case members of
-  [] -> []
-  (key, item) : rest -> (key, encode item) : encode-members rest
