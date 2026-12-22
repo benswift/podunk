@@ -1,10 +1,14 @@
+import check
 import data/ascii
-import data/string
+import data/char
 import data/list
 import data/option
-import data/char
+import data/string
+import relation/eq
+import relation/ord
+import strings (cut, strip-prefix)
 
-export RecordKey, parse-key, render-key
+export RecordKey, parse-key, render-key, key-char
 export Tid, parse-tid, render-tid
 export Did, parse-did, render-did
 export Handle, parse-handle, render-handle
@@ -12,142 +16,134 @@ export AtIdentifier, parse-identifier, render-identifier
 export Nsid, parse-nsid, render-nsid
 
 data RecordKey
-  | Key: Ascii -> RecordKey
+  | RecordKey Ascii
 
 data Tid
-  | TimestampId: String -> Tid
-
-render-key: RecordKey -> String
-render-key key = case key of
-  Key text -> unrefine text
-
-render-tid: Tid -> String
-render-tid tid = case tid of
-  TimestampId text -> text
-
-key-char: Char -> Bool
-key-char c = is-ascii-alpha-numeric c || elem c (unpack ".-_:~")
-
-parse-key: String -> Option RecordKey
-parse-key text =
-  let n = string-byte-length text in
-  if n > 0 && n <= 512 && text /= "." && text /= ".." && all key-char (unpack text)
-  then case to-ascii text of
-    Some ascii -> Some (Key ascii)
-    None -> None
-  else None
-
-tid-char: Char -> Bool
-tid-char c = (c >= '2' && c <= '7') || (c >= 'a' && c <= 'z')
-
-parse-tid: String -> Option Tid
-parse-tid text =
-  if string-byte-length text /= 13 then None else
-  case unpack text of
-    Nil -> None
-    Cons first rest -> if first <= 'j' && tid-char first && all tid-char rest then Some (TimestampId text) else None
-
+  | Tid String
 
 data Did
-  | DidText: String -> Did
+  | Did String
 
 data Handle
-  | HandleText: String -> Handle
+  | Handle String
 
 data Nsid
-  | NsidText: String -> Nsid
+  | Nsid String
 
 data AtIdentifier
-  | ByDid: Did -> AtIdentifier
-  | ByHandle: Handle -> AtIdentifier
+  | ByDid Did
+  | ByHandle Handle
+
+instance Eq_Did: Eq Did
+  (==) (Did a) (Did b) = a == b
+  (/=) (Did a) (Did b) = a /= b
+
+instance Eq_Nsid: Eq Nsid
+  (==) (Nsid a) (Nsid b) = a == b
+  (/=) (Nsid a) (Nsid b) = a /= b
+
+-- TIDs use a sortable alphabet, so text order is time order.
+instance Eq_Tid: Eq Tid
+  (==) (Tid a) (Tid b) = a == b
+  (/=) (Tid a) (Tid b) = a /= b
+
+instance Ord_Tid: Ord Tid
+  (<) (Tid a) (Tid b) = a < b
+  (<=) (Tid a) (Tid b) = a <= b
+  (>) (Tid a) (Tid b) = a > b
+  (>=) (Tid a) (Tid b) = a >= b
+
+render-key: RecordKey -> String
+render-key (RecordKey text) = unrefine text
+
+render-tid: Tid -> String
+render-tid (Tid text) = text
 
 render-did: Did -> String
-render-did value = case value of
-  DidText text -> text
+render-did (Did text) = text
 
 render-handle: Handle -> String
-render-handle value = case value of
-  HandleText text -> text
+render-handle (Handle text) = text
 
 render-nsid: Nsid -> String
-render-nsid value = case value of
-  NsidText text -> text
+render-nsid (Nsid text) = text
 
 render-identifier: AtIdentifier -> String
-render-identifier value = case value of
-  ByDid did -> render-did did
-  ByHandle h -> render-handle h
+render-identifier (ByDid did) = render-did did
+render-identifier (ByHandle name) = render-handle name
+
+key-char: Char -> Bool
+key-char c = is-ascii-alpha-numeric c || elem c ['.', '-', '_', ':', '~']
+
+parse-key: String -> Option RecordKey
+parse-key text = do
+  _ <-? ensure (text /= "" && string-byte-length text <= 512 && text /= "." && text /= "..")
+  _ <-? ensure (all key-char (unpack text))
+  map-option (\ascii -> RecordKey ascii) (to-ascii text)
+
+tid-char: Char -> Bool
+tid-char c = (c >= '2' && c <= '7') || is-ascii-lower c
+
+parse-tid: String -> Option Tid
+parse-tid text = case unpack text of
+  first : rest | string-byte-length text == 13 && first <= 'j' && all tid-char (first : rest) -> Some (Tid text)
+  _ -> None
 
 did-end: Char -> Bool
-did-end c = is-ascii-alpha-numeric c || c == '.' || c == '_' || c == '-'
+did-end c = is-ascii-alpha-numeric c || elem c ['.', '_', '-']
 
 did-char: Char -> Bool
 did-char c = did-end c || c == ':' || c == '%'
 
-did-body: List Char -> Bool
-did-body chars = case span is-ascii-lower chars of
-  (Nil, _) -> False
-  (_, Cons separator suffix) -> case last suffix of
-    Some final -> separator == ':' && did-end final && all did-char suffix
-    None -> False
-  (_, Nil) -> False
-
 parse-did: String -> Option Did
-parse-did text =
-  if string-byte-length text > 2048 then None else
-  let chars = unpack text in
-  if pack (take 4 chars) == "did:" && did-body (drop 4 chars)
-  then Some (DidText text) else None
-
-label-char: Char -> Bool
-label-char c = is-ascii-alpha-numeric c || c == '-'
-
-dot: Char -> Bool
-dot c = c == '.'
+parse-did text = do
+  _ <-? ensure (string-byte-length text <= 2048)
+  body <-? strip-prefix "did:" text
+  (method, name) <-? cut ":" body
+  final <-? last (unpack name)
+  _ <-? ensure (method /= "" && all is-ascii-lower (unpack method))
+  _ <-? ensure (did-end final && all did-char (unpack name))
+  Some (Did text)
 
 label-ok: List Char -> Bool
-label-ok chars = case chars of
-  Nil -> False
-  Cons first rest -> case last chars of
-    None -> False
-    Some final -> is-ascii-alpha-numeric first && is-ascii-alpha-numeric final && length chars <= 63 && all label-char rest
+label-ok chars = case (head chars, last chars) of
+  (Some first, Some final) ->
+    is-ascii-alpha-numeric first && is-ascii-alpha-numeric final &&
+      length chars <= 63 && all (\c -> is-ascii-alpha-numeric c || c == '-') chars
+  _ -> False
 
 starts-alpha: List Char -> Bool
-starts-alpha chars = case chars of
-  Nil -> False
-  Cons first _ -> is-ascii-alpha first
+starts-alpha chars = maybe False is-ascii-alpha (head chars)
 
-data DomainKind
-  | HandleDomain: DomainKind
-  | Authority: DomainKind
-
-domain: DomainKind -> Bool -> List Char -> List Char -> Bool
-domain kind seen label chars = case chars of
-  Nil -> seen && label-ok label && (case kind of
-    HandleDomain -> starts-alpha (reverse label)
-    Authority -> True)
-  Cons c rest -> if dot c then label-ok label && domain kind True Nil rest
-    else domain kind seen (Cons c label) rest
+-- | Dot-separated labels, each kept with its characters in order. The
+-- accumulator makes the recursion structural.
+labels: List Char -> List Char -> List (List Char)
+labels current chars = case chars of
+  [] -> [reverse current]
+  c : rest -> if c == '.' then reverse current : labels [] rest else labels (c : current) rest
 
 parse-handle: String -> Option Handle
-parse-handle text =
-  if string-byte-length text <= 253 && domain HandleDomain False Nil (unpack text)
-  then Some (HandleText text) else None
+parse-handle text = do
+  _ <-? ensure (string-byte-length text <= 253)
+  let parts = labels [] (unpack text)
+  top <-? last parts
+  _ <-? ensure (length parts >= 2 && all label-ok parts && starts-alpha top)
+  Some (Handle text)
 
+-- | A reversed domain of at least two labels, then an alphanumeric name.
 parse-nsid: String -> Option Nsid
-parse-nsid text =
-  if string-byte-length text > 317 then None else
-  case break dot (reverse (unpack text)) of
-    (_, Nil) -> None
-    (name, Cons _ prefix) ->
-      let authority = reverse prefix in
-      if length prefix <= 253 && starts-alpha authority && domain Authority False Nil authority &&
-         length name <= 63 && starts-alpha (reverse name) && all is-ascii-alpha-numeric name
-      then Some (NsidText text) else None
+parse-nsid text = do
+  _ <-? ensure (string-byte-length text <= 317)
+  let parts = labels [] (unpack text)
+  name <-? last parts
+  authority <-? init parts
+  first <-? head authority
+  _ <-? ensure (length authority >= 2 && all label-ok authority && starts-alpha first)
+  _ <-? ensure (string-byte-length text <= list-length name + 254)
+  _ <-? ensure (length name <= 63 && starts-alpha name && all is-ascii-alpha-numeric name)
+  Some (Nsid text)
 
 parse-identifier: String -> Option AtIdentifier
-parse-identifier text = case parse-handle text of
-  Some h -> Some (ByHandle h)
-  None -> case parse-did text of
-    Some did -> Some (ByDid did)
-    None -> None
+parse-identifier text = or-else
+  (map-option (\name -> ByHandle name) (parse-handle text))
+  (map-option (\did -> ByDid did) (parse-did text))

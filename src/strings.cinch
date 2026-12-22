@@ -1,0 +1,30 @@
+import data/bytes/view
+import data/option
+import data/string
+import text/scan (string-take-while)
+import text/base64 (base64-encode, base64-url-encode)
+import data/bytes
+
+export cut, strip-prefix, raw-base64, raw-base64url
+
+-- | Split at the first separator. Unlike `string-split-on`, this keeps
+-- empty trailing fields, so a strict parser can reject them.
+cut: String -> String -> Option (String, String)
+cut separator text = do
+  (before, after) <-? bytes-cut (string-to-bytes text) (string-to-bytes separator)
+  head <-? string-from-bytes (byte-view-snapshot before)
+  rest <-? string-from-bytes (byte-view-snapshot after)
+  Some (head, rest)
+
+strip-prefix: String -> String -> Option String
+strip-prefix prefix text = do
+  rest <-? bytes-cut-prefix (string-to-bytes text) (string-to-bytes prefix)
+  string-from-bytes (byte-view-snapshot rest)
+
+-- | Standard Base64 without padding, as used by `$bytes`.
+raw-base64: Bytes -> String
+raw-base64 bytes = string-take-while (_ /= '=') (base64-encode bytes)
+
+-- | Unpadded URL-safe Base64, as used by JWTs.
+raw-base64url: Bytes -> String
+raw-base64url bytes = string-take-while (_ /= '=') (base64-url-encode bytes)

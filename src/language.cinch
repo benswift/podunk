@@ -1,72 +1,68 @@
-import data/string
-import data/list
 import data/char
-import data/option
+import data/list
 import data/nat
+import data/option
+import data/string
 
 export Language, parse-language, render-language
 
 data Language
-  | Tag: String -> Language
+  | Language String
 
 render-language: Language -> String
-render-language language = case language of
-  Tag text -> text
+render-language (Language text) = text
 
 subtags: List Char -> List Char -> List (List Char)
-subtags chars acc = case chars of
-  Nil -> Cons (reverse acc) Nil
-  Cons c rest -> if c == '-' then Cons (reverse acc) (subtags rest Nil)
-    else subtags rest (Cons c acc)
+subtags current chars = case chars of
+  [] -> [reverse current]
+  c : rest -> if c == '-' then reverse current : subtags [] rest else subtags (c : current) rest
+
+sized: Int -> (Char -> Bool) -> List Char -> Bool
+sized size matches part = length part == size && all matches part
 
 part-ok: List Char -> Bool
-part-ok part = length part >= 1 && length part <= 8 && all is-ascii-alpha-numeric part
+part-ok part = not (is-empty part) && length part <= 8 && all is-ascii-alpha-numeric part
 
 fold-case: List Char -> String
 fold-case part = pack (map to-lower-ascii part)
 
+-- | Drop the first part if it matches.
+skip: (List Char -> Bool) -> List (List Char) -> List (List Char)
+skip matches parts = case parts of
+  part : rest | matches part -> rest
+  _ -> parts
+
 extlangs: Nat -> List (List Char) -> List (List Char)
 extlangs left parts = case parts of
-  Nil -> Nil
-  Cons part rest -> if left > 0 && length part == 3 && all is-ascii-alpha part
-    then extlangs (left - 1) rest else parts
+  part : rest | left > 0 && sized 3 is-ascii-alpha part -> extlangs (left - 1) rest
+  _ -> parts
 
-after-script: List (List Char) -> List (List Char)
-after-script parts = case parts of
-  Nil -> Nil
-  Cons part rest -> if length part == 4 && all is-ascii-alpha part then rest else parts
+script: List Char -> Bool
+script part = sized 4 is-ascii-alpha part
 
-after-region: List (List Char) -> List (List Char)
-after-region parts = case parts of
-  Nil -> Nil
-  Cons part rest -> if (length part == 2 && all is-ascii-alpha part) || (length part == 3 && all is-ascii-digit part)
-    then rest else parts
+region: List Char -> Bool
+region part = sized 2 is-ascii-alpha part || sized 3 is-ascii-digit part
 
 variant: List Char -> Bool
-variant part = case part of
-  Nil -> False
-  Cons first _ -> length part >= 5 || (length part == 4 && is-ascii-digit first)
+variant part = length part >= 5 || (length part == 4 && maybe False is-ascii-digit (head part))
 
 data Phase
-  | Variants: Phase
-  | NeedValue: Phase
-  | Extension: Phase
-
-can-end: Phase -> Bool
-can-end phase = case phase of
-  NeedValue -> False
-  _ -> True
+  | Variants
+  | NeedValue
+  | Extension
+  deriving (Eq)
 
 suffix: Phase -> List String -> List (List Char) -> Bool
 suffix phase seen parts = case parts of
-  Nil -> can-end phase
-  Cons part rest ->
-    let tag = fold-case part in
-    if tag == "x" then can-end phase && not (is-empty rest)
-    else if length part == 1 then can-end phase && not (elem tag seen) && suffix NeedValue (Cons tag seen) rest
+  [] -> phase /= NeedValue
+  part : rest ->
+    let tag = fold-case part
+    in if tag == "x" then phase /= NeedValue && not (is-empty rest)
+    else if length part == 1 then phase /= NeedValue && not-elem tag seen && suffix NeedValue (tag : seen) rest
     else case phase of
-      Variants -> variant part && not (elem tag seen) && suffix Variants (Cons tag seen) rest
-      _ -> suffix Extension seen rest
+      Variants -> variant part && not-elem tag seen && suffix Variants (tag : seen) rest
+      NeedValue -> suffix Extension seen rest
+      Extension -> suffix Extension seen rest
 
 -- RFC 5646 section 2.1 irregular tags outside the normal production.
 irregular: String -> Bool
@@ -77,13 +73,13 @@ irregular text = elem text [
 
 valid: List (List Char) -> Bool
 valid parts = case parts of
-  Nil -> False
-  Cons primary rest ->
+  [] -> False
+  primary : rest ->
     if fold-case primary == "x" then not (is-empty rest)
-    else (length primary == 2 || length primary == 3) && all is-ascii-lower primary &&
-      suffix Variants Nil (after-region (after-script (extlangs 3 rest)))
+    else (sized 2 is-ascii-lower primary || sized 3 is-ascii-lower primary) &&
+      suffix Variants [] (skip region (skip script (extlangs 3 rest)))
 
 parse-language: String -> Option Language
 parse-language text =
-  let parts = subtags (unpack text) Nil in
-  if all part-ok parts && (irregular text || valid parts) then Some (Tag text) else None
+  let parts = subtags [] (unpack text)
+  in if all part-ok parts && (irregular text || valid parts) then Some (Language text) else None

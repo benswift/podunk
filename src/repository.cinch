@@ -1,136 +1,120 @@
-import tree (covering-proof)
 import blockset
 import car
-import cbor
+import cbor (encode)
+import check
+import commit
 import content
-import decode
+import data/bytes
+import data/hash-map
+import data/list
+import category/traversable
+import data/option
+import data/string
+import decode (decode)
+import edits (Index)
 import model
 import path
 import restore
 import signatures
 import syntax
-import data/bytes
-import data/hash-map
-import data/list
-import data/option
-import data/json
-import data/string
+import tree
 
-export repo-index, record-proof, VerifiedRepo, verify-repo, repo-json, repo-owner, repo-head, get-record
+export VerifiedRepo, Record (..), verify-repo
+export owner, rev, head-cid, data-root, records, index, lookup-record, record-uri, record-proof
 
-data VerifiedRepo
-  | Verified: Did -> Tid -> Cid -> Json -> Json -> VerifiedRepo
+data Record = { path: RepoPath, cid: Cid, value: Value }
 
-repo-json: VerifiedRepo -> Json
-repo-json repo = case repo of
-  Verified owner rev root _ records ->
-    JObj "did" (JStr (render-did owner))
-      (JObj "rev" (JStr (render-tid rev))
-        (JObj "root" (JStr (render-cid root)) (JObj "records" records JObjEnd)))
+-- | A repository whose signature, tree and records have all been checked.
+-- Only `verify-repo` constructs one.
+data VerifiedRepo = { owner: Did, rev: Tid, head: Cid, root: Cid, records: List Record }
 
-data Envelope
-  | Signed: Tid -> Cid -> Signature -> Bytes -> Envelope
+data Envelope = { rev: Tid, root: Cid, sig: Signature }
 
--- Canonical map order is checked by decode-document before this pattern.
-envelope: Did -> Json -> Option Envelope
-envelope owner obj = case obj of
-  JObj "did" (JStr did) (JObj "rev" (JStr rev) (JObj "sig" (JObj "$bytes" (JStr sig) JObjEnd) tail)) ->
-    if did /= render-did owner then None else case tail of
-      JObj "data" root (JObj "prev" JNull (JObj "version" (JNum 3) JObjEnd)) ->
-        case (parse-tid rev, link-target root, binary sig) of
-          (Some tid, Some text, Some bytes) ->
-            let unsigned = JObj "did" (JStr did) (JObj "rev" (JStr rev) tail) in
-            case (parse-cid text, parse-signature bytes, check-document unsigned) of
-              (Some cid, Some compact, Some doc) -> case encode-document doc of
-                Some message -> Some (Signed tid cid compact message)
-                None -> None
-              _ -> None
-          _ -> None
-      _ -> None
+owner: VerifiedRepo -> Did
+owner repo = repo.owner
+
+rev: VerifiedRepo -> Tid
+rev repo = repo.rev
+
+-- | The CID of the signed commit.
+head-cid: VerifiedRepo -> Cid
+head-cid repo = repo.head
+
+-- | The CID of the record tree.
+data-root: VerifiedRepo -> Cid
+data-root repo = repo.root
+
+records: VerifiedRepo -> List Record
+records repo = repo.records
+
+index: VerifiedRepo -> Index
+index repo = map (\item -> (item.path, item.cid)) repo.records
+
+tree-index: VerifiedRepo -> List (TreeKey, Cid)
+tree-index repo = map (\item -> (record-key item.path, item.cid)) repo.records
+
+lookup-record: RepoPath -> VerifiedRepo -> Option Record
+lookup-record path repo = find (\item -> item.path == path) repo.records
+
+record-uri: VerifiedRepo -> RepoPath -> String
+record-uri repo path = string-concat-all ["at://", render-did repo.owner, "/", render-path path]
+
+-- `decode` returns canonical key order, so one pattern covers the shape.
+envelope: Did -> Value -> Option Envelope
+envelope expected commit = case commit of
+  Fields [("did", Text did), ("rev", Text rev), ("sig", Binary sig), ("data", Link root), ("prev", Null), ("version", Integer 3)] -> do
+    _ <-? ensure (did == render-did expected)
+    revision <-? parse-tid rev
+    compact <-? parse-signature sig
+    Some (Envelope { rev = revision, root, sig = compact })
   _ -> None
 
-lookup-record: String -> BlockSet -> Option Document
-lookup-record target payloads = case find-block target payloads of
-  None -> None
-  Some block -> case cid-codec (block-cid block) of
-      Raw -> None
-      DagCbor -> decode-document (block-bytes block)
+load-commit: Did -> Bytes -> Option (Cid, Envelope, BlockSet)
+load-commit expected archive = do
+  (head, blocks) <-? read-car archive
+  _ <-? ensure (cid-codec head == DagCbor)
+  (block, rest) <-? take-block head (block-set blocks)
+  value <-? decode (block-bytes block)
+  signed <-? envelope expected value
+  Some (head, signed, rest)
 
-records-for: Json -> BlockSet -> Option Json
-records-for index payloads = case index of
-  JObjEnd -> Some JObjEnd
-  JObj key (JStr target) rest -> case parse-path key of
-    None -> None
-    Some path -> case lookup-record target payloads of
-      None -> None
-      Some record -> case records-for rest payloads of
-        None -> None
-        Some tail -> Some (JObj (render-path path) (document-json record) tail)
-  _ -> None
+load-record: BlockSet -> (TreeKey, Cid) -> Option Record
+load-record payloads (key, cid) = do
+  path <-? parse-path (render-tree-key key)
+  _ <-? ensure (cid-codec cid == DagCbor)
+  block <-? find-block cid payloads
+  value <-? decode (block-bytes block)
+  Some (Record { path, cid, value })
 
+load-records: Cid -> BlockSet -> Option (List Record)
+load-records root blocks = do
+  (entries, payloads) <-? restore-index root blocks
+  loaded <-? traverse (load-record payloads) entries
+  let known = hash-map-from-pairs (map (\item -> (item.cid, True)) loaded)
+  _ <-? ensure (all (\cid -> is-some (hash-map-lookup cid known)) (block-cids payloads))
+  Some loaded
+
+-- | Check a complete archive against an independently supplied DID and key.
 verify-repo: Did -> PublicKey -> Bytes -> [IO] Option VerifiedRepo
-verify-repo owner key archive = case read-car archive of
-  None -> None
-  Some (root, blocks) -> case take-block (render-cid root) (block-set blocks) of
-    None -> None
-    Some (commit, rest) -> case cid-codec root of
-      Raw -> None
-      DagCbor -> case decode-document (block-bytes commit) of
-        None -> None
-        Some doc -> case envelope owner (document-json doc) of
-          None -> None
-          Some (Signed rev data-root compact message) -> do
-            status <- verify key message compact
-            if status /= 1 then None else case restore-index data-root rest of
-              None -> None
-              Some (index, payloads) -> case records-for (document-json index) payloads of
-                None -> None
-                Some records -> if all-referenced (document-json index) payloads then Some (Verified owner rev root (document-json index) records) else None
+verify-repo expected key archive = do
+  (head, signed, blocks) <-? load-commit expected archive
+  verdict <- verify key (encode (unsigned-commit expected signed.rev signed.root)) signed.sig
+  _ <-? ensure (verdict == Valid)
+  loaded <-? load-records signed.root blocks
+  Some (VerifiedRepo { owner = expected, rev = signed.rev, head, root = signed.root, records = loaded })
 
-references: Json -> HashMap String Bool -> HashMap String Bool
-references index found = case index of
-  JObj _ (JStr cid) rest -> references rest (hash-map-insert-str cid True found)
-  _ -> found
+-- | The commit, covering tree nodes and any requested records, taken from
+-- the archive the repository was verified from.
+record-proof: VerifiedRepo -> Bytes -> List RepoPath -> Option Bytes
+record-proof repo archive paths = do
+  (_, blocks) <-? read-car archive
+  let available = block-set blocks
+  commit <-? find-block repo.head available
+  (top, nodes) <-? if is-empty paths then Some (None, []) else
+    map-option (\(root, children) -> (Some root, children)) (covering-proof (tree-index repo) (map record-key paths))
+  let wanted = foldl add-new [] (filter-map (\path -> map-option (\item -> item.cid) (lookup-record path repo)) paths)
+  payloads <-? traverse (\cid -> find-block cid available) (reverse wanted)
+  Some (write-car commit (concat [option-to-list top, payloads, nodes]))
 
-all-referenced: Json -> BlockSet -> Bool
-all-referenced index payloads =
-  let known = references index hash-map-empty in
-  all (\name -> case hash-map-lookup-str name known of Some _ -> True; None -> False) (block-names payloads)
-
-repo-owner: VerifiedRepo -> Did
-repo-owner repo = case repo of
-  Verified owner _ _ _ _ -> owner
-
-repo-head: VerifiedRepo -> Json
-repo-head repo = case repo of
-  Verified _ rev root _ _ -> JObj "cid" (JStr (render-cid root)) (JObj "rev" (JStr (render-tid rev)) JObjEnd)
-
-get-record: VerifiedRepo -> RepoPath -> Option String -> Option Json
-get-record repo path requested = case repo of
-  Verified owner _ _ index records ->
-    let name = render-path path in
-    case (field name index, field name records) of
-      (Some (JStr cid), Some record) ->
-        let matches = case requested of None -> True; Some value -> value == cid in
-        let uri = string-concat-all ["at://", render-did owner, "/", name] in
-        if matches then Some (JObj "uri" (JStr uri) (JObj "cid" (JStr cid) (JObj "value" record JObjEnd))) else None
-      _ -> None
-
-record-proof: VerifiedRepo -> Bytes -> RepoPath -> Option Bytes
-record-proof repo archive path = case repo of
-  Verified _ _ root index _ ->
-    let name = render-path path in
-    case (read-car archive, check-document index) of
-      (Some (_, blocks), Some doc) -> case (take-block (render-cid root) (block-set blocks), covering-proof doc [name]) of
-        (Some (commit, rest), Some (top, children)) -> case field name index of
-          None -> write-car commit (Cons top children)
-          Some (JStr cid) -> case find-block cid rest of
-            Some record -> write-car commit (Cons top (Cons record children))
-            None -> None
-          _ -> None
-        _ -> None
-      _ -> None
-
-repo-index: VerifiedRepo -> Option Document
-repo-index repo = case repo of
-  Verified _ _ _ index _ -> check-document index
+add-new: List Cid -> Cid -> List Cid
+add-new seen cid = if elem cid seen then seen else cid : seen

@@ -64,8 +64,7 @@ cleanup:
 #include <openssl/pem.h>
 #include <string.h>
 
-int64_t pds_local_key(int64_t unused) {
-    (void)unused;
+int64_t pds_local_key(void) {
     FILE *fp = fopen("signing.pem", "r");
     if (!fp) return 0;
     EVP_PKEY *key = PEM_read_PrivateKey(fp, NULL, NULL, "");

@@ -1,0 +1,50 @@
+import data/machine
+import data/option
+
+export Status (..), account-status, set-status
+export Budget (..), Allowance (..), spend
+
+data Status
+  | Active
+  | Deactivated
+  deriving (Eq)
+
+foreign import ccall "pds_active" active-raw: I64 -> [IO] I64
+
+account-status: [IO] Option Status
+account-status = case active-raw 0 of
+  1 -> Some Active
+  0 -> Some Deactivated
+  _ -> None
+
+-- | Record a transition and its event. False means storage failed.
+set-status: Status -> [IO] Bool
+set-status status = do
+  result <- active-raw (case status of Active -> 1; Deactivated -> 2)
+  result >= 0
+
+-- | Independent 60-second request windows.
+data Budget
+  | Unmetered
+  | Logins
+  | OAuthRequests
+  | StatusChanges
+
+data Allowance
+  | Allowed
+  | Exhausted
+  | BudgetUnavailable
+
+foreign import ccall "pds_allow" allow-raw: I64 -> I64 -> [IO] I64
+
+spend: Budget -> [IO] Allowance
+spend budget = do
+  result <- case budget of
+    Unmetered -> 1
+    Logins -> allow-raw 1 12
+    OAuthRequests -> allow-raw 2 180
+    StatusChanges -> allow-raw 3 20
+  case result of
+    1 -> Allowed
+    0 -> Exhausted
+    _ -> BudgetUnavailable

@@ -1,115 +1,144 @@
+import buffer (hold, try-slice)
+import check
 import data/bytes
-import data/string
-import data/list
+import data/bytes/build (bytes-concat)
 import data/char
+import data/list
+import data/machine
 import data/nat
 import data/option
-import data/machine
-import data/result
+import data/string
+import strings (strip-prefix)
 
-export matches-point, render-multikey, parse-did-key, PublicKey, Signature, parse-public-key, parse-signature, verify, local-public
-foreign import ccall "pds_verify" verify-raw: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
+export PublicKey, local-public, parse-did-key, parse-public-key, render-multikey, matches-point
+export Signature, parse-signature, Verdict (..), verify
 
-data PublicKey
-  | P256: Bytes -> PublicKey
-  | K256: Bytes -> PublicKey
+data Curve
+  | P256
+  | K256
+  deriving (Eq)
 
-local-public: Bytes -> Option PublicKey
-local-public raw = if bytes-len raw == 33 then Some (P256 raw) else None
+-- | A compressed point on a supported curve.
+data PublicKey = { curve: Curve, point: Bytes }
 
+-- | A compact 64-byte ECDSA signature.
 data Signature
-  | Compact: Bytes -> Signature
+  | Signature Bytes
 
-digit: Char -> List Char -> Nat -> Option Nat
-digit c alphabet pos = case alphabet of
-  Nil -> None
-  Cons first rest -> if c == first then Some pos else digit c rest (pos + 1)
+data Verdict
+  | Valid
+  | Invalid
+  | VerifierFailed
+  deriving (Eq)
 
-number: List Char -> Nat -> Option Nat
-number chars value = case chars of
-  Nil -> Some value
-  Cons c rest -> case digit c (unpack "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz") 0 of
-    None -> None
-    Some d -> number rest (value * 58 + d)
-
-fill: Bytes -> Nat -> Nat -> Bool
-fill out left value =
-  if left == 0 then value == 0
-  else if left <= bytes-len out then
-    let written = bytes-set out (left - 1) (nat-rem value 256) in
-    fill out (left - 1) (nat-div value 256)
-  else False
-
--- Compressed public keys and their two-byte multicodecs never start with zero.
-decode-key: List Char -> Nat -> Option Bytes
-decode-key chars size = case chars of
-  Cons first rest -> if first == '1' then None else case number chars 0 of
-    None -> None
-    Some value ->
-      let out = bytes-new size in
-      if fill out size value && bytes-len out > 0 && bytes-get out 0 /= 0 then Some out else None
-  Nil -> None
-
-#[inline(never)]
-hold: Bytes -> Bytes -> Bytes -> I64 -> I64
-hold key message signed-bytes result =
-  let _ = bytes-len key in
-  let _ = bytes-len message in
-  let _ = bytes-len signed-bytes in result
-
-verify: PublicKey -> Bytes -> Signature -> [IO] I64
-verify public-key message signed-bytes = case signed-bytes of
-  Compact sig ->
-    let curve = case public-key of P256 _ -> 1; K256 _ -> 2 in
-    let key = case public-key of P256 b -> b; K256 b -> b in
-    hold key message sig (verify-raw curve (bytes-data key) (bytes-len-i64 key) (bytes-data message) (bytes-len-i64 message) (bytes-data sig) (bytes-len-i64 sig))
+-- | The key of a local account, which is always P-256.
+local-public: Bytes -> Option PublicKey
+local-public point = if bytes-len point == 33 then Some (PublicKey { curve = P256, point }) else None
 
 parse-signature: Bytes -> Option Signature
-parse-signature bytes = if bytes-len bytes == 64 then Some (Compact bytes) else None
+parse-signature bytes = if bytes-len bytes == 64 then Some (Signature bytes) else None
+
+multicodec: Curve -> Bytes
+multicodec curve = case curve of
+  P256 -> bytes-from-list [128, 36]
+  K256 -> bytes-from-list [231, 1]
+
+alphabet: List Char
+alphabet = unpack "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+decode-number: List Char -> Nat -> Option Nat
+decode-number chars acc = case chars of
+  [] -> Some acc
+  c : rest -> do
+    digit <-? elem-index c alphabet
+    decode-number rest (acc * 58 + digit)
+
+encode-number: Nat -> Nat -> List Char -> List Char
+encode-number fuel n acc =
+  if n == 0 || fuel == 0 then acc
+  else encode-number (fuel - 1) (nat-div n 58) (append-list (take 1 (drop (nat-rem n 58) alphabet)) acc)
+
+to-number: Bytes -> Nat -> Nat -> Nat
+to-number bytes pos acc =
+  if pos < bytes-len bytes then to-number bytes (pos + 1) (acc * 256 + bytes-get bytes pos) else acc
+
+octet: Nat -> InRange 0 255 Nat
+octet n = nat-rem n 256
+
+octets: Nat -> Nat -> List (InRange 0 255 Nat) -> List (InRange 0 255 Nat)
+octets width n rest =
+  if width == 0 then rest else octets (width - 1) (nat-div n 256) (Cons (octet n) rest)
+
+-- | Decode Base58 to exactly `size` bytes. The payloads here never start
+-- with a zero byte, so a leading `1` is an error.
+decode-base58: Nat -> String -> Option Bytes
+decode-base58 size text = do
+  _ <-? ensure (text /= "" && not (string-has-prefix "1" text))
+  n <-? decode-number (unpack text) 0
+  let bytes = bytes-from-list (octets size n [])
+  _ <-? ensure (to-number bytes 0 0 == n)
+  start <-? try-slice bytes 0 1
+  _ <-? ensure (not (bytes-content-eq start (bytes-from-list [0])))
+  Some bytes
+
+compressed: Bytes -> Bool
+compressed point = case try-slice point 0 1 of
+  Some tag -> bytes-content-eq tag (bytes-from-list [2]) || bytes-content-eq tag (bytes-from-list [3])
+  None -> False
 
 parse-did-key: String -> Option PublicKey
-parse-did-key did =
-  if string-byte-length did > 60 then None else
-  let chars = unpack did in
-  if pack (take 9 chars) /= "did:key:z" then None else
-  case decode-key (drop 9 chars) 35 of
-    None -> None
-    Some full -> if bytes-len full /= 35 then None else
-      let key = bytes-new 33 in
-      let copied = bytes-copy-range key full 0 2 33 in
-      if bytes-get full 2 /= 2 && bytes-get full 2 /= 3 then None
-      else if bytes-get full 0 == 128 && bytes-get full 1 == 36 then Some (P256 key)
-      else if bytes-get full 0 == 231 && bytes-get full 1 == 1 then Some (K256 key)
-      else None
+parse-did-key did = do
+  _ <-? ensure (string-byte-length did <= 60)
+  digits <-? strip-prefix "did:key:z" did
+  full <-? decode-base58 35 digits
+  tag <-? try-slice full 0 2
+  point <-? try-slice full 2 33
+  curve <-? find (\curve -> bytes-content-eq tag (multicodec curve)) [P256, K256]
+  _ <-? ensure (compressed point)
+  Some (PublicKey { curve, point })
 
+parse-algorithm: String -> Option Curve
+parse-algorithm name = case name of
+  "ES256" -> Some P256
+  "ES256K" -> Some K256
+  _ -> None
+
+-- | A `did:key` whose algorithm and multibase spelling must both agree.
 parse-public-key: String -> String -> String -> Option PublicKey
-parse-public-key alg did multibase =
-  if string-byte-length multibase > 47 then None else
-  let m = unpack multibase in
-  if pack (take 1 m) /= "z" then None else
-  case (parse-did-key did, decode-key (drop 1 m) 33) of
-    (Some (P256 raw), Some key) -> if alg == "ES256" && bytes-content-eq raw key then Some (P256 key) else None
-    (Some (K256 raw), Some key) -> if alg == "ES256K" && bytes-content-eq raw key then Some (K256 key) else None
-    _ -> None
-
--- Compressed P-256 and K-256 public keys have nonzero multicodec prefixes.
-as-number: Bytes -> Nat -> Nat -> Nat
-as-number raw pos acc =
-  if pos < bytes-len raw then as-number raw (pos + 1) (acc * 256 + bytes-get raw pos) else acc
-
-base58: Nat -> Nat -> List Char -> String
-base58 value fuel acc =
-  if value == 0 then pack (Cons 'z' acc) else if fuel == 0 then "" else
-  case drop (nat-rem value 58) (unpack "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz") of
-    Cons c _ -> base58 (nat-div value 58) (fuel - 1) (Cons c acc)
-    Nil -> ""
+parse-public-key algorithm did multibase = do
+  _ <-? ensure (string-byte-length multibase <= 47)
+  curve <-? parse-algorithm algorithm
+  key <-? parse-did-key did
+  digits <-? strip-prefix "z" multibase
+  point <-? decode-base58 33 digits
+  _ <-? ensure (key.curve == curve && bytes-content-eq key.point point)
+  Some key
 
 render-multikey: PublicKey -> String
-render-multikey key = case key of
-  P256 raw -> base58 (as-number raw 0 32804) 48 Nil
-  K256 raw -> base58 (as-number raw 0 59137) 48 Nil
+render-multikey key =
+  let n = to-number (bytes-concat [multicodec key.curve, key.point]) 0 0
+  in string-concat "z" (pack (encode-number 48 n []))
 
 matches-point: PublicKey -> String -> Bytes -> Bool
-matches-point key curve raw = case key of
-  P256 point -> curve == "P256" && bytes-content-eq point raw
-  K256 point -> curve == "K256" && bytes-content-eq point raw
+matches-point key curve point = bytes-content-eq key.point point && (case key.curve of
+  P256 -> curve == "P256"
+  K256 -> curve == "K256")
+
+foreign import ccall "pds_verify" verify-raw: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
+
+curve-code: Curve -> I64
+curve-code curve = case curve of
+  P256 -> 1
+  K256 -> 2
+
+verify: PublicKey -> Bytes -> Signature -> [IO] Verdict
+verify key message (Signature sig) = do
+  let point = key.point
+  status <- hold point (hold message (hold sig (verify-raw (curve-code key.curve)
+    (bytes-data point) (bytes-len-i64 point)
+    (bytes-data message) (bytes-len-i64 message)
+    (bytes-data sig) (bytes-len-i64 sig))))
+  case status of
+    1 -> Valid
+    0 -> Invalid
+    _ -> VerifierFailed

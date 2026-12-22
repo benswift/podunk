@@ -1,295 +1,502 @@
+import check
 import clientmeta
-import text/html (html-escape)
-import session (local-handle)
-import dpop
-import tickets
-import storage (authorised, now-seconds)
-import syntax
-import model (field)
+import config (local-handle, parse-port)
 import data/bytes
-import data/ascii
+import data/char
+import data/int
 import data/json
 import data/list
 import data/nat
 import data/option
 import data/result
 import data/string
+import dpop
 import effect/random (random-hex)
+import json (object, strings, text-field, parse)
+import jwt (url-hash)
+import reply (settle)
+import storage (authorised, now-seconds)
+import strings (cut, strip-prefix)
+import syntax
+import text/html (html-escape)
 import text/http
-import text/json (print-json, parse-json)
-import text/parse (ParseOutcome, Parsed, Failed)
+import text/json (print-json)
 import text/url (UrlValues, url-parse-query, url-values-get-all, url-query-escape-text)
-import text/strconv (parse-uint)
+import tickets
 
-export oauth-request, oauth-route, write-proof
+export Route, parse-route, oauth-request, write-proof
 
-client: String
-client = "http://localhost"
+data Route
+  | ServerMetadata
+  | ResourceMetadata
+  | Authorize
+  | PushRequest
+  | Token
+  | Revoke
+  | Resource
+
+-- | An authorisation request, from push to code exchange.
+data Pending = {
+  issuer: String, client: String, scope: Scope,
+  key: String, pkce: String, redirect: String, state: String }
+
+-- | What an access and refresh pair share. `reference` is the hash of the
+-- access token.
+data Grant = {
+  reference: String, client: String, scope: Scope,
+  issuer: String, key: String, subject: String }
 
 respond: Nat -> Json -> HttpWireResponse
-respond code value = resp-with-header (http-response-bytes code "application/json" (string-to-bytes (print-json value))) "Cache-Control" "no-store"
+respond code value =
+  resp-with-header (http-response-bytes code "application/json" (string-to-bytes (print-json value))) "Cache-Control" "no-store"
 
 failure: String -> HttpWireResponse
-failure name = respond 400 (JObj "error" (JStr name) JObjEnd)
+failure name = respond 400 (object [("error", JStr name)])
 
-one: UrlValues -> String -> String
-one params name = case url-values-get-all (string-to-bytes name) params of
-  Cons raw Nil -> case string-from-bytes raw of Some text -> text; None -> ""
-  _ -> ""
+unavailable: HttpWireResponse
+unavailable = respond 503 (object [])
 
-single: HttpWireRequest -> String -> String
-single req name = case req-header-values req name of Cons value Nil -> value; _ -> ""
+unauthorised: HttpWireResponse
+unauthorised = respond 401 (object [])
 
-valid-text: String -> Nat -> Nat -> Bool
-valid-text text lo hi =
-  let size = string-byte-length text in
-  size >= lo && size <= hi && all (\c -> is-ascii-alpha-numeric c || elem c (unpack "-._~")) (unpack text)
+-- | A form or query parameter that appears exactly once.
+param: UrlValues -> String -> Option String
+param params name = case url-values-get-all (string-to-bytes name) params of
+  [raw] -> string-from-bytes raw
+  _ -> None
 
+-- | A header that appears exactly once.
+single: HttpWireRequest -> String -> Option String
+single request name = case req-header-values request name of
+  [value] -> Some value
+  _ -> None
+
+token-text: Nat -> Nat -> String -> Bool
+token-text low high text =
+  let size = string-byte-length text
+  in size >= low && size <= high && all (\c -> is-ascii-alpha-numeric c || elem c (unpack "-._~")) (unpack text)
+
+-- | The native-client callback `http://127.0.0.1:PORT/`.
 loopback: String -> Bool
-loopback uri =
-  let prefix = "http://127.0.0.1:" in
-  let chars = unpack uri in
-  let n = string-byte-length prefix in
-  if pack (take n chars) /= prefix then False else
-  case break (\c -> c == '/') (drop n chars) of
-    (digits, Cons _ Nil) -> if not (all (\c -> elem c (unpack "0123456789")) digits) then False else
-      (case parse-uint (pack digits) 10 16 of Ok port -> port > 0; Err _ -> False)
-    _ -> False
+loopback uri = is-some (do
+  rest <-? strip-prefix "http://127.0.0.1:" uri
+  (port, path) <-? cut "/" rest
+  _ <-? ensure (path == "")
+  parse-port port)
 
--- Fail closed on a missing or previously used nonce, or a repeated jti.
+client-allowed: String -> String -> Scope -> [IO] Bool
+client-allowed client callback scope =
+  if client == "http://localhost" then scope == Identity && loopback callback
+    else registered client callback scope
+
+render-pending: Pending -> String
+render-pending item = print-json (object [
+  ("issuer", JStr item.issuer),
+  ("client", JStr item.client),
+  ("scope", JStr (render-scope item.scope)),
+  ("key", JStr item.key),
+  ("pkce", JStr item.pkce),
+  ("redirect", JStr item.redirect),
+  ("state", JStr item.state)])
+
+parse-pending: String -> Option Pending
+parse-pending text = do
+  json <-? parse (string-to-bytes text)
+  issuer <-? text-field "issuer" json
+  client <-? text-field "client" json
+  scope-text <-? text-field "scope" json
+  scope <-? parse-scope scope-text
+  key <-? text-field "key" json
+  pkce <-? text-field "pkce" json
+  redirect <-? text-field "redirect" json
+  state <-? text-field "state" json
+  Some (Pending { issuer, client, scope, key, pkce, redirect, state })
+
+render-grant: Grant -> String
+render-grant item = print-json (object [
+  ("ref", JStr item.reference),
+  ("client", JStr item.client),
+  ("scope", JStr (render-scope item.scope)),
+  ("issuer", JStr item.issuer),
+  ("key", JStr item.key),
+  ("sub", JStr item.subject)])
+
+parse-grant: String -> Option Grant
+parse-grant text = do
+  json <-? parse (string-to-bytes text)
+  reference <-? text-field "ref" json
+  client <-? text-field "client" json
+  scope-text <-? text-field "scope" json
+  scope <-? parse-scope scope-text
+  issuer <-? text-field "issuer" json
+  key <-? text-field "key" json
+  subject <-? text-field "sub" json
+  Some (Grant { reference, client, scope, issuer, key, subject })
+
+-- | Read a ticket without spending it.
+peek: Ticket -> String -> Nat -> [IO] Option String
+peek kind name now = case inspect kind name now of
+  Found text -> Some text
+  Missing -> None
+  Unavailable -> None
+
+find-pending: Ticket -> String -> String -> Nat -> [IO] Option Pending
+find-pending kind name origin now = do
+  text <-? peek kind name now
+  item <-? parse-pending text
+  _ <-? ensure (item.issuer == origin)
+  Some item
+
+find-grant: Ticket -> String -> String -> Nat -> [IO] Option Grant
+find-grant kind name origin now = do
+  text <-? peek kind name now
+  item <-? parse-grant text
+  _ <-? ensure (item.issuer == origin)
+  Some item
+
+-- | The thumbprint of a fresh DPoP proof. A missing or used nonce, or a
+-- repeated ID, fails.
 bound-key: String -> HttpWireRequest -> Nat -> Option String -> [IO] Option String
-bound-key origin req now token =
-  let jwt = single req "DPoP" in
-  let url = string-concat origin (req-path req) in
-  case proof-nonce jwt of
-    None -> None
-    Some nonce -> case verify-proof (req-method req) url nonce (nat-to-int now) token jwt of
-      None -> None
-      Some item -> case consume-ticket Challenge nonce now of
-        Some expected ->
-          let key = proof-key item in
-          let tag = string-concat-all [key,":",proof-id item] in
-          if expected /= origin then None else if issue-ticket Replay tag "seen" now 120 then Some key else None
-        None -> None
+bound-key origin request now access = do
+  jwt <-? single request "DPoP"
+  nonce <-? proof-nonce jwt
+  let expected = Expected {
+        method = req-method request,
+        url = string-concat origin (req-path request),
+        nonce,
+        now = nat-to-int now,
+        access }
+  verified <-? verify-proof expected jwt
+  issuer <-? consume Challenge nonce now
+  _ <-? ensure (issuer == origin)
+  fresh <- issue Replay (string-concat-all [verified.thumbprint, ":", verified.id]) "seen" now 120
+  _ <-? ensure fresh
+  Some verified.thumbprint
 
-challenge: String -> Nat -> Bool -> [IO] HttpWireResponse
-challenge origin now resource = do
+data Endpoint
+  | AuthorizationServer
+  | ResourceServer
+
+challenge: String -> Nat -> Endpoint -> [IO] HttpWireResponse
+challenge origin now endpoint = do
   nonce <- random-hex 24
-  if not (issue-ticket Challenge nonce origin now 120) then respond 503 JObjEnd else
-    let problem = JObj "error" (JStr "use_dpop_nonce") JObjEnd in
-    let resp = if resource then resp-with-header (respond 401 problem) "WWW-Authenticate" "DPoP error=\"use_dpop_nonce\"" else respond 400 problem in
-    resp-with-header resp "DPoP-Nonce" nonce
+  issued <- issue Challenge nonce origin now 120
+  let problem = object [("error", JStr "use_dpop_nonce")]
+  let response = case endpoint of
+        AuthorizationServer -> respond 400 problem
+        ResourceServer -> resp-with-header (respond 401 problem) "WWW-Authenticate" "DPoP error=\"use_dpop_nonce\""
+  if issued then resp-with-header response "DPoP-Nonce" nonce else unavailable
 
-#[diverges]
-par: String -> String -> UrlValues -> Nat -> [IO] HttpWireResponse
-par origin key form now =
-  let callback = one form "redirect_uri" in
-  let state = one form "state" in
-  let pkce = one form "code_challenge" in
-  let id = one form "client_id" in
-  let scope = one form "scope" in
-  if one form "response_type" /= "code" then failure "invalid_request"
-  else if one form "code_challenge_method" /= "S256" || not (valid-text pkce 43 43 && valid-text state 1 256) then failure "invalid_request"
-  else if not (if id == client then scope == "atproto" && loopback callback else registered id callback scope) then failure "invalid_request"
-  else do
-    random <- random-hex 24
-    let uri = string-concat "urn:ietf:params:oauth:request_uri:" random
-    let data-fields = JObj "redirect" (JStr callback) (JObj "state" (JStr state) JObjEnd)
-    let binding = JObj "key" (JStr key) (JObj "pkce" (JStr pkce) data-fields)
-    let obj = JObj "issuer" (JStr origin) (JObj "client" (JStr id) (JObj "scope" (JStr scope) binding))
-    if issue-ticket Request uri (print-json obj) now 90 then respond 201 (JObj "request_uri" (JStr uri) (JObj "expires_in" (JNum 90) JObjEnd)) else respond 503 JObjEnd
+pushed: String -> String -> UrlValues -> Option Pending
+pushed issuer key form = do
+  response-type <-? param form "response_type"
+  method <-? param form "code_challenge_method"
+  pkce <-? param form "code_challenge"
+  state <-? param form "state"
+  client <-? param form "client_id"
+  redirect <-? param form "redirect_uri"
+  scope-text <-? param form "scope"
+  scope <-? parse-scope scope-text
+  _ <-? ensure (response-type == "code" && method == "S256" && token-text 43 43 pkce && token-text 1 256 state)
+  Some (Pending { issuer, client, scope, key, pkce, redirect, state })
 
-get: Json -> String -> String
-get obj name = case field name obj of Some (JStr value) -> value; _ -> ""
+push-request: String -> String -> UrlValues -> Nat -> [IO] HttpWireResponse
+push-request origin key form now = case pushed origin key form of
+  None -> failure "invalid_request"
+  Some item -> do
+    allowed <- client-allowed item.client item.redirect item.scope
+    if not allowed then failure "invalid_request" else do
+      random <- random-hex 24
+      let uri = string-concat "urn:ietf:params:oauth:request_uri:" random
+      issued <- issue Request uri (render-pending item) now 90
+      if issued then respond 201 (object [("request_uri", JStr uri), ("expires_in", JNum 90)]) else unavailable
 
-stored: Ticket -> String -> String -> Nat -> [IO] Option Json
-stored kind name origin now = case lookup-ticket kind name now of
-  None -> None
-  Some raw -> case parse-json "grant" (string-to-bytes raw) of
-    Parsed obj _ -> if get obj "issuer" == origin then Some obj else None
-    Failed _ -> None
+same-site: String -> HttpWireRequest -> Bool
+same-site origin request = string-concat "http://" (req-host request) == origin
 
-pending: String -> Did -> HttpWireRequest -> UrlValues -> Json -> HttpWireResponse
-pending origin owner req params obj =
-  let id = get obj "client" in
-  let redirect = get obj "redirect" in
-  let scope = get obj "scope" in
-  if id == "" || one params "client_id" /= id then failure "invalid_client"
-  else if pack (take 9 (unpack (single req "Accept"))) /= "text/html" then
-    respond 200 (JObj "client_id" (JStr id) (JObj "redirect_uri" (JStr redirect) (JObj "scope" (JStr scope) JObjEnd)))
-  else if string-concat "http://" (req-host req) /= origin then failure "invalid_request"
-  else
-    let uri = html-escape (one params "request_uri") in
-    let rights = if scope == post-scope then "Read account identity and create posts" else "Read account identity" in
-    let page = string-concat-all ["<!doctype html><html lang=en><meta charset=utf-8><title>Authorise access</title><h1>Authorise access</h1><p>Account: ",html-escape (render-did owner),"</p><p>Client: ",html-escape id,"</p><p>Callback: ",html-escape redirect,"</p><p>",rights,"</p><form method=post action=/oauth/authorize><input type=hidden name=request_uri value='",uri,"'><input type=hidden name=client_id value='",html-escape id,"'><input type=hidden name=redirect_uri value='",html-escape redirect,"'><label>One-time approval code <input name=approval type=password autocomplete=off></label><button name=decision value=allow>Allow</button><button name=decision value=deny>Deny</button></form></html>"] in
-    let html = http-response-bytes 200 "text/html; charset=utf-8" (string-to-bytes page) in
-    let private = resp-with-header (resp-with-header html "Cache-Control" "no-store") "Referrer-Policy" "same-origin" in
-    resp-with-header private "Content-Security-Policy" "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+scope-label: Scope -> String
+scope-label scope = case scope of
+  Identity -> "Read account identity"
+  CreatePosts -> "Read account identity and create posts"
 
-finish: String -> String -> Json -> Nat -> Bool -> [IO] HttpWireResponse
-finish origin uri obj now denied = case consume-ticket Request uri now of
+consent-page: Did -> String -> Pending -> HttpWireResponse
+consent-page owner uri item =
+  let
+    page = string-concat-all [
+      "<!doctype html><html lang=en><meta charset=utf-8><title>Authorise access</title><h1>Authorise access</h1><p>Account: ",
+      html-escape (render-did owner),
+      "</p><p>Client: ", html-escape item.client,
+      "</p><p>Callback: ", html-escape item.redirect,
+      "</p><p>", scope-label item.scope,
+      "</p><form method=post action=/oauth/authorize><input type=hidden name=request_uri value='", html-escape uri,
+      "'><input type=hidden name=client_id value='", html-escape item.client,
+      "'><input type=hidden name=redirect_uri value='", html-escape item.redirect,
+      "'><label>One-time approval code <input name=approval type=password autocomplete=off></label><button name=decision value=allow>Allow</button><button name=decision value=deny>Deny</button></form></html>"]
+    headers = [
+      ("Cache-Control", "no-store"),
+      ("Referrer-Policy", "same-origin"),
+      ("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")]
+  in with-headers headers (http-response-bytes 200 "text/html; charset=utf-8" (string-to-bytes page))
+
+with-headers: List (String, String) -> HttpWireResponse -> HttpWireResponse
+with-headers headers response = case headers of
+  [] -> response
+  (name, value) : rest -> with-headers rest (resp-with-header response name value)
+
+show-request: String -> Did -> HttpWireRequest -> Nat -> [IO] HttpWireResponse
+show-request origin owner request now = settle (do
+  params <-? map-err (\_ -> failure "invalid_request") (req-query request)
+  uri <-? option-to-result (failure "invalid_request_uri") (param params "request_uri")
+  found <- find-pending Request uri origin now
+  item <-? option-to-result (failure "invalid_request_uri") found
+  _ <-? expect (item.client /= "" && param params "client_id" == Some item.client) (failure "invalid_client")
+  let html = is-some (strip-prefix "text/html" (from-option "" (single request "Accept")))
+  if not html then Ok (respond 200 (object [
+    ("client_id", JStr item.client),
+    ("redirect_uri", JStr item.redirect),
+    ("scope", JStr (render-scope item.scope))]))
+    else if not (same-site origin request) then Err (failure "invalid_request")
+    else Ok (consent-page owner uri item))
+
+data Outcome
+  | Approved
+  | Denied
+
+-- | Spend the request and send the browser back to the client.
+finish: String -> String -> Pending -> Nat -> Outcome -> [IO] HttpWireResponse
+finish origin uri item now outcome = case consume Request uri now of
   None -> failure "invalid_request_uri"
-  Some value -> do
-    code <- random-hex 32
-    let result = if denied then "?error=access_denied" else string-concat "?code=" code
-    let url = string-concat-all [get obj "redirect",result,"&state=",url-query-escape-text (get obj "state"),"&iss=",url-query-escape-text origin]
-    if denied || issue-ticket Code code value now 60 then resp-with-header (resp-with-header (http-response-redirect 303 url) "Cache-Control" "no-store") "Referrer-Policy" "no-referrer" else respond 503 JObjEnd
+  Some text -> case outcome of
+    Denied -> redirect-to origin item "?error=access_denied"
+    Approved -> do
+      code <- random-hex 32
+      issued <- issue Code code text now 60
+      if issued then redirect-to origin item (string-concat "?code=" code) else unavailable
+
+redirect-to: String -> Pending -> String -> HttpWireResponse
+redirect-to origin item result =
+  let url = string-concat-all [
+        item.redirect, result,
+        "&state=", url-query-escape-text item.state,
+        "&iss=", url-query-escape-text origin]
+  in with-headers [("Cache-Control", "no-store"), ("Referrer-Policy", "no-referrer")] (http-response-redirect 303 url)
+
+data Decision
+  | Unstated
+  | Prepare
+  | Allow
+  | Deny
+
+parse-decision: Option String -> Option Decision
+parse-decision text = case text of
+  None -> Some Unstated
+  Some "" -> Some Unstated
+  Some "prepare" -> Some Prepare
+  Some "allow" -> Some Allow
+  Some "deny" -> Some Deny
+  Some _ -> None
 
 approve: String -> HttpWireRequest -> UrlValues -> Nat -> [IO] HttpWireResponse
-approve origin req form now =
-  let uri = one form "request_uri" in
-  let decision = one form "decision" in
-  case stored Request uri origin now of
-    None -> failure "invalid_request_uri"
-    Some obj ->
-      if one form "redirect_uri" /= get obj "redirect" || get obj "client" == "" || one form "client_id" /= get obj "client" then failure "invalid_request"
-      else if authorised (single req "Authorization") then
-        (if decision == "prepare" then do
-          pin <- random-hex 16
-          if issue-ticket Consent pin uri now 60 then respond 200 (JObj "approval" (JStr pin) (JObj "scope" (JStr (get obj "scope")) JObjEnd)) else respond 503 JObjEnd
-        else if decision == "" && get obj "scope" == "atproto" then finish origin uri obj now False else failure "invalid_request")
-      else if single req "Origin" /= origin || string-concat "http://" (req-host req) /= origin then respond 401 JObjEnd
-      else if decision == "deny" then finish origin uri obj now True
-      else if decision /= "allow" then failure "invalid_request"
-      else case consume-ticket Consent (one form "approval") now of
-        Some target -> if target == uri then finish origin uri obj now False else respond 401 JObjEnd
-        None -> respond 401 JObjEnd
+approve origin request form now = settle (do
+  uri <-? option-to-result (failure "invalid_request_uri") (param form "request_uri")
+  found <- find-pending Request uri origin now
+  item <-? option-to-result (failure "invalid_request_uri") found
+  let matches = item.client /= "" && param form "client_id" == Some item.client && param form "redirect_uri" == Some item.redirect
+  _ <-? expect matches (failure "invalid_request")
+  let decision = parse-decision (param form "decision")
+  operator <- authorised (from-option "" (single request "Authorization"))
+  if operator then Ok (operator-decision origin uri item now decision)
+    else if single request "Origin" /= Some origin || not (same-site origin request) then Err unauthorised
+    else Ok (browser-decision origin uri item now decision (param form "approval")))
 
-mint: String -> Did -> Json -> Nat -> [IO] HttpWireResponse
-mint origin owner obj now = do
+-- | The operator either approves an identity request outright or prepares a
+-- one-time code for the consent page.
+operator-decision: String -> String -> Pending -> Nat -> Option Decision -> [IO] HttpWireResponse
+operator-decision origin uri item now decision = case decision of
+  Some Prepare -> do
+    pin <- random-hex 16
+    issued <- issue Consent pin uri now 60
+    if issued then respond 200 (object [("approval", JStr pin), ("scope", JStr (render-scope item.scope))]) else unavailable
+  Some Unstated | item.scope == Identity -> finish origin uri item now Approved
+  _ -> failure "invalid_request"
+
+browser-decision: String -> String -> Pending -> Nat -> Option Decision -> Option String -> [IO] HttpWireResponse
+browser-decision origin uri item now decision approval = case decision of
+  Some Deny -> finish origin uri item now Denied
+  Some Allow -> do
+    target <- (case approval of
+      Some pin -> consume Consent pin now
+      None -> None)
+    if target == Some uri then finish origin uri item now Approved else unauthorised
+  _ -> failure "invalid_request"
+
+mint: String -> Did -> String -> Scope -> String -> Nat -> [IO] HttpWireResponse
+mint issuer owner client scope key now = do
   access <- random-hex 32
   refresh <- random-hex 32
-  let key = get obj "key"
-  let scope = get obj "scope"
-  let identity = JObj "issuer" (JStr origin) (JObj "key" (JStr key) (JObj "sub" (JStr (render-did owner)) JObjEnd))
-  let claims = JObj "client" (JStr (get obj "client")) (JObj "scope" (JStr scope) identity)
-  case url-hash access of
-    None -> respond 503 JObjEnd
-    Some ref ->
-      let grant = print-json (JObj "ref" (JStr ref) claims) in
-      if not (issue-ticket Access ref grant now 300) then respond 503 JObjEnd
-      else if not (issue-ticket Refresh refresh grant now 3600) then respond 503 JObjEnd
-      else
-        let fields = JObj "sub" (JStr (render-did owner)) (JObj "scope" (JStr scope) (JObj "expires_in" (JNum 300) JObjEnd)) in
-        let tokens = JObj "access_token" (JStr access) (JObj "refresh_token" (JStr refresh) fields) in
-        respond 200 (JObj "token_type" (JStr "DPoP") tokens)
-
-valid-verifier: Json -> UrlValues -> String -> Bool
-valid-verifier obj form verifier = case url-hash verifier of
-  None -> False
-  Some pkce -> valid-text verifier 43 128 && pkce == get obj "pkce" && one form "redirect_uri" == get obj "redirect"
+  let reference = url-hash access
+  let subject = render-did owner
+  let grant = render-grant (Grant { reference, client, scope, issuer, key, subject })
+  stored <- (if issue Access reference grant now 300 then issue Refresh refresh grant now 3600 else False)
+  if not stored then unavailable else respond 200 (object [
+    ("token_type", JStr "DPoP"),
+    ("access_token", JStr access),
+    ("refresh_token", JStr refresh),
+    ("sub", JStr subject),
+    ("scope", JStr (render-scope scope)),
+    ("expires_in", JNum 300)])
 
 exchange: String -> Did -> String -> UrlValues -> Nat -> [IO] HttpWireResponse
-exchange origin owner key form now =
-  let grant = one form "grant_type" in
-  let refresh = grant == "refresh_token" in
-  let kind = if refresh then Refresh else Code in
-  let name = one form (if refresh then "refresh_token" else "code") in
-  if one form "client_id" == "" || (not refresh && grant /= "authorization_code") then failure "invalid_request" else
-  case stored kind name origin now of
-    None -> failure "invalid_grant"
-    Some obj ->
-      let verifier = one form "code_verifier" in
-      let allowed = if refresh then get obj "sub" == render-did owner else valid-verifier obj form verifier in
-      if not allowed || one form "client_id" /= get obj "client" || key /= get obj "key" then failure "invalid_grant" else
-      if refresh then
-        if consume-grant Refresh name (print-json obj) now then mint origin owner obj now else respond 503 JObjEnd
-      else case consume-ticket Code name now of
-        None -> failure "invalid_grant"
-        Some _ -> mint origin owner obj now
+exchange origin owner key form now = case (param form "client_id", param form "grant_type") of
+  (Some "", _) -> failure "invalid_request"
+  (Some client, Some "authorization_code") -> exchange-code origin owner key client form now
+  (Some client, Some "refresh_token") -> exchange-refresh origin owner key client form now
+  _ -> failure "invalid_request"
 
-revoke-entry: String -> String -> String -> Ticket -> String -> String -> Nat -> [IO] HttpWireResponse
-revoke-entry origin key id kind name raw now = case parse-json "grant" (string-to-bytes raw) of
-  Failed _ -> respond 503 JObjEnd
-  Parsed obj _ ->
-    if id /= get obj "client" || key /= get obj "key" || origin /= get obj "issuer" then respond 200 JObjEnd
-    else if consume-grant kind name raw now then respond 200 JObjEnd else respond 503 JObjEnd
+verifier-ok: Pending -> UrlValues -> Bool
+verifier-ok item form = case param form "code_verifier" of
+  Some verifier -> token-text 43 128 verifier && url-hash verifier == item.pkce
+  None -> False
 
+exchange-code: String -> Did -> String -> String -> UrlValues -> Nat -> [IO] HttpWireResponse
+exchange-code origin owner key client form now = settle (do
+  code <-? option-to-result (failure "invalid_grant") (param form "code")
+  found <- find-pending Code code origin now
+  item <-? option-to-result (failure "invalid_grant") found
+  let bound = item.client == client && item.key == key && param form "redirect_uri" == Some item.redirect
+  _ <-? expect (bound && verifier-ok item form) (failure "invalid_grant")
+  spent <- consume Code code now
+  _ <-? expect (is-some spent) (failure "invalid_grant")
+  Ok (mint origin owner client item.scope key now))
+
+exchange-refresh: String -> Did -> String -> String -> UrlValues -> Nat -> [IO] HttpWireResponse
+exchange-refresh origin owner key client form now = settle (do
+  token <-? option-to-result (failure "invalid_grant") (param form "refresh_token")
+  found <- find-grant Refresh token origin now
+  grant <-? option-to-result (failure "invalid_grant") found
+  let bound = grant.client == client && grant.key == key && grant.subject == render-did owner
+  _ <-? expect bound (failure "invalid_grant")
+  spent <- consume-pair Refresh token (render-grant grant) now
+  _ <-? expect spent unavailable
+  Ok (mint origin owner client grant.scope key now))
+
+-- | Unknown tokens and tokens of another client get the same empty success.
 revoke: String -> String -> UrlValues -> Nat -> [IO] HttpWireResponse
-revoke origin key form now =
-  let token = one form "token" in
-  let id = one form "client_id" in
-  if id == "" || token == "" then failure "invalid_request" else
-  case inspect-ticket Refresh token now of
-    Unavailable -> respond 503 JObjEnd
-    Found raw -> revoke-entry origin key id Refresh token raw now
-    Missing -> case url-hash token of
-      None -> respond 503 JObjEnd
-      Some ref -> case inspect-ticket Access ref now of
-        Unavailable -> respond 503 JObjEnd
-        Found raw -> revoke-entry origin key id Access ref raw now
-        Missing -> respond 200 JObjEnd
+revoke origin key form now = case (param form "client_id", param form "token") of
+  (Some client, Some token) | client /= "" && token /= "" -> case inspect Refresh token now of
+    Found text -> revoke-grant origin key client Refresh token text now
+    Unavailable -> unavailable
+    Missing ->
+      let reference = url-hash token
+      in case inspect Access reference now of
+        Found text -> revoke-grant origin key client Access reference text now
+        Unavailable -> unavailable
+        Missing -> respond 200 (object [])
+  _ -> failure "invalid_request"
 
-resource-proof: String -> Did -> HttpWireRequest -> Nat -> [IO] Result HttpWireResponse String
-resource-proof origin owner req now =
-  let auth = unpack (single req "Authorization") in
-  let token = pack (drop 5 auth) in
-  let rejected = Err (respond 401 (JObj "error" (JStr "InvalidToken") JObjEnd)) in
-  if pack (take 5 auth) /= "DPoP " || not (valid-text token 64 64) then rejected else
-  case url-hash token of
-    None -> rejected
-    Some ref -> case stored Access ref origin now of
-      None -> rejected
-      Some obj -> case bound-key origin req now (Some token) of
-        None -> Err (challenge origin now True)
-        Some key -> if key /= get obj "key" || get obj "sub" /= render-did owner then rejected else
-          Ok (get obj "scope")
+revoke-grant: String -> String -> String -> Ticket -> String -> String -> Nat -> [IO] HttpWireResponse
+revoke-grant origin key client kind name text now = case parse-grant text of
+  None -> unavailable
+  Some grant ->
+    if grant.client /= client || grant.key /= key || grant.issuer /= origin then respond 200 (object [])
+      else if consume-pair kind name text now then respond 200 (object [])
+      else unavailable
 
+-- | The scope of a DPoP-bound access token.
+resource-proof: String -> Did -> HttpWireRequest -> Nat -> [IO] Result HttpWireResponse Scope
+resource-proof origin owner request now = do
+  let rejected = respond 401 (object [("error", JStr "InvalidToken")])
+  header <-? option-to-result rejected (single request "Authorization")
+  token <-? option-to-result rejected (strip-prefix "DPoP " header)
+  _ <-? expect (token-text 64 64 token) rejected
+  found <- find-grant Access (url-hash token) origin now
+  grant <-? option-to-result rejected found
+  bound <- bound-key origin request now (Some token)
+  case bound of
+    None -> do
+      response <- challenge origin now ResourceServer
+      Err response
+    Some key -> if key == grant.key && grant.subject == render-did owner then Ok grant.scope else Err rejected
+
+-- | The collection this request's token may create records in.
 write-proof: String -> Did -> HttpWireRequest -> [IO] Result HttpWireResponse String
-write-proof origin owner req = case now-seconds 0 of
-  None -> Err (respond 503 JObjEnd)
-  Some now -> case resource-proof origin owner req now of
-    Err response -> Err response
-    Ok scope -> if scope == post-scope then Ok "app.bsky.feed.post" else Err (respond 403 (JObj "error" (JStr "insufficient_scope") JObjEnd))
+write-proof origin owner request = do
+  now <-? option-to-result unavailable now-seconds
+  scope <-? resource-proof origin owner request now
+  option-to-result (respond 403 (object [("error", JStr "insufficient_scope")])) (scope-collection scope)
 
 resource-response: String -> Did -> HttpWireRequest -> Nat -> [IO] HttpWireResponse
-resource-response origin owner req now = case resource-proof origin owner req now of
-  Err response -> response
-  Ok _ -> case local-handle 0 of
-    None -> respond 503 JObjEnd
-    Some name -> respond 200 (JObj "did" (JStr (render-did owner)) (JObj "handle" (JStr (render-handle name)) JObjEnd))
+resource-response origin owner request now = settle (do
+  _ <-? resource-proof origin owner request now
+  name <-? option-to-result unavailable local-handle
+  Ok (respond 200 (object [("did", JStr (render-did owner)), ("handle", JStr (render-handle name))])))
 
-singleton: String -> Json
-singleton value = JArr (JStr value) JArrEnd
+server-metadata: String -> Json
+server-metadata origin = object [
+  ("issuer", JStr origin),
+  ("authorization_response_iss_parameter_supported", JBool True),
+  ("authorization_endpoint", JStr (string-concat origin "/oauth/authorize")),
+  ("token_endpoint", JStr (string-concat origin "/oauth/token")),
+  ("revocation_endpoint", JStr (string-concat origin "/oauth/revoke")),
+  ("require_pushed_authorization_requests", JBool True),
+  ("pushed_authorization_request_endpoint", JStr (string-concat origin "/oauth/par")),
+  ("dpop_signing_alg_values_supported", strings ["ES256"]),
+  ("dpop_bound_access_tokens", JBool True),
+  ("token_endpoint_auth_methods_supported", strings ["none"]),
+  ("code_challenge_methods_supported", strings ["S256"]),
+  ("grant_types_supported", strings ["authorization_code", "refresh_token"]),
+  ("response_types_supported", strings ["code"]),
+  ("scopes_supported", strings ["atproto", "repo:app.bsky.feed.post?action=create"])]
 
-metadata: String -> HttpWireResponse
-metadata origin =
-  let grants = JArr (JStr "authorization_code") (singleton "refresh_token") in
-  let methods = JObj "grant_types_supported" grants (JObj "response_types_supported" (singleton "code") (JObj "scopes_supported" (JArr (JStr "atproto") (singleton "repo:app.bsky.feed.post?action=create")) JObjEnd)) in
-  let options = JObj "token_endpoint_auth_methods_supported" (singleton "none") (JObj "code_challenge_methods_supported" (singleton "S256") methods) in
-  let dpop = JObj "dpop_signing_alg_values_supported" (singleton "ES256") (JObj "dpop_bound_access_tokens" (JBool True) options) in
-  let par-info = JObj "require_pushed_authorization_requests" (JBool True) (JObj "pushed_authorization_request_endpoint" (JStr (string-concat origin "/oauth/par")) dpop) in
-  let revocation = JObj "revocation_endpoint" (JStr (string-concat origin "/oauth/revoke")) par-info in
-  let endpoints = JObj "authorization_endpoint" (JStr (string-concat origin "/oauth/authorize")) (JObj "token_endpoint" (JStr (string-concat origin "/oauth/token")) revocation) in
-  respond 200 (JObj "issuer" (JStr origin) (JObj "authorization_response_iss_parameter_supported" (JBool True) endpoints))
+resource-metadata: String -> Json
+resource-metadata origin = object [("resource", JStr origin), ("authorization_servers", strings [origin])]
 
-oauth-route: HttpWireRequest -> Bool
-oauth-route req =
-  let path = req-path req in
-  elem path ["/.well-known/oauth-authorization-server","/.well-known/oauth-protected-resource","/oauth/authorize","/oauth/par","/oauth/token","/oauth/revoke"] ||
-    (path == "/xrpc/com.atproto.server.getSession" && pack (take 5 (unpack (single req "Authorization"))) == "DPoP ")
+parse-route: HttpWireRequest -> Option Route
+parse-route request = case req-path request of
+  "/.well-known/oauth-authorization-server" -> Some ServerMetadata
+  "/.well-known/oauth-protected-resource" -> Some ResourceMetadata
+  "/oauth/authorize" -> Some Authorize
+  "/oauth/par" -> Some PushRequest
+  "/oauth/token" -> Some Token
+  "/oauth/revoke" -> Some Revoke
+  "/xrpc/com.atproto.server.getSession" -> do
+    header <-? single request "Authorization"
+    _ <-? strip-prefix "DPoP " header
+    Some Resource
+  _ -> None
 
-#[diverges]
-oauth-request: String -> Did -> HttpWireRequest -> [IO] HttpWireResponse
-oauth-request origin owner req = case now-seconds 0 of
-  None -> respond 503 JObjEnd
-  Some now ->
-    let path = req-path req in
-    if req-method req == "GET" then
-      (if path == "/.well-known/oauth-authorization-server" then metadata origin
-       else if path == "/.well-known/oauth-protected-resource" then respond 200 (JObj "resource" (JStr origin) (JObj "authorization_servers" (singleton origin) JObjEnd))
-       else if path == "/xrpc/com.atproto.server.getSession" then resource-response origin owner req now
-       else if path == "/oauth/authorize" then (case req-query req of
-         Err _ -> failure "invalid_request"
-         Ok params -> case stored Request (one params "request_uri") origin now of
-           None -> failure "invalid_request_uri"
-           Some obj -> pending origin owner req params obj)
-       else failure "invalid_request")
-    else if req-method req /= "POST" || single req "Content-Type" /= "application/x-www-form-urlencoded" || bytes-len (req-body req) > 8192 then failure "invalid_request"
-    else case url-parse-query (req-body req) of
-      (_, Some _) -> failure "invalid_request"
-      (form, None) -> if path == "/oauth/authorize" then approve origin req form now
-        else if path /= "/oauth/par" && path /= "/oauth/token" && path /= "/oauth/revoke" then failure "invalid_request"
-        else case bound-key origin req now None of
-          None -> challenge origin now False
-          Some key -> if path == "/oauth/par" then par origin key form now else if path == "/oauth/revoke" then revoke origin key form now else exchange origin owner key form now
+oauth-request: String -> Did -> Route -> HttpWireRequest -> [IO] HttpWireResponse
+oauth-request origin owner route request = case now-seconds of
+  None -> unavailable
+  Some now -> case (req-method request, route) of
+    ("GET", ServerMetadata) -> respond 200 (server-metadata origin)
+    ("GET", ResourceMetadata) -> respond 200 (resource-metadata origin)
+    ("GET", Resource) -> resource-response origin owner request now
+    ("GET", Authorize) -> show-request origin owner request now
+    ("POST", _) -> form-request origin owner route request now
+    _ -> failure "invalid_request"
+
+parse-form: HttpWireRequest -> Option UrlValues
+parse-form request = do
+  mime <-? single request "Content-Type"
+  _ <-? ensure (mime == "application/x-www-form-urlencoded" && bytes-len (req-body request) <= 8192)
+  case url-parse-query (req-body request) of
+    (form, None) -> Some form
+    (_, Some _) -> None
+
+form-request: String -> Did -> Route -> HttpWireRequest -> Nat -> [IO] HttpWireResponse
+form-request origin owner route request now = case parse-form request of
+  None -> failure "invalid_request"
+  Some form -> case route of
+    Authorize -> approve origin request form now
+    PushRequest -> with-proof origin request now (\key -> push-request origin key form now)
+    Token -> with-proof origin request now (\key -> exchange origin owner key form now)
+    Revoke -> with-proof origin request now (\key -> revoke origin key form now)
+    ServerMetadata -> failure "invalid_request"
+    ResourceMetadata -> failure "invalid_request"
+    Resource -> failure "invalid_request"
+
+with-proof: String -> HttpWireRequest -> Nat -> (String -> [IO] HttpWireResponse) -> [IO] HttpWireResponse
+with-proof origin request now continue = case bound-key origin request now None of
+  None -> challenge origin now AuthorizationServer
+  Some key -> continue key

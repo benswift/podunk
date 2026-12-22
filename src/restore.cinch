@@ -1,83 +1,65 @@
 import blockset
+import buffer
+import check
 import content
-import model
-import tree
-import decode
-import data/string
 import data/bytes
-import data/json
 import data/list
+import data/machine
 import data/nat
 import data/option
+import data/string
+import decode (decode)
+import model
+import tree
 
-export restore-tree, restore-index, link-target
+export restore-tree, restore-index
 
-data Walk
-  | Remaining: BlockSet -> Json -> Walk
+-- | Blocks not yet reached and the entries found so far, last key first.
+data Walk = { blocks: BlockSet, found: List (TreeKey, Cid) }
 
-link-target: Json -> Option String
-link-target value = case value of
-  JObj "$link" (JStr text) JObjEnd -> Some text
-  _ -> None
+expand-key: String -> I64 -> Bytes -> Option TreeKey
+expand-key previous shared suffix = do
+  size <-? checked-nat-from-i64 shared
+  prefix <-? try-slice (string-to-bytes previous) 0 size
+  head <-? string-from-bytes prefix
+  rest <-? string-from-bytes suffix
+  tree-key (string-concat head rest)
 
-greater: String -> Json -> Bool
-greater name records = case records of
-  JObj previous _ _ -> previous < name
-  JObjEnd -> True
-  _ -> False
-
-expand-key: String -> Int -> String -> Option String
-expand-key previous shared encoded =
-  if shared < 0 || shared > length (unpack previous) then None else
-  case binary encoded of
-    None -> None
-    Some suffix -> case string-from-bytes suffix of
-      None -> None
-      Some text -> Some (string-concat (pack (take (nat-from-int shared) (unpack previous))) text)
-
-visit: Nat -> Json -> Walk -> Option Walk
-visit depth link state = case link of
-  JNull -> Some state
-  _ -> if depth == 0 then None else case link-target link of
-    None -> None
-    Some target -> case state of
-      Remaining blocks records -> case take-block target blocks of
-        None -> None
-        Some (block, rest) -> case decode-document (block-bytes block) of
-          None -> None
-          Some doc -> case document-json doc of
-            JObj "e" entries (JObj "l" left JObjEnd) -> case visit (depth - 1) left (Remaining rest records) of
-              None -> None
-              Some next -> walk-entries (depth - 1) "" entries next
-            _ -> None
-
-walk-entries: Nat -> String -> Json -> Walk -> Option Walk
-walk-entries depth previous entries state = case entries of
-  JArrEnd -> Some state
-  JArr (JObj "k" (JObj "$bytes" (JStr suffix) JObjEnd) (JObj "p" (JNum shared) (JObj "t" right (JObj "v" value JObjEnd)))) rest ->
-    case (expand-key previous shared suffix, link-target value, state) of
-      (Some name, Some cid, Remaining blocks records) ->
-        if not (greater name records) then None else
-        case visit depth right (Remaining blocks (JObj name (JStr cid) records)) of
-          None -> None
-          Some next -> walk-entries depth name rest next
+visit: Nat -> Value -> Walk -> Option Walk
+visit depth link walk = case link of
+  Null -> Some walk
+  Link target -> if depth == 0 then None else do
+    (block, blocks) <-? take-block target walk.blocks
+    node <-? decode (block-bytes block)
+    case node of
+      Fields [("e", Items entries), ("l", left)] -> do
+        next <-? visit (depth - 1) left (Walk { ..walk, blocks = blocks })
+        visit-entries (depth - 1) "" entries next
       _ -> None
   _ -> None
 
-restore-index: Cid -> BlockSet -> Option (Document, BlockSet)
-restore-index root blocks =
-  let link = JObj "$link" (JStr (render-cid root)) JObjEnd in
-  case visit 129 link (Remaining blocks JObjEnd) of
-    Some (Remaining payloads records) -> case check-document records of
-      None -> None
-      Some doc -> case tree-root doc of
-        None -> None
-        Some rebuilt -> if render-cid rebuilt == render-cid root then Some (doc, payloads) else None
-    _ -> None
-
-restore-tree: Cid -> List Block -> Option Document
-restore-tree root blocks = case restore-index root (block-set blocks) of
-  Some (doc, others) -> case block-names others of
-    Nil -> Some doc
-    _ -> None
+visit-entries: Nat -> String -> List Value -> Walk -> Option Walk
+visit-entries depth previous entries walk = case entries of
+  [] -> Some walk
+  Fields [("k", Binary suffix), ("p", Integer shared), ("t", right), ("v", Link cid)] : rest -> do
+    key <-? expand-key previous shared suffix
+    let name = render-tree-key key
+    _ <-? ensure (maybe True (\(last-key, _) -> render-tree-key last-key < name) (head walk.found))
+    next <-? visit depth right (Walk { ..walk, found = (key, cid) : walk.found })
+    visit-entries depth name rest next
   _ -> None
+
+-- | Read a tree in key order and return the blocks it did not use. The
+-- rebuilt root must match, so the tree is canonical.
+restore-index: Cid -> BlockSet -> Option (List (TreeKey, Cid), BlockSet)
+restore-index root blocks = do
+  walk <-? visit 129 (Link root) (Walk { blocks, found = [] })
+  let index = reverse walk.found
+  rebuilt <-? tree-root index
+  if rebuilt == root then Some (index, walk.blocks) else None
+
+-- | Read an archive that contains tree nodes only.
+restore-tree: Cid -> List Block -> Option (List (TreeKey, Cid))
+restore-tree root blocks = do
+  (index, others) <-? restore-index root (block-set blocks)
+  if is-empty (block-cids others) then Some index else None

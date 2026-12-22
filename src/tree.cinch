@@ -1,139 +1,131 @@
-import mst
+import buffer
+import cbor (encode)
+import check
 import content
-import model
-import cbor
 import data/bytes
-import data/char
-import data/string
-import data/nat
 import data/list
-import data/json
-import data/ordering
+import data/machine
+import data/nat
 import data/option
-import text/base64/encoding (base64-encode-text, base64-raw-standard-encoding)
+import data/ordering
+import data/string
+import model
+import mst
+import path
+import relation/ord
+import syntax (key-char)
+import strings (cut)
 
+export TreeKey, tree-key, record-key, render-tree-key
 export tree-root, tree-blocks, covering-proof
 
+-- | A key in the grammar shared by the official MST fixtures. It is looser
+-- than a repository path.
+data TreeKey
+  | TreeKey String
+
+tree-key: String -> Option TreeKey
+tree-key name = do
+  _ <-? ensure (string-byte-length name <= 1024)
+  (collection, key) <-? cut "/" name
+  _ <-? ensure (part-ok collection && part-ok key)
+  Some (TreeKey name)
+
+part-ok: String -> Bool
+part-ok part = part /= "" && all key-char (unpack part)
+
+-- | Every repository path is a valid tree key.
+record-key: RepoPath -> TreeKey
+record-key path = TreeKey (render-path path)
+
+render-tree-key: TreeKey -> String
+render-tree-key (TreeKey name) = name
+
+data Leaf = { name: String, level: Nat, cid: Cid }
+
+leaf: (TreeKey, Cid) -> Leaf
+leaf (TreeKey name, cid) = Leaf { name, level = key-height (string-to-bytes name), cid }
+
+-- | The nodes a caller wants back along with the root.
 data Coverage
-  | Entire: Coverage
-  | Paths: List String -> Coverage
+  | Entire
+  | Paths (List String)
 
--- An exact pivot needs both neighbouring spines for a later merge.
--- Empty bounds are unbounded because valid keys are non-empty.
-interval: Coverage -> String -> String -> Coverage
-interval coverage low high = case coverage of
+-- An exact pivot needs both neighbouring spines for a later merge, so
+-- both bounds are inclusive.
+within: Option String -> Option String -> Coverage -> Coverage
+within low high coverage = case coverage of
   Entire -> Entire
-  Paths keys -> Paths (filter (\key -> (low == "" || key >= low) && (high == "" || key <= high)) keys)
+  Paths keys -> Paths (filter (\key -> maybe True (key >= _) low && maybe True (key <= _) high) keys)
 
-included: Coverage -> Block -> List Block -> List Block
-included coverage root children = case coverage of
-  Paths Nil -> Nil
-  _ -> Cons root children
+covers: Coverage -> Bool
+covers coverage = case coverage of
+  Paths [] -> False
+  Paths _ -> True
+  Entire -> True
 
-data Leaf
-  | LeafAt: String -> Nat -> Cid -> Leaf
-
+-- | The leaves of one node, split around the entries at its own height.
 data Layer
-  | Pivot: List Leaf -> Leaf -> Layer -> Layer
-  | Final: List Leaf -> Layer
+  | Pivot (List Leaf) Leaf Layer
+  | Final (List Leaf)
 
-compare-leaves: Leaf -> Leaf -> Ordering
-compare-leaves left right = case left of
-  LeafAt a _ _ -> case right of
-    LeafAt b _ _ -> if a < b then LT else if a == b then EQ else GT
-
--- Groups before, between and after this level's pivots descend one level.
 partition-level: Nat -> List Leaf -> List Leaf -> Layer
 partition-level height pending leaves = case leaves of
-  Nil -> Final (reverse pending)
-  Cons leaf rest -> case leaf of
-    LeafAt name level cid ->
-      if level == height then Pivot (reverse pending) leaf (partition-level height Nil rest)
-      else partition-level height (Cons leaf pending) rest
+  [] -> Final (reverse pending)
+  item : rest ->
+    if item.level == height then Pivot (reverse pending) item (partition-level height [] rest)
+    else partition-level height (item : pending) rest
 
-as-link: Cid -> Json
-as-link cid = JObj "$link" (JStr (render-cid cid)) JObjEnd
-
-entry: String -> String -> Cid -> Json -> Option Json
-entry previous name cid right =
-  let shared = common-prefix (string-to-bytes previous) (string-to-bytes name) in
-  let suffix = string-to-bytes (pack (drop shared (unpack name))) in
-  case base64-encode-text base64-raw-standard-encoding suffix of
-    None -> None
-    Some text ->
-      let key = JObj "$bytes" (JStr text) JObjEnd in
-      Some (JObj "p" (JNum (nat-to-int shared)) (JObj "k" key (JObj "v" (as-link cid) (JObj "t" right JObjEnd))))
+entry: String -> Leaf -> Value -> Value
+entry previous item right =
+  let
+    name = string-to-bytes item.name
+    shared = common-prefix (string-to-bytes previous) name
+    suffix = slice name shared (bytes-len name - shared)
+  in Fields [
+    ("p", Integer (nat-to-i64 shared)),
+    ("k", Binary suffix),
+    ("v", Link item.cid),
+    ("t", right)]
 
 node: Coverage -> Nat -> List Leaf -> Option (Block, List Block)
-node coverage height leaves = case assemble coverage height "" (partition-level height Nil leaves) of
-  None -> None
-  Some (left, entries, descendants) -> case check-document (JObj "l" left (JObj "e" entries JObjEnd)) of
-    None -> None
-    Some doc -> case encode-document doc of
-      None -> None
-      Some bytes -> case seal DagCbor bytes of
-        None -> None
-        Some block -> Some (block, descendants)
+node coverage height leaves = do
+  (left, entries, descendants) <-? assemble coverage height None (partition-level height [] leaves)
+  Some (seal DagCbor (encode (Fields [("l", left), ("e", Items entries)])), descendants)
 
-child: Coverage -> Nat -> List Leaf -> Option (Json, List Block)
+child: Coverage -> Nat -> List Leaf -> Option (Value, List Block)
 child coverage height leaves = case leaves of
-  Nil -> Some (JNull, Nil)
-  Cons _ _ -> if height == 0 then None else case node coverage (height - 1) leaves of
-    None -> None
-    Some (root, children) -> Some (as-link (block-cid root), included coverage root children)
+  [] -> Some (Null, [])
+  _ -> if height == 0 then None else do
+    (root, children) <-? node coverage (height - 1) leaves
+    Some (Link (block-cid root), if covers coverage then root : children else [])
 
-assemble: Coverage -> Nat -> String -> Layer -> Option (Json, Json, List Block)
+assemble: Coverage -> Nat -> Option String -> Layer -> Option (Value, List Value, List Block)
 assemble coverage height previous layer = case layer of
-  Final lower -> case child (interval coverage previous "") height lower of
-    None -> None
-    Some (left, blocks) -> Some (left, JArrEnd, blocks)
-  Pivot lower (LeafAt name level cid) rest -> case child (interval coverage previous name) height lower of
-    None -> None
-    Some (left, before) -> case assemble coverage height name rest of
-      None -> None
-      Some (right, entries, after) -> case entry previous name cid right of
-        None -> None
-        Some item -> Some (left, JArr item entries, concat [before, after])
+  Final lower -> do
+    (left, blocks) <-? child (within previous None coverage) height lower
+    Some (left, [], blocks)
+  Pivot lower item rest -> do
+    (left, before) <-? child (within previous (Some item.name) coverage) height lower
+    (right, entries, after) <-? assemble coverage height (Some item.name) rest
+    Some (left, entry (from-option "" previous) item right : entries, append-list before after)
 
-key-part: List Char -> Bool
-key-part chars = case chars of
-  Nil -> False
-  Cons _ _ -> all key-symbol chars
+build: Coverage -> List (TreeKey, Cid) -> Option (Block, List Block)
+build coverage index =
+  let
+    leaves = sort-by (comparing (\item -> item.name)) (map leaf index)
+    highest = foldl (\height item -> if item.level > height then item.level else height) 0 leaves
+  in node coverage highest leaves
 
-key-symbol: Char -> Bool
-key-symbol c = is-ascii-alpha-numeric c || elem c (unpack ".-_:~")
+-- | Build every node of the tree over a complete index.
+tree-blocks: List (TreeKey, Cid) -> Option (Block, List Block)
+tree-blocks index = build Entire index
 
-separator: Char -> Bool
-separator c = c == '/'
+tree-root: List (TreeKey, Cid) -> Option Cid
+tree-root index = map-option (\(root, _) -> block-cid root) (tree-blocks index)
 
-valid-key: String -> Bool
-valid-key name = if string-byte-length name > 1024 then False else
-  case break separator (unpack name) of
-    (collection, Cons _ key) -> key-part collection && key-part key
-    _ -> False
-
--- Generic byte-order tree input for interop. Repository keys require parse-path.
-collect: Coverage -> Json -> Nat -> List Leaf -> Option (Block, List Block)
-collect coverage value highest leaves = case value of
-  JObjEnd -> node coverage highest (sort-by compare-leaves leaves)
-  JObj name (JStr text) rest -> case parse-cid text of
-    None -> None
-    Some cid ->
-      let key = string-to-bytes name in
-      let height = key-height key in
-      if not (valid-key name) then None else
-      collect coverage rest (if height > highest then height else highest) (Cons (LeafAt name height cid) leaves)
-  _ -> None
-
-tree-root: Document -> Option Cid
-tree-root doc = case tree-blocks doc of
-  None -> None
-  Some (root, _) -> Some (block-cid root)
-
-tree-blocks: Document -> Option (Block, List Block)
-tree-blocks doc = collect Entire (document-json doc) 0 Nil
-
-covering-proof: Document -> List String -> Option (Block, List Block)
-covering-proof doc keys = case keys of
-  Nil -> None
-  Cons _ _ -> if all valid-key keys then collect (Paths keys) (document-json doc) 0 Nil else None
+-- | Build only the nodes needed to prove the given keys.
+covering-proof: List (TreeKey, Cid) -> List TreeKey -> Option (Block, List Block)
+covering-proof index keys = do
+  _ <-? ensure (not (is-empty keys))
+  build (Paths (map render-tree-key keys)) index

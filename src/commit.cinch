@@ -1,0 +1,23 @@
+import content
+import data/bytes
+import data/list
+import data/string
+import model
+import syntax
+
+export unsigned-commit, signed-commit
+
+members: Did -> Tid -> Cid -> List (String, Value)
+members owner rev root = [
+  ("did", Text (render-did owner)),
+  ("rev", Text (render-tid rev)),
+  ("data", Link root),
+  ("prev", Null),
+  ("version", Integer 3)]
+
+-- | The version 3 commit fields covered by the signature.
+unsigned-commit: Did -> Tid -> Cid -> Value
+unsigned-commit owner rev root = Fields (members owner rev root)
+
+signed-commit: Did -> Tid -> Cid -> Bytes -> Value
+signed-commit owner rev root sig = Fields (("sig", Binary sig) : members owner rev root)

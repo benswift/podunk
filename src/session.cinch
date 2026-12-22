@@ -1,130 +1,163 @@
-import storage
-import syntax
-import model
+import config (read-file, local-handle)
+import buffer (hold)
+import check
+import crypto/constant-time (constant-bytes-equal)
+import crypto/hmac (hmac-sha256-once)
 import data/bytes
 import data/bytes/build (bytes-concat)
+import data/int
 import data/json
-import data/option
-import data/nat
 import data/list
 import data/machine
-import data/string
+import data/nat
+import data/option
 import data/result
-import data/path (path-from-string)
-import effect/fs (fs-read)
+import data/string
 import effect/random (random-hex)
-import text/json (print-json, parse-json)
-import text/parse (ParseOutcome, Parsed, Failed)
-import text/base64/encoding (base64-encode-text, base64-raw-url-encoding)
-import crypto/hmac (hmac-sha256-once)
-import crypto/constant-time (constant-bytes-equal)
+import json (object, text-field, parse)
+import jwt
+import storage (now-seconds)
+import strings (strip-prefix)
+import syntax
 
-export SessionResult (..), session-request, access-ok, local-handle, encode-part
+export SessionAction (..), SessionError (..), Granted (..), session-request, access-ok
 
-data SessionResult
-  | Granted: Json -> SessionResult
-  | Denied: SessionResult
-  | LoggedOut: SessionResult
-  | BadLogin: SessionResult
-  | SessionError: SessionResult
+data SessionAction
+  | Inspect
+  | Login
+  | Refresh
+  | Logout
 
-foreign import ccall "pds_session" ledger: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
+data SessionError
+  | BadLogin
+  | WrongCredentials
+  | InvalidToken
+  | SessionUnavailable
 
-#[inline(never)]
-hold-digests: Bytes -> I64 -> I64
-hold-digests buf status = let _ = bytes-len buf in status
+data Granted
+  | Session Json
+  | LoggedOut
 
-transaction: I64 -> Bytes -> Nat -> [IO] I64
-transaction op hashes now = case (checked-nat-to-i64 now, checked-nat-to-i64 (now + 7200), checked-nat-to-i64 (now + 7776000)) of
-  (Some issued, Some short, Some long) -> hold-digests hashes (ledger op (bytes-data hashes) (bytes-len-i64 hashes) issued short long)
-  _ -> wrapping-neg-i64 1
+data Ledger
+  | Check
+  | Remove
+  | Open
+  | Rotate
 
-bearer: String -> Option Bytes
-bearer text =
-  if string-byte-length text > 4096 then None else
-  let chars = unpack text in
-  if pack (take 7 chars) == "Bearer " then Some (sha256-bytes (string-to-bytes (pack (drop 7 chars)))) else None
+data TokenKind
+  | AccessToken
+  | RefreshToken
 
-access-ok: String -> [IO] Bool
-access-ok text = case bearer text of
-  None -> False
-  Some hash -> case now-seconds 0 of
-    None -> False
-    Some now -> do
-      result <- transaction 0 hash now
-      result == 1
+lifetime: TokenKind -> Nat
+lifetime kind = case kind of
+  AccessToken -> 7200
+  RefreshToken -> 7776000
 
-local-handle: I64 -> [IO] Option Handle
-local-handle ignored = case fs-read (path-from-string "account.handle") of
-  Err _ -> None
-  Ok raw -> case string-from-bytes raw of
-    None -> None
-    Some name -> parse-handle name
+foreign import ccall "pds_session" session-raw: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
 
-profile: Did -> Handle -> Json
-profile owner name = JObj "did" (JStr (render-did owner)) (JObj "handle" (JStr (render-handle name)) JObjEnd)
-
-encode-part: Json -> Option String
-encode-part value = base64-encode-text base64-raw-url-encoding (string-to-bytes (print-json value))
-
-mint: Bytes -> Did -> Did -> Nat -> String -> Bool -> Option String
-mint secret service owner now nonce refresh =
-  let typ = if refresh then "refresh+jwt" else "at+jwt" in
-  let scope = if refresh then "com.atproto.refresh" else "com.atproto.access" in
-  let expiry = now + (if refresh then 7776000 else 7200) in
-  let header = JObj "typ" (JStr typ) (JObj "alg" (JStr "HS256") JObjEnd) in
-  let times = JObj "iat" (JNum (nat-to-int now)) (JObj "exp" (JNum (nat-to-int expiry)) JObjEnd) in
-  let names = JObj "sub" (JStr (render-did owner)) (JObj "aud" (JStr (render-did service)) times) in
-  let claims = JObj "scope" (JStr scope) (JObj "jti" (JStr nonce) names) in
-  case (encode-part header, encode-part claims) of
-    (Some h, Some p) ->
-      let msg = string-concat-all [h, ".", p] in
-      case base64-encode-text base64-raw-url-encoding (hmac-sha256-once secret (string-to-bytes msg)) of
-        Some tag -> Some (string-concat-all [msg, ".", tag])
-        None -> None
+-- | Run one statement over concatenated token digests. True means a row
+-- changed or matched. None means storage failed.
+ledger: Ledger -> List Bytes -> Nat -> [IO] Option Bool
+ledger operation digests now = do
+  let hashes = bytes-concat digests
+  issued <-? checked-nat-to-i64 now
+  access-expiry <-? checked-nat-to-i64 (now + lifetime AccessToken)
+  refresh-expiry <-? checked-nat-to-i64 (now + lifetime RefreshToken)
+  let code = case operation of
+        Check -> 0
+        Remove -> 1
+        Open -> 2
+        Rotate -> 3
+  status <- hold hashes (session-raw code (bytes-data hashes) (bytes-len-i64 hashes) issued access-expiry refresh-expiry)
+  case status of
+    1 -> Some True
+    0 -> Some False
     _ -> None
 
-issue: Did -> Did -> Handle -> Option Bytes -> Nat -> [IO] SessionResult
-issue service owner name previous now = case fs-read (path-from-string "session.key") of
-  Ok secret -> if bytes-len secret /= 32 then SessionError else do
-    a <- random-hex 16
-    b <- random-hex 16
-    case (mint secret service owner now a False, mint secret service owner now b True) of
-      (Some access, Some refresh) -> do
-        let prior = case previous of Some hash -> hash; None -> bytes-new 32
-        let op = case previous of Some _ -> 3; None -> 2
-        let hashes = bytes-concat [prior, sha256-bytes (string-to-bytes access), sha256-bytes (string-to-bytes refresh)]
-        result <- transaction op hashes now
-        if result == 1 then Granted (JObj "accessJwt" (JStr access) (JObj "refreshJwt" (JStr refresh) (profile owner name))) else if result == 0 then Denied else SessionError
-      _ -> SessionError
-  Err _ -> SessionError
+digest: String -> Bytes
+digest text = sha256-bytes (string-to-bytes text)
 
-#[diverges]
-login: Did -> Did -> Handle -> Nat -> Bytes -> [IO] SessionResult
-login service owner name now body = if bytes-len body > 4096 then BadLogin else case parse-json "login" body of
-  Failed _ -> BadLogin
-  Parsed input _ -> case (field "identifier" input, field "password" input) of
-    (Some (JStr user), Some (JStr password)) -> case fs-read (path-from-string "app-password") of
-      Err _ -> SessionError
-      Ok expected ->
-        let match-user = user == render-handle name || user == render-did owner in
-        let pass = string-to-bytes (string-concat password "\n") in
-        if bytes-len expected == 65 && constant-bytes-equal pass expected && match-user then issue service owner name None now else Denied
-    _ -> BadLogin
+-- | The digest of a bearer token.
+bearer: String -> Option Bytes
+bearer header = do
+  _ <-? ensure (string-byte-length header <= 4096)
+  token <-? strip-prefix "Bearer " header
+  Some (digest token)
 
-#[diverges]
-session-request: Did -> Did -> String -> String -> Bytes -> [IO] SessionResult
-session-request service owner route token body = do
-  account <- local-handle 0
-  stamp <- now-seconds 0
-  case (account, stamp) of
-    (Some name, Some now) ->
-      if route == "login" then login service owner name now body else
-      case bearer token of
-        None -> Denied
-        Some hash ->
-          if route == "refresh" then issue service owner name (Some hash) now else do
-            let logout = route == "logout"
-            status <- transaction (if logout then 1 else 0) hash now
-            if status /= 1 then Denied else if logout then LoggedOut else Granted (profile owner name)
-    _ -> SessionError
+-- | Whether an Authorization header carries a live access token.
+access-ok: String -> [IO] Bool
+access-ok header = case (do
+  hash <-? bearer header
+  now <-? now-seconds
+  ledger Check [hash] now) of
+    Some True -> True
+    _ -> False
+
+profile: Did -> Handle -> List (String, Json)
+profile owner name = [("did", JStr (render-did owner)), ("handle", JStr (render-handle name))]
+
+mint: Bytes -> Did -> Did -> Nat -> String -> TokenKind -> String
+mint secret service owner now nonce kind =
+  let
+    (typ, scope) = case kind of
+      AccessToken -> ("at+jwt", "com.atproto.access")
+      RefreshToken -> ("refresh+jwt", "com.atproto.refresh")
+    header = object [("typ", JStr typ), ("alg", JStr "HS256")]
+    claims = object [
+      ("scope", JStr scope),
+      ("jti", JStr nonce),
+      ("sub", JStr (render-did owner)),
+      ("aud", JStr (render-did service)),
+      ("iat", JNum (nat-to-int now)),
+      ("exp", JNum (nat-to-int (now + lifetime kind)))]
+    input = signing-input header claims
+  in attach input (hmac-sha256-once secret (string-to-bytes input))
+
+-- | Mint a token pair. A refresh replaces the row for the presented digest.
+issue: Did -> Did -> Handle -> Option Bytes -> Nat -> [IO] Result SessionError Granted
+issue service owner name previous now = do
+  secret <-? option-to-result SessionUnavailable (read-file "session.key")
+  _ <-? expect (bytes-len secret == 32) SessionUnavailable
+  access-id <- random-hex 16
+  refresh-id <- random-hex 16
+  let access = mint secret service owner now access-id AccessToken
+  let refresh = mint secret service owner now refresh-id RefreshToken
+  let fresh = [digest access, digest refresh]
+  result <- case previous of
+    Some hash -> ledger Rotate (hash : fresh) now
+    None -> ledger Open (bytes-new 32 : fresh) now
+  case result of
+    Some True -> Ok (Session (object (("accessJwt", JStr access) : ("refreshJwt", JStr refresh) : profile owner name)))
+    Some False -> Err (if is-some previous then InvalidToken else WrongCredentials)
+    None -> Err SessionUnavailable
+
+login: Did -> Did -> Handle -> Nat -> Bytes -> [IO] Result SessionError Granted
+login service owner name now body = do
+  _ <-? expect (bytes-len body <= 4096) BadLogin
+  input <-? option-to-result BadLogin (parse body)
+  user <-? option-to-result BadLogin (text-field "identifier" input)
+  password <-? option-to-result BadLogin (text-field "password" input)
+  expected <-? option-to-result SessionUnavailable (read-file "app-password")
+  -- The stored credential is 64 characters and a newline.
+  let matches = constant-bytes-equal (string-to-bytes (string-concat password "\n")) expected
+  let known = user == render-handle name || user == render-did owner
+  _ <-? expect (bytes-len expected == 65 && matches && known) WrongCredentials
+  issue service owner name None now
+
+session-request: Did -> Did -> SessionAction -> String -> Bytes -> [IO] Result SessionError Granted
+session-request service owner action header body = do
+  name <-? option-to-result SessionUnavailable local-handle
+  now <-? option-to-result SessionUnavailable now-seconds
+  case action of
+    Login -> login service owner name now body
+    Refresh -> do
+      hash <-? option-to-result InvalidToken (bearer header)
+      issue service owner name (Some hash) now
+    Inspect -> do
+      hash <-? option-to-result InvalidToken (bearer header)
+      live <- ledger Check [hash] now
+      if live == Some True then Ok (Session (object (profile owner name))) else Err InvalidToken
+    Logout -> do
+      hash <-? option-to-result InvalidToken (bearer header)
+      removed <- ledger Remove [hash] now
+      if removed == Some True then Ok LoggedOut else Err InvalidToken

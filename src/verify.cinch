@@ -1,78 +1,156 @@
-import effect/fs (fs-read)
-import data/path (path-from-string)
-import text/show (nat-to-string)
-import text/strconv (parse-int)
-import data/int (int-from-i64)
+import check
+import config (read-file)
+import content
+import data/bytes
+import data/json
+import data/list
+import data/machine
+import data/option
+import data/result
+import data/string
+import effect/process
 import event
 import formats (parse-datetime)
 import initial
+import json (object, parse)
 import model
-import data/bytes
-import data/string
-import data/list
-import data/char
-import data/nat
-import data/option
-import data/machine
-import data/result
-import text/base64/encoding (base64-raw-standard-encoding, base64-decode-bytes)
-import effect/process
-
-import signatures
+import path
 import repository
+import repository as repo
+import signatures
+import signer
 import syntax
+import text/base64 (base64-decode, base64-encode)
+import text/base64/encoding (base64-raw-standard-encoding, base64-decode-bytes)
 import text/json (print-json)
-import text/base64 (base64-decode)
+import text/show (nat-to-string)
+import text/strconv (parse-int)
 
-#[diverges]
+-- Command-line driver for the repository, signature and event tests. The
+-- exit codes are 0 for success, 1 for invalid data and 2 for bad usage.
+
+data Failure
+  | BadData
+  | Usage
+
+usage: forall a. Option a -> Result Failure a
+usage value = option-to-result Usage value
+
+invalid: forall a. Option a -> Result Failure a
+invalid value = option-to-result BadData value
+
+base64: String -> Result Failure Bytes
+base64 text = map-err (\_ -> Usage) (base64-decode text)
+
+raw-base64: String -> Result Failure Bytes
+raw-base64 text = map-err (\_ -> Usage) (base64-decode-bytes base64-raw-standard-encoding (string-to-bytes text))
+
+repo-json: VerifiedRepo -> Json
+repo-json source = object [
+  ("did", JStr (render-did (repo/owner source))),
+  ("rev", JStr (render-tid (repo/rev source))),
+  ("root", JStr (render-cid (repo/head-cid source))),
+  ("records", object (map (\item -> (render-path item.path, to-json item.value)) (repo/records source)))]
+
+parse-algorithm: String -> Option Algorithm
+parse-algorithm name = case name of
+  "ES256" -> Some ES256
+  "ES256K" -> Some ES256K
+  _ -> None
+
+-- | The records of a new repository, keyed by path.
+parse-records: String -> Option (List (RepoPath, Value))
+parse-records text = do
+  json <-? parse (string-to-bytes text)
+  value <-? record-from-json json
+  case value of
+    Fields members -> keyed members
+    _ -> None
+
+keyed: List (String, Value) -> Option (List (RepoPath, Value))
+keyed members = case members of
+  [] -> Some []
+  (name, value) : rest -> do
+    path <-? parse-path name
+    others <-? keyed rest
+    Some ((path, value) : others)
+
+slice: String -> String -> String -> String -> [IO] Result Failure Bytes
+slice did did-key previous current = do
+  owner <-? usage (parse-did did)
+  key <-? usage (parse-did-key did-key)
+  old <-? option-to-result Usage (read-file previous)
+  new <-? option-to-result Usage (read-file current)
+  before <-? option-to-result Usage (verify-repo owner key old)
+  after <-? option-to-result Usage (verify-repo owner key new)
+  changed <-? invalid (commit-slice before after new)
+  Ok (string-to-bytes (nat-to-string (bytes-len changed.car)))
+
+event: String -> String -> String -> String -> String -> String -> [IO] Result Failure Bytes
+event did did-key sequence stamp previous current = do
+  owner <-? usage (parse-did did)
+  key <-? usage (parse-did-key did-key)
+  seq <-? map-err (\_ -> Usage) (parse-int sequence 10 54)
+  time <-? usage (parse-datetime stamp)
+  old <-? base64 previous
+  new <-? base64 current
+  before <-? option-to-result BadData (verify-repo owner key old)
+  after <-? option-to-result BadData (verify-repo owner key new)
+  invalid (commit-frame seq time before after new)
+
+did-key: String -> String -> String -> Result Failure Bytes
+did-key curve did encoded = do
+  key <-? invalid (parse-did-key did)
+  point <-? map-err (\_ -> BadData) (base64-decode encoded)
+  _ <-? expect (matches-point key curve point) BadData
+  _ <-? expect (string-concat "did:key:" (render-multikey key) == did) BadData
+  Ok (bytes-new 0)
+
+init: String -> String -> String -> String -> [IO] Result Failure Bytes
+init name did revision text = do
+  owner <-? usage (parse-did did)
+  rev <-? usage (parse-tid revision)
+  records <-? usage (parse-records text)
+  algorithm <-? invalid (parse-algorithm name)
+  built <-? option-to-result BadData (once-repo algorithm owner rev records)
+  Ok (string-to-bytes (print-json (object [
+    ("publicKey", JStr (base64-encode built.public)),
+    ("car", JStr (base64-encode built.archive))])))
+
+inspect: String -> String -> String -> String -> String -> [IO] Result Failure Bytes
+inspect did algorithm key-did multibase input = do
+  owner <-? usage (parse-did did)
+  key <-? usage (parse-public-key algorithm key-did multibase)
+  archive <-? base64 input
+  source <-? option-to-result BadData (verify-repo owner key archive)
+  Ok (string-to-bytes (print-json (repo-json source)))
+
+check-signature: String -> String -> String -> String -> String -> [IO] Result Failure Bytes
+check-signature algorithm did multibase message encoded = do
+  key <-? usage (parse-public-key algorithm did multibase)
+  body <-? raw-base64 message
+  raw <-? raw-base64 encoded
+  sig <-? invalid (parse-signature raw)
+  verdict <- verify key body sig
+  case verdict of
+    Valid -> Ok (bytes-new 0)
+    Invalid -> Err BadData
+    VerifierFailed -> Err Usage
+
+run: List String -> [IO] Result Failure Bytes
+run args = case args of
+  ["slice", did, key, previous, current] -> slice did key previous current
+  ["event", did, key, sequence, stamp, previous, current] -> event did key sequence stamp previous current
+  ["didkey", curve, did, encoded] -> did-key curve did encoded
+  ["init", algorithm, did, revision, text] -> init algorithm did revision text
+  ["repo", did, algorithm, key, multibase, input] -> inspect did algorithm key multibase input
+  [algorithm, did, multibase, message, encoded] -> check-signature algorithm did multibase message encoded
+  _ -> Err Usage
+
 main: [IO] Int
 main = case process-args of
-  Ok (Cons "slice" (Cons owner (Cons did (Cons previous (Cons current Nil))))) ->
-    case (parse-did owner, parse-did-key did, fs-read (path-from-string previous), fs-read (path-from-string current)) of
-      (Some expected, Some key, Ok old, Ok new) -> do
-        before <- verify-repo expected key old
-        after <- verify-repo expected key new
-        case (before, after) of
-          (Some a, Some b) -> case commit-slice a b new of
-            Some (_, bytes) -> do { ioWrite (string-to-bytes (nat-to-string (bytes-len bytes))); 0 }
-            None -> 1
-          _ -> 2
-      _ -> 2
-  Ok (Cons "event" (Cons owner (Cons did (Cons sequence (Cons stamp (Cons previous (Cons current Nil))))))) ->
-    case (parse-did owner, parse-did-key did, parse-int sequence 10 54, parse-datetime stamp, base64-decode previous, base64-decode current) of
-      (Some expected, Some key, Ok number, Some time, Ok old, Ok new) -> do
-        before <- verify-repo expected key old
-        after <- verify-repo expected key new
-        case (before, after) of
-          (Some a, Some b) -> case commit-frame (int-from-i64 number) time a b new of
-            Some bytes -> do { ioWrite bytes; 0 }
-            None -> 1
-          _ -> 1
-      _ -> 2
-  Ok (Cons "didkey" (Cons curve (Cons did (Cons encoded Nil)))) -> case (parse-did-key did, base64-decode encoded) of
-    (Some key, Ok raw) -> if matches-point key curve raw && string-concat "did:key:" (render-multikey key) == did then 0 else 1
-    _ -> 1
-  Ok (Cons "init" (Cons alg (Cons owner (Cons revision (Cons text Nil))))) -> case (parse-did owner, parse-tid revision, parse-document text) of
-    (Some did, Some rev, Some doc) -> do
-      result <- initial-repo alg did rev doc
-      case result of
-        Some archive -> do { ioWrite (string-to-bytes (print-json archive)); 0 }
-        None -> 1
-    _ -> 2
-  Ok (Cons operation (Cons owner (Cons alg (Cons did (Cons multibase (Cons input Nil)))))) ->
-    if operation /= "repo" then 2 else case (parse-did owner, parse-public-key alg did multibase, base64-decode input) of
-      (Some expected, Some key, Ok archive) -> do
-        result <- verify-repo expected key archive
-        case result of
-          None -> 1
-          Some repo -> do { ioWrite (string-to-bytes (print-json (repo-json repo))); 0 }
-      _ -> 2
-  Ok (Cons alg (Cons did (Cons multibase (Cons message (Cons signed-bytes Nil))))) ->
-    case (parse-public-key alg did multibase, base64-decode-bytes base64-raw-standard-encoding (string-to-bytes message), base64-decode-bytes base64-raw-standard-encoding (string-to-bytes signed-bytes)) of
-      (Some key, Ok msg, Ok sig) -> case parse-signature sig of
-        None -> 1
-        Some compact -> do
-          result <- verify key msg compact
-          if result == 1 then 0 else if result == 0 then 1 else 2
-      _ -> 2
-  _ -> 2
+  Err _ -> 2
+  Ok args -> case run args of
+    Ok output -> do { ioWrite output; 0 }
+    Err BadData -> 1
+    Err Usage -> 2

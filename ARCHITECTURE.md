@@ -12,17 +12,17 @@ Commit blocks, repository head and sequenced events in one SQLite transaction. P
 
 The path module pairs an NSID with a record key. The URI sum type distinguishes a repository, a collection and a specific record. A record target therefore carries both path components. Rendering preserves case. Canonicalisation for identity comparison still needs a separate API.
 
-## JSON boundary
+## Data model
 
-Text.Json parses data into a typed tree. The model module checks object shape, special fields, integer bounds, links and blob references before constructing a Document. A Document has passed data-model checks only. Record and Lexicon validation are separate concerns. Text.Json represents fractional spellings as F64, so extreme inputs can round before the integer test. Bound depth and input size and review numeric token handling before exposing this parser to a network.
+Text.Json parses input into a Json tree. The model module turns that tree into a `Value`: null, boolean, 64-bit integer, text, bytes, link, list or map. It checks integer bounds, links, blob references and the special `$link` and `$bytes` forms on the way in. A record is a `Value` whose top level is a map. Encoding a `Value` cannot fail. Code past this point works on `Value` and converts back to Json only to answer a request. Lexicon validation runs on the Json input before the conversion. Text.Json represents fractional spellings as F64, so extreme inputs can round before the integer test. Bound depth and input size and review numeric token handling before exposing this parser to a network.
 
 The binary reader requires a complete top-level document. It bounds-checks declared lengths before copying and rejects adjacent duplicate keys. Re-encoding must reproduce the entire input, which also rejects unsorted keys, nonadjacent duplicates and non-minimal integers. The current local limits are 64 nesting steps and 1024 entries per container. These limits are provisional. Malformed input and resource-limit errors share an Option result at present.
 
 ## Tree construction
 
-The initial tree builder sorts a complete key-to-CID map and partitions it at the maximum key height. Pivots stay at that layer. Each intervening span becomes a child exactly one level down, including intermediate nodes without pivots. Prefix compression resets at each node. The same canonical encoder and CID functions used for records serialise nodes.
+The tree builder takes a list of `TreeKey` and `Cid` pairs. It sorts the pairs and partitions them at the maximum key height. Pivots stay at that layer. Each intervening span becomes a child exactly one level down, including intermediate nodes without pivots. Prefix compression resets at each node. The same canonical encoder and CID functions used for records serialise nodes.
 
-The test interface accepts the MST key grammar used by the official fixtures. The repository write boundary must additionally parse collection and record key. A complete rebuild provides a simple reference for incremental edits.
+A `TreeKey` accepts the MST key grammar used by the official fixtures. Repository code builds one from a `RepoPath`, which has a parsed collection and record key. A complete rebuild provides a simple reference for incremental edits.
 
 ## Block storage and CAR
 
@@ -48,6 +48,10 @@ export preserves the CAR exactly. A restart verifies the file again.
 The operator supplies the public key until DID resolution is available.
 
 ## Local write path
+
+src/server.cinch routes requests and maps errors to responses.
+src/queries.cinch answers reads from a verified repository.
+src/writes.cinch and src/batch.cinch apply writes.
 
 The local entry point takes a DID and runs in a private account directory.
 OpenSSL loads the same signing key on each write. Startup derives the
@@ -124,7 +128,7 @@ the server sends OutdatedCursor and starts with a sync event containing
 the earliest available signed commit. Subscribers can fetch the current
 full CAR via sync.getRepo.
 
-A caught-up worker checks for incoming control frames with a 150 ms read
+A caught-up worker checks for incoming control frames with a 50 ms read
 timeout, then polls SQLite again. Before sending historical data it
 checks the detached ML-DSA attestation, the commit signature, the DID
 and the repository contents. A verification failure stops delivery.

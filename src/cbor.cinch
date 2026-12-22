@@ -1,85 +1,73 @@
-import model
 import content
 import data/bytes
-import data/bytes/build
-import data/json
-import data/int
-import data/nat
+import data/bytes/build (bytes-concat)
 import data/list
-import data/option
-import data/string
-import data/ordering
 import data/machine
-import text/binary
+import data/nat
+import data/ordering
+import data/string
+import model
+import relation/ord
 
-export encode-document
+export encode
 
-octet: Nat -> Bytes
-octet n = bytes-from-list [nat-rem n 256]
+octet: Nat -> InRange 0 255 Nat
+octet n = nat-rem n 256
 
-header: Nat -> Nat -> Bytes
-header base n =
-  if n < 24 then octet (base + n)
-  else if n < 256 then bytes-concat [octet (base + 24), octet n]
-  else if n < 65536 then bytes-concat [octet (base + 25), binary-u16 BigEndian (wrapping-i64-to-u16 (nat-to-i64 n))]
-  else if n < 4294967296 then bytes-concat [octet (base + 26), binary-u32 BigEndian (wrapping-i64-to-u32 (nat-to-i64 n))]
-  else if n <= 9223372036854775807 then bytes-concat [octet (base + 27), binary-u64 BigEndian (wrapping-i64-to-u64 (nat-to-i64 n))]
-  else bytes-new 0
+big-endian: Nat -> Nat -> List (InRange 0 255 Nat) -> List (InRange 0 255 Nat)
+big-endian width n rest =
+  if width == 0 then rest else big-endian (width - 1) (nat-div n 256) (Cons (octet n) rest)
 
-encode-text: String -> Bytes
-encode-text text = bytes-concat [header 96 (string-byte-length text), string-to-bytes text]
+prefixed: InRange 0 255 Nat -> Nat -> Nat -> Bytes
+prefixed first width n = bytes-from-list (Cons first (big-endian width n []))
 
-data Entry
-  | Field: String -> Bytes -> Entry
+-- | A major type, already shifted into the top three bits, and its argument
+-- in the shortest form.
+header: InRange 0 224 Nat -> Nat -> Bytes
+header major n = case n of
+  _ | n < 24 -> prefixed (major + nat-rem n 24) 0 0
+  _ | n < 256 -> prefixed (major + 24) 1 n
+  _ | n < 65536 -> prefixed (major + 25) 2 n
+  _ | n < 4294967296 -> prefixed (major + 26) 4 n
+  _ -> prefixed (major + 27) 8 n
 
-key-order: Entry -> Entry -> Ordering
-key-order left right = case left of
-  Field a _ -> case right of
-    Field b _ ->
-      let x = string-byte-length a in
-      let y = string-byte-length b in
-      if x < y then LT else if x > y then GT
-      else if a == b then EQ else if lt-i64 (string-compare a b) 0 then LT else GT
+text: String -> Bytes
+text value = bytes-concat [header 96 (string-byte-length value), string-to-bytes value]
 
-emit: Entry -> Bytes
-emit entry = case entry of
-  Field name bytes -> bytes-concat [encode-text name, bytes]
+-- Shorter keys sort first, then bytewise.
+compare-keys: forall a. (String, a) -> (String, a) -> Ordering
+compare-keys (a, _) (b, _) =
+  let
+    m = string-byte-length a
+    n = string-byte-length b
+  in if m < n || (m == n && a < b) then LT else if a == b then EQ else GT
 
-encode: Json -> Option Bytes
+integer: I64 -> Bytes
+integer n =
+  if 0 <= n then header 0 (nat-from-i64 n)
+  else header 32 (nat-from-int (-1 - int-from-i64 n))
+
+-- | Canonical DAG-CBOR.
+encode: Value -> Bytes
 encode value = case value of
-  JNull -> Some (octet 246)
-  JBool b -> Some (octet (if b then 245 else 244))
-  JStr text -> Some (encode-text text)
-  JObj "$link" (JStr text) JObjEnd -> case parse-cid text of
-    None -> None
-    Some cid -> Some (bytes-concat [bytes-from-list [216,42,88,37,0], cid-bytes cid])
-  JObj "$bytes" (JStr text) JObjEnd -> case binary text of
-    None -> None
-    Some bytes -> Some (bytes-concat [header 64 (bytes-len bytes), bytes])
-  JObj _ _ _ -> fields value Nil
-  JObjEnd -> Some (octet 160)
-  JArr _ _ -> items value Nil
-  JArrEnd -> Some (octet 128)
-  _ -> case integer value of
-    None -> None
-    Some n -> if n >= 0 then Some (header 0 (nat-from-int n))
-      else Some (header 32 (nat-from-int (0 - n - 1)))
+  Null -> bytes-from-list [246]
+  Boolean flag -> bytes-from-list [if flag then 245 else 244]
+  Integer n -> integer n
+  Text body -> text body
+  Binary bytes -> bytes-concat [header 64 (bytes-len bytes), bytes]
+  Link cid -> bytes-concat [bytes-from-list [216, 42, 88, 37, 0], cid-bytes cid]
+  Items items -> bytes-concat (header 128 (list-length items) : encode-items items)
+  Fields members ->
+    let encoded = sort-by compare-keys (encode-members members)
+    in bytes-concat (header 160 (list-length members) : concat-map (\(key, item) -> [text key, item]) encoded)
 
-items: Json -> List Bytes -> Option Bytes
-items value acc = case value of
-  JArrEnd -> Some (bytes-concat (Cons (header 128 (list-length acc)) (reverse acc)))
-  JArr x rest -> case encode x of
-    None -> None
-    Some bytes -> items rest (Cons bytes acc)
-  _ -> None
+-- Explicit recursion lets the checker see that each call gets a smaller value.
+encode-items: List Value -> List Bytes
+encode-items items = case items of
+  [] -> []
+  item : rest -> encode item : encode-items rest
 
-fields: Json -> List Entry -> Option Bytes
-fields value acc = case value of
-  JObjEnd -> Some (bytes-concat (Cons (header 160 (list-length acc)) (map emit (sort-by key-order acc))))
-  JObj key x rest -> case encode x of
-    None -> None
-    Some bytes -> fields rest (Cons (Field key bytes) acc)
-  _ -> None
-
-encode-document: Document -> Option Bytes
-encode-document doc = encode (document-json doc)
+encode-members: List (String, Value) -> List (String, Bytes)
+encode-members members = case members of
+  [] -> []
+  (key, item) : rest -> (key, encode item) : encode-members rest

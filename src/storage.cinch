@@ -1,95 +1,121 @@
+import config (read-file)
 import attestation
-import data/bytes/build (bytes-concat)
-import data/path (path-from-string)
-import effect/fs (fs-read)
-import data/result
-import decode (slice)
+import buffer
+import check
 import data/bytes
+import data/bytes/build (bytes-concat)
+import data/list
 import data/machine
 import data/nat
-import data/string
-import data/list
 import data/option
+import data/string
+import effect/clock (clock-wall-ns)
 import syntax
 
-export unpack-head, generated-key, now-seconds, authorised, load-packed, load-head, save-head, revision-now
-export clear-restored-grants
+export Snapshot (..), load-snapshot, load-packed, open-snapshot
+export SaveResult (..), create-head, replace-head, clear-restored-grants
+export authorised, now-seconds, revision-now, generated-key
+
+-- | A stored head: the signed CAR and its detached ML-DSA signature.
+-- `packed` holds the exact stored bytes, which guard the next write.
+data Snapshot = { packed: Bytes, archive: Bytes, attestation: Bytes }
+
+data SaveResult
+  | Saved
+  | Stale
+  | SaveFailed
+  deriving (Eq)
 
 foreign import ccall "pds_store" store-raw: I64 -> I64 -> I64 -> I64 -> [IO] I64
 foreign import ccall "pds_read" read-raw: I64 -> I64 -> [IO] I64
-foreign import ccall "pds_clock" micros: I64 -> [IO] I64
-foreign import ccall "pds_authorised" check-token: I64 -> I64 -> [IO] I64
+foreign import ccall "pds_authorised" authorised-raw: I64 -> I64 -> [IO] I64
+foreign import ccall "pds_clear_grants" clear-grants-raw: I64 -> I64 -> [IO] I64
 
-#[inline(never)]
-retain: Bytes -> I64 -> I64
-retain bytes result = let _ = bytes-len bytes in result
-
+-- | Whether an Authorization header carries the operator token.
 authorised: String -> [IO] Bool
-authorised text = do
-  let bytes = string-to-bytes text
-  status <- retain bytes (check-token (bytes-data bytes) (bytes-len-i64 bytes))
+authorised header = do
+  let bytes = string-to-bytes header
+  status <- hold bytes (authorised-raw (bytes-data bytes) (bytes-len-i64 bytes))
   status == 1
 
-save-head: Bytes -> Bytes -> [IO] I64
-save-head old archive = do
-  signed <- attest archive
-  case signed of
-    None -> wrapping-neg-i64 1
-    Some sig ->
-      let new = bytes-concat [sig, archive] in
-      retain old (retain new (store-raw (bytes-data old) (bytes-len-i64 old) (bytes-data new) (bytes-len-i64 new)))
+-- An empty previous value inserts a head only if none exists.
+save: Bytes -> Bytes -> [IO] SaveResult
+save previous archive = case attest archive of
+  None -> SaveFailed
+  Some sig -> do
+    let next = bytes-concat [sig, archive]
+    status <- hold previous (hold next (store-raw
+      (bytes-data previous) (bytes-len-i64 previous)
+      (bytes-data next) (bytes-len-i64 next)))
+    case status of
+      1 -> Saved
+      0 -> Stale
+      _ -> SaveFailed
 
-load-packed: I64 -> [IO] Option Bytes
-load-packed ignored = do
+-- | Store the first head. `Stale` means the account already has one.
+create-head: Bytes -> [IO] SaveResult
+create-head archive = save (bytes-new 0) archive
+
+-- | Replace a head if its stored bytes are still those the caller verified.
+replace-head: Bytes -> Bytes -> [IO] SaveResult
+replace-head previous archive = save previous archive
+
+load-packed: [IO] Option Bytes
+load-packed = do
   size <- read-raw 0 0
-  case checked-nat-from-i64 size of
-    None -> None
-    Some n -> do
-      let out = bytes-new n
-      count <- retain out (read-raw (bytes-data out) size)
-      if count == size then Some out else None
+  n <-? checked-nat-from-i64 size
+  let out = bytes-new n
+  count <- hold out (read-raw (bytes-data out) size)
+  if count == size then Some out else None
 
-load-head: I64 -> [IO] Option (Bytes, Bytes, Bytes)
-load-head ignored = case load-packed ignored of
-  None -> None
-  Some out -> unpack-head out
+-- | Split stored bytes and check the attestation.
+open-snapshot: Bytes -> [IO] Option Snapshot
+open-snapshot packed =
+  if proof-size < bytes-len packed then do
+    let attestation = slice packed 0 proof-size
+    let archive = slice packed proof-size (bytes-len packed - proof-size)
+    trusted <-? read-file "mldsa.pub"
+    _ <-? ensure (authentic trusted archive attestation)
+    Some (Snapshot { packed, archive, attestation })
+  else None
 
-unpack-head: Bytes -> [IO] Option (Bytes, Bytes, Bytes)
-unpack-head out =
-    let n = bytes-len out in
-    if n <= proof-size then None else
-    case (slice out 0 proof-size, slice out proof-size (n - proof-size)) of
-      (Some sig, Some archive) -> case fs-read (path-from-string "mldsa.pub") of
-        Err _ -> None
-        Ok trusted -> if authentic trusted archive sig then Some (out, archive, sig) else None
-      _ -> None
+load-snapshot: [IO] Option Snapshot
+load-snapshot = do
+  packed <-? load-packed
+  open-snapshot packed
+
+-- | Drop every credential if the head is still the one just verified.
+clear-restored-grants: Bytes -> [IO] Bool
+clear-restored-grants packed = do
+  status <- hold packed (clear-grants-raw (bytes-data packed) (bytes-len-i64 packed))
+  status == 1
+
+-- | The wall clock in units of the given number of nanoseconds.
+clock-in: { unit: U64 | unit /= 0 } -> [IO] Option Nat
+clock-in unit = do
+  now <- clock-wall-ns
+  signed <-? checked-u64-to-i64 (div-u64 now unit)
+  checked-nat-from-i64 signed
+
+now-seconds: [IO] Option Nat
+now-seconds = clock-in 1000000000
+
+alphabet: List Char
+alphabet = unpack "234567abcdefghijklmnopqrstuvwxyz"
 
 digits: Nat -> Nat -> List Char -> List Char
-digits n left acc =
-  if left == 0 then acc else
-  case drop (nat-rem n 32) (unpack "234567abcdefghijklmnopqrstuvwxyz") of
-    Nil -> Nil
-    Cons c _ -> digits (nat-div n 32) (left - 1) (Cons c acc)
+digits width n acc =
+  if width == 0 then acc
+  else digits (width - 1) (nat-div n 32) (append-list (take 1 (drop (nat-rem n 32) alphabet)) acc)
 
-revision-now: I64 -> [IO] Option Tid
-revision-now ignored = do
-  now <- micros 0
-  case checked-nat-from-i64 now of
-    None -> None
-    Some n -> parse-tid (pack (digits (n * 1024) 13 Nil))
+-- | A TID for the current microsecond with clock identifier zero.
+revision-now: [IO] Option Tid
+revision-now = do
+  micros <-? clock-in 1000
+  parse-tid (pack (digits 13 (micros * 1024) []))
 
-now-seconds: I64 -> [IO] Option Nat
-now-seconds ignored = case checked-nat-from-i64 (micros 0) of
-  Some n -> Some (nat-div n 1000000)
-  None -> None
-
--- The local clock leaves ten low bits free. Batch sizes are capped at 200.
+-- | A record key for one write in a batch. The local clock leaves ten low
+-- bits free and batches are capped at 200.
 generated-key: Tid -> Nat -> String
-generated-key rev index = string-concat (pack (take 11 (unpack (render-tid rev)))) (pack (digits index 2 Nil))
-
-foreign import ccall "pds_clear_grants" clear-raw: I64 -> I64 -> [IO] I64
-
-clear-restored-grants: Bytes -> [IO] Bool
-clear-restored-grants packed = case retain packed (clear-raw (bytes-data packed) (bytes-len-i64 packed)) of
-  1 -> True
-  _ -> False
+generated-key rev position =
+  pack (append-list (take 11 (unpack (render-tid rev))) (digits 2 position []))

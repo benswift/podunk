@@ -1,118 +1,154 @@
-import effect/clock (clock-monotonic-ns)
-import origin (trusted-host, browser-request)
-import replay
-import wire
-import event (cursor-notice)
-import syntax
-import signatures
 import data/bytes
 import data/bytes/build (bytes-concat)
 import data/list
-import data/string
+import data/machine
 import data/option
 import data/result
-import effect/net
+import data/string
+import data/nat
 import effect/http/server
+import effect/net
+import event
+import loopback (monotonic-deadline)
+import origin (trusted-host, browser-request)
+import replay
+import signatures (PublicKey)
+import syntax
 import text/http
+import wire
 
-import data/machine
+export serve-local, http-limits
 
-export serve-local
+foreign import ccall "pds_accept" accept-raw: I64 -> I64 -> [IO] I64
 
-foreign import ccall "pds_accept" accept-socket: I64 -> I64 -> [IO] I64
+-- | Header and body limits, without keep-alive.
+http-limits: HttpServerConfig
+http-limits = HttpServerConfig 16384 1000000 False 1
 
-notice: Socket -> Bool -> [IO] Bool
-notice sock future = case cursor-notice future of
-  None -> False
-  Some payload -> send-event sock payload
+data Accepted
+  | Client Socket
+  | Idle
+  | AcceptFailed
 
-reject: Socket -> String -> [IO] Option (Bytes, Option Nat)
-reject sock code = do
-  _ <- ignore (net-write sock (string-to-bytes (string-concat-all ["HTTP/1.1 ",code,"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"])))
+data Wait
+  | Block
+  | Poll
+
+accept: Listener -> Wait -> [IO] Accepted
+accept listener wait = do
+  sid <- accept-raw (listener-handle listener) (case wait of Block -> 1; Poll -> 0)
+  if sid > 0 then Client (Socket sid) else if sid == 0 then Idle else AcceptFailed
+
+-- | Whether this connection may become the one subscriber.
+data Slot
+  | Free
+  | Taken
+
+data Subscription = { handshake: Bytes, start: Start }
+
+reject: Socket -> String -> [IO] Option Subscription
+reject sock status = do
+  _ <- ignore (net-write sock (string-to-bytes (string-concat-all [
+    "HTTP/1.1 ", status, "\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"])))
   None
 
-#[diverges]
-dispatch-wire: Socket -> HttpHandler -> Bool -> Bytes -> HttpWireRequest -> [IO] Option (Bytes, Option Nat)
-dispatch-wire sock hdl busy buf request =
-  if req-path request /= "/xrpc/com.atproto.sync.subscribeRepos" then
-    case http-serve-bytes (HttpServerConfig 16384 1000000 False 1) buf hdl of
-      Err _ -> None
-      Ok (response, _) -> do { _ <- ignore (net-write sock response); None }
-  else if browser-request request || not (trusted-host request) then reject sock "403 Forbidden"
-  else case (upgrade request, cursor request) of
-    (Some handshake, Some start) -> if busy then reject sock "503 Service Unavailable" else Some (handshake, start)
+subscribe: Socket -> Slot -> HttpWireRequest -> [IO] Option Subscription
+subscribe sock slot request = do
+  trusted <- trusted-host request
+  if browser-request request || not trusted then reject sock "403 Forbidden"
+    else case (upgrade request, parse-start request, slot) of
+    (Some handshake, Some start, Free) -> Some (Subscription { handshake, start })
+    (Some _, Some _, Taken) -> reject sock "503 Service Unavailable"
     _ -> reject sock "400 Bad Request"
 
-#[diverges]
-receive-request: I64 -> Socket -> HttpHandler -> Bool -> Bytes -> [IO] Option (Bytes, Option Nat)
-receive-request deadline sock hdl busy pending = case net-read-deadline sock 16384 deadline of
-  Err _ -> None
-  Ok chunk -> if bytes-len chunk == 0 then None else
-    let buf = bytes-concat [pending, chunk] in
-    if bytes-len buf > 1081920 then reject sock "413 Content Too Large"
-    else case http-parse-request-limit 16384 1000000 buf of
-      Err HttpProtoIncomplete -> receive-request deadline sock hdl busy buf
-      Err _ -> reject sock "400 Bad Request"
-      Ok (request, _) -> dispatch-wire sock hdl busy buf request
+-- Ordinary requests are answered here. Only a subscription is returned.
+dispatch: Socket -> HttpHandler -> Slot -> Bytes -> HttpWireRequest -> [IO] Option Subscription
+dispatch sock hdl slot raw request =
+  if req-path request == "/xrpc/com.atproto.sync.subscribeRepos" then subscribe sock slot request
+  else do
+    (response, _) <-? result-to-option (http-serve-bytes http-limits raw hdl)
+    _ <- ignore (net-write sock response)
+    None
 
 #[diverges]
-request-once: Socket -> HttpHandler -> Bool -> [IO] Option (Bytes, Option Nat)
-request-once sock hdl busy = case (net-set-read-timeout sock 5000, net-set-write-timeout sock 5000) of
-  (Ok _, Ok _) -> do
-    now <- clock-monotonic-ns
-    receive-request (wrapping-add-i64 (wrapping-u64-to-i64 now) 5000000000) sock hdl busy (bytes-new 0)
-  _ -> None
+receive: Socket -> HttpHandler -> Slot -> I64 -> Bytes -> [IO] Option Subscription
+receive sock hdl slot deadline pending = do
+  chunk <-? result-to-option (net-read-deadline sock 16384 deadline)
+  let raw = bytes-concat [pending, chunk]
+  if bytes-len chunk == 0 then None
+    else if bytes-len raw > 1081920 then reject sock "413 Content Too Large"
+    else case http-parse-request-limit 16384 1000000 raw of
+    Err HttpProtoIncomplete -> receive sock hdl slot deadline raw
+    Err _ -> reject sock "400 Bad Request"
+    Ok (request, _) -> dispatch sock hdl slot raw request
 
-#[diverges]
+-- | Handle one request within five seconds.
+request-once: Socket -> HttpHandler -> Slot -> [IO] Option Subscription
+request-once sock hdl slot = do
+  _ <-? result-to-option (net-set-read-timeout sock 5000)
+  _ <-? result-to-option (net-set-write-timeout sock 5000)
+  deadline <- monotonic-deadline 5000000000
+  receive sock hdl slot deadline (bytes-new 0)
+
+-- | Answer a waiting connection between events. False if accepting failed.
 serve-pending: Listener -> HttpHandler -> [IO] Bool
-serve-pending listener hdl = do
-  sid <- accept-socket (listener-handle listener) 0
-  if sid == 0 then True else if sid < 0 then False else do
-    let sock = Socket sid
-    _ <- request-once sock hdl True
+serve-pending listener hdl = case accept listener Poll of
+  AcceptFailed -> False
+  Idle -> True
+  Client sock -> do
+    _ <- request-once sock hdl Taken
     _ <- ignore (net-close sock)
     True
 
+-- | Send every event after `last`, answering other requests in between.
+-- Returns when the subscriber has gone.
 #[diverges]
-follow: Listener -> HttpHandler -> Socket -> Did -> PublicKey -> Nat -> [IO] Bool
-follow listener hdl sock owner key last = case serve-pending listener hdl of
-  False -> finish sock
-  True -> case latest 0 of
-    None -> False
-    Some high ->
-      if last > high then do { _ <- notice sock True; finish sock }
-      else if last == high then do
-        live <- control sock
-        if live then follow listener hdl sock owner key last else False
-      else case earliest 0 of
-        None -> False
-        Some first ->
-          if first == 0 then False
-          else if last + 1 < first then do
-            sent <- notice sock False
-            if sent then follow listener hdl sock owner key (first - 1) else False
-          else case replay-frame owner key first (last + 1) of
-            None -> False
-            Some payload -> do
-              sent <- send-event sock payload
-              if sent then follow listener hdl sock owner key (last + 1) else False
+follow: Listener -> HttpHandler -> Socket -> Did -> PublicKey -> Nat -> [IO] Peer
+follow listener hdl sock owner key last = do
+  accepting <- serve-pending listener hdl
+  if accepting then advance listener hdl sock owner key last else finish sock
 
 #[diverges]
+advance: Listener -> HttpHandler -> Socket -> Did -> PublicKey -> Nat -> [IO] Peer
+advance listener hdl sock owner key last = case latest of
+  None -> Gone
+  Some high | last > high -> do
+    _ <- send-event sock (notice-frame FutureCursor)
+    finish sock
+  Some high | last == high -> proceed listener hdl sock owner key last (poll-control sock)
+  Some _ -> case earliest of
+    None -> Gone
+    Some 0 -> Gone
+    Some first | last + 1 < first -> proceed listener hdl sock owner key (first - 1) (send-event sock (notice-frame OutdatedCursor))
+    Some first -> case replay-frame owner key first (last + 1) of
+      Some payload -> proceed listener hdl sock owner key (last + 1) (send-event sock payload)
+      None -> Gone
+
+#[diverges]
+proceed: Listener -> HttpHandler -> Socket -> Did -> PublicKey -> Nat -> Peer -> [IO] Peer
+proceed listener hdl sock owner key last peer = case peer of
+  Connected -> follow listener hdl sock owner key last
+  Gone -> Gone
+
+stream-events: Listener -> HttpHandler -> Socket -> Did -> PublicKey -> Subscription -> [IO] Option Peer
+stream-events listener hdl sock owner key subscription = do
+  high <-? latest
+  _ <-? result-to-option (net-write sock subscription.handshake)
+  _ <-? result-to-option (net-set-read-timeout sock 50)
+  let last = case subscription.start of
+        Live -> high
+        After seq -> seq
+  Some (follow listener hdl sock owner key last)
+
+-- | Serve requests and at most one event subscriber on a single thread.
+#[diverges]
 serve-local: Listener -> HttpHandler -> Did -> PublicKey -> [IO] Int
-serve-local listener hdl owner key = do
-  sid <- accept-socket (listener-handle listener) 1
-  if sid <= 0 then 1 else do
-    let sock = Socket sid
-    _ <- case request-once sock hdl False of
-      None -> False
-      Some (handshake, start) -> case latest 0 of
-        None -> False
-        Some high -> case net-write sock handshake of
-          Err _ -> False
-          Ok _ -> case net-set-read-timeout sock 50 of
-            Err _ -> False
-            Ok _ -> case start of
-              None -> follow listener hdl sock owner key high
-              Some seq -> follow listener hdl sock owner key seq
+serve-local listener hdl owner key = case accept listener Block of
+  Client sock -> do
+    _ <- (do
+      subscription <-? request-once sock hdl Free
+      stream-events listener hdl sock owner key subscription)
     _ <- ignore (net-close sock)
     serve-local listener hdl owner key
+  Idle -> 1
+  AcceptFailed -> 1

@@ -1,105 +1,126 @@
+import check
 import content
+import json (object)
 import data/bytes
-import data/string
+import data/json
 import data/list
+import data/machine
 import data/option
 import data/result
-import data/int
-import data/machine
-import data/json
-import text/json (parse-json)
-import text/parse (ParseOutcome, Parsed, Failed)
-import text/base64/encoding (base64-decode-bytes, base64-encode-bytes, base64-raw-standard-encoding)
+import data/string
+import strings (raw-base64)
+import text/base64/encoding (base64-decode-bytes, base64-raw-standard-encoding)
 
-export Document, parse-document, integer, binary, document-json, check-document, field
+export Value (..), fields, member, record-from-json, to-json
 
-data Document
-  | Checked: Json -> Document
+-- | The AT Protocol data model. Links, bytes and integers are already
+-- validated, so encoding a value cannot fail.
+data Value
+  | Null
+  | Boolean Bool
+  | Integer I64
+  | Text String
+  | Binary Bytes
+  | Link Cid
+  | Items (List Value)
+  | Fields (List (String, Value))
 
-document-json: Document -> Json
-document-json value = case value of
-  Checked json -> json
-
-integer: Json -> Option Int
-integer value = case value of
-  JNum n -> if n >= (0 - 9223372036854775808) && n <= 9223372036854775807 then Some n else None
-  JFloat f -> case checked-f64-to-i64 f of
-    Some n -> if feq-f64 f (i64-to-f64 n) then Some (int-from-i64 n) else None
-    None -> None
+member: String -> Value -> Option Value
+member key value = case value of
+  Fields members -> lookup key members
   _ -> None
 
-binary: String -> Option Bytes
-binary text =
-  let input = string-to-bytes text in
-  let encoding = base64-raw-standard-encoding in
-  case base64-decode-bytes encoding input of
-    Err _ -> None
-    Ok bytes -> if bytes-content-eq input (base64-encode-bytes encoding bytes) then Some bytes else None
-
-field: String -> Json -> Option Json
-field key obj = case obj of
-  JObj name value rest -> if name == key then Some value else field key rest
+text-member: String -> Value -> Option String
+text-member key value = case member key value of
+  Some (Text text) -> Some text
   _ -> None
 
-blob-ok: Json -> Bool
-blob-ok obj = case field "ref" obj of
-  Some (JObj "$link" (JStr text) JObjEnd) -> case parse-cid text of
-    Some cid -> case cid-codec cid of
-      DagCbor -> False
-      Raw -> case field "mimeType" obj of
-        Some (JStr mime) -> case field "size" obj of
-          Some size -> case integer size of
-            Some n -> n >= 0
-            None -> False
-          None -> False
-        _ -> False
-    None -> False
+-- | Unpadded Base64 in its canonical spelling.
+decode-base64: String -> Option Bytes
+decode-base64 text = do
+  bytes <-? result-to-option (base64-decode-bytes base64-raw-standard-encoding (string-to-bytes text))
+  _ <-? ensure (raw-base64 bytes == text)
+  Some bytes
+
+blob-ok: Value -> Bool
+blob-ok value = case (member "ref" value, member "mimeType" value, member "size" value) of
+  (Some (Link cid), Some (Text _), Some (Integer size)) -> cid-codec cid == Raw && size >= 0
   _ -> False
 
-object-ok: Json -> Bool
-object-ok obj = case field "$type" obj of
-  None -> True
-  Some (JStr name) -> if name == "blob" then blob-ok obj else name /= ""
-  _ -> False
+-- | Build a map, enforcing the reserved `$` keys.
+fields: List (String, Value) -> Option Value
+fields members =
+  let
+    value = Fields members
+    typed = case member "$type" value of
+      None -> True
+      Some (Text "blob") -> blob-ok value
+      Some (Text name) -> name /= ""
+      Some _ -> False
+  in if typed && all (\(key, _) -> key /= "$link" && key /= "$bytes") members then Some value else None
 
-valid: Json -> Bool
-valid value = case value of
-  JNull -> True
-  JBool _ -> True
-  JStr _ -> True
-  JArrEnd -> True
-  JObjEnd -> True
-  JArr item rest -> valid item && valid rest
-  JObj key item rest ->
-    if key == "$link" then case value of
-      JObj _ (JStr text) JObjEnd -> case parse-cid text of
-        Some _ -> True
-        None -> False
-      _ -> False
-    else if key == "$bytes" then case value of
-      JObj _ (JStr text) JObjEnd -> case binary text of
-        Some _ -> True
-        None -> False
-      _ -> False
-    else object-ok value && valid item && valid-fields rest
-  _ -> case integer value of
-    Some _ -> True
-    None -> False
+from-json: Json -> Option Value
+from-json json = case json of
+  JNull -> Some Null
+  JBool flag -> Some (Boolean flag)
+  JStr text -> Some (Text text)
+  JNum n -> map-option (\i -> Integer i) (checked-int-to-i64 n)
+  JFloat f -> do
+    n <-? checked-f64-to-i64 f
+    if feq-f64 f (i64-to-f64 n) then Some (Integer n) else None
+  JObj "$link" (JStr text) JObjEnd -> map-option (\cid -> Link cid) (parse-cid text)
+  JObj "$bytes" (JStr text) JObjEnd -> map-option (\bytes -> Binary bytes) (decode-base64 text)
+  JObj _ _ _ -> members-from-json json
+  JObjEnd -> members-from-json json
+  JArr _ _ -> map-option (\items -> Items items) (items-from-json json)
+  JArrEnd -> Some (Items [])
 
-valid-fields: Json -> Bool
-valid-fields fields = case fields of
-  JObj key item rest -> key /= "$link" && key /= "$bytes" && valid item && valid-fields rest
-  JObjEnd -> True
-  _ -> False
-
-#[diverges]
-parse-document: String -> Option Document
-parse-document text = case parse-json "document" (string-to-bytes text) of
-  Failed _ -> None
-  Parsed value _ -> check-document value
-
-check-document: Json -> Option Document
-check-document value = case value of
-  JObj _ _ _ -> if valid value then Some (Checked value) else None
-  JObjEnd -> Some (Checked value)
+items-from-json: Json -> Option (List Value)
+items-from-json json = case json of
+  JArr item rest -> do
+    value <-? from-json item
+    values <-? items-from-json rest
+    Some (value : values)
+  JArrEnd -> Some []
   _ -> None
+
+members-from-json: Json -> Option Value
+members-from-json json = do
+  members <-? member-list json
+  fields members
+
+member-list: Json -> Option (List (String, Value))
+member-list json = case json of
+  JObj key item rest -> do
+    value <-? from-json item
+    values <-? member-list rest
+    Some ((key, value) : values)
+  JObjEnd -> Some []
+  _ -> None
+
+-- | Records and tree inputs are maps at the top level.
+record-from-json: Json -> Option Value
+record-from-json json = case from-json json of
+  Some (Fields members) -> Some (Fields members)
+  _ -> None
+
+to-json: Value -> Json
+to-json value = case value of
+  Null -> JNull
+  Boolean flag -> JBool flag
+  Integer n -> JNum (int-from-i64 n)
+  Text text -> JStr text
+  Binary bytes -> object [("$bytes", JStr (raw-base64 bytes))]
+  Link cid -> object [("$link", JStr (render-cid cid))]
+  Items items -> items-to-json items
+  Fields members -> members-to-json members
+
+items-to-json: List Value -> Json
+items-to-json items = case items of
+  [] -> JArrEnd
+  item : rest -> JArr (to-json item) (items-to-json rest)
+
+members-to-json: List (String, Value) -> Json
+members-to-json members = case members of
+  [] -> JObjEnd
+  (key, item) : rest -> JObj key (to-json item) (members-to-json rest)

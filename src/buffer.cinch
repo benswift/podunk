@@ -1,0 +1,22 @@
+import data/bytes
+import data/option
+
+export slice, try-slice, hold
+
+-- | Copy a range the caller has already proved to be in bounds.
+slice: (start + size <= bytes-len input) => (input: Bytes) -> (start: Nat) -> (size: Nat) -> { out: Bytes | bytes-len out == size }
+slice input start size =
+  let
+    out = bytes-new size
+    _ = bytes-copy-range out input 0 start size
+  in out
+
+-- | Copy a range computed from untrusted input.
+try-slice: Bytes -> Nat -> Nat -> Option Bytes
+try-slice input start size =
+  if start + size <= bytes-len input then Some (slice input start size) else None
+
+-- | Keep a buffer alive until a foreign call that borrowed its address returns.
+#[inline(never)]
+hold: forall a. Bytes -> a -> a
+hold buffer result = let _ = bytes-len buffer in result

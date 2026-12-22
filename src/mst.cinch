@@ -3,26 +3,26 @@ import data/nat
 
 export key-height, common-prefix
 
+-- | Leading zero bits of the key's digest, counted in pairs.
 key-height: Bytes -> Nat
 key-height key = pairs (sha256-bytes key) 0
 
 pairs: Bytes -> Nat -> Nat
 pairs digest pos =
-  if pos < bytes-len digest then
-    let byte = bytes-get digest pos in
-    if byte == 0 then 4 + pairs digest (pos + 1)
-    else if byte < 4 then 3
-    else if byte < 16 then 2
-    else if byte < 64 then 1
-    else 0
+  if pos < bytes-len digest then case bytes-get digest pos of
+    0 -> 4 + pairs digest (pos + 1)
+    byte | byte < 4 -> 3
+    byte | byte < 16 -> 2
+    byte | byte < 64 -> 1
+    _ -> 0
   else 0
 
-common-prefix: Bytes -> Bytes -> Nat
+-- | The bound on the result lets callers slice `right` without a check.
+common-prefix: Bytes -> (right: Bytes) -> { n: Nat | n <= bytes-len right }
 common-prefix left right = prefix-from left right 0
 
-prefix-from: Bytes -> Bytes -> Nat -> Nat
+prefix-from: (pos <= bytes-len right) => Bytes -> (right: Bytes) -> (pos: Nat) -> { n: Nat | n <= bytes-len right }
 prefix-from left right pos =
   if pos < bytes-len left && pos < bytes-len right then
-    if bytes-get left pos == bytes-get right pos then prefix-from left right (pos + 1)
-    else pos
+    if bytes-get left pos == bytes-get right pos then prefix-from left right (pos + 1) else pos
   else pos

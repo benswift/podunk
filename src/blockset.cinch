@@ -3,42 +3,34 @@ import data/hash-map
 import data/list
 import data/nat
 import data/option
-import data/string
 
-export BlockSet, block-set, take-block, find-block, block-names
+export BlockSet, block-set, take-block, find-block, block-cids
 
--- Blocks by rendered CID, with a count for each. An archive can repeat a
--- block, and taking one copy must leave the others visible so that callers
--- can still reject unexpected leftovers.
+-- | Blocks by CID, with a count for each. An archive can repeat a block, and
+-- taking one copy must leave the others visible so that callers can still
+-- reject unexpected leftovers.
 data BlockSet
-  | Counted: HashMap String (Block, Nat) -> BlockSet
-
-add-all: List Block -> HashMap String (Block, Nat) -> HashMap String (Block, Nat)
-add-all blocks found = case blocks of
-  Nil -> found
-  Cons block rest ->
-    let name = render-cid (block-cid block) in
-    let count = case hash-map-lookup-str name found of None -> 0; Some (_, n) -> n in
-    add-all rest (hash-map-insert-str name (block, count + 1) found)
+  | BlockSet (HashMap Cid (Block, Nat))
 
 block-set: List Block -> BlockSet
-block-set blocks = Counted (add-all blocks hash-map-empty)
+block-set blocks = BlockSet (foldl add hash-map-empty blocks)
 
-find-block: String -> BlockSet -> Option Block
-find-block name blocks = case blocks of
-  Counted found -> case hash-map-lookup-str name found of
-    None -> None
-    Some (block, _) -> Some block
+add: HashMap Cid (Block, Nat) -> Block -> HashMap Cid (Block, Nat)
+add found block =
+  let
+    cid = block-cid block
+    count = maybe 0 (\(_, n) -> n) (hash-map-lookup cid found)
+  in hash-map-insert cid (block, count + 1) found
 
-take-block: String -> BlockSet -> Option (Block, BlockSet)
-take-block name blocks = case blocks of
-  Counted found -> case hash-map-lookup-str name found of
-    None -> None
-    Some (block, count) ->
-      if count <= 1 then Some (block, Counted (hash-map-delete-str name found))
-      else Some (block, Counted (hash-map-insert-str name (block, count - 1) found))
+find-block: Cid -> BlockSet -> Option Block
+find-block cid (BlockSet found) = map-option (\(block, _) -> block) (hash-map-lookup cid found)
 
--- Each distinct CID once, in no particular order.
-block-names: BlockSet -> List String
-block-names blocks = case blocks of
-  Counted found -> hash-map-keys found
+take-block: Cid -> BlockSet -> Option (Block, BlockSet)
+take-block cid (BlockSet found) = do
+  (block, count) <-? hash-map-lookup cid found
+  let rest = if count > 1 then hash-map-insert cid (block, count - 1) found else hash-map-delete cid found
+  Some (block, BlockSet rest)
+
+-- | Each distinct CID once, in no particular order.
+block-cids: BlockSet -> List Cid
+block-cids (BlockSet found) = hash-map-keys found

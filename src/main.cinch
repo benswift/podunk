@@ -1,135 +1,190 @@
-import diff (changes, operations)
-import data/json
-import edits
-import language
-import formats
-import restore
 import car
-import tree
-import mst
-import text/show (nat-to-string)
-import decode
-import text/json (print-json)
-import cbor
-import model
+import cbor (encode)
 import content
-import text/base64 (base64-decode, base64-encode)
-import path
-import syntax
-import data/string
+import data/bytes
+import data/json
 import data/list
 import data/option
 import data/result
+import data/string
+import decode (decode)
+import diff (changes, operations)
+import edits
 import effect/process
+import formats
+import json (object, strings, field, parse)
+import language
+import model
+import mst
+import category/traversable
+import path
+import restore
+import syntax
+import text/base64 (base64-decode, base64-encode)
+import text/json (print-json)
+import text/show (nat-to-string)
+import tree
 
-proof-keys: Json -> List String -> Option (List String)
-proof-keys items acc = case items of
-  JArrEnd -> Some acc
-  JArr (JStr key) rest -> proof-keys rest (Cons key acc)
+-- Command-line driver for the offline conformance and differential tests.
+
+answer: forall a. (a -> String) -> Option a -> Option String
+answer render parsed = Some (maybe "invalid" (\value -> string-concat "valid:" (render value)) parsed)
+
+or-invalid: Option String -> Option String
+or-invalid output = Some (from-option "invalid" output)
+
+parse-value: String -> Option Value
+parse-value text = do
+  json <-? parse (string-to-bytes text)
+  record-from-json json
+
+input-bytes: String -> Option Bytes
+input-bytes text = result-to-option (base64-decode text)
+
+-- | An object of record CIDs, with keys read by the given parser.
+entries: forall k. (String -> Option k) -> Json -> Option (List (k, Cid))
+entries parse-name json = case json of
+  JObj name (JStr text) rest -> do
+    key <-? parse-name name
+    cid <-? parse-cid text
+    others <-? entries parse-name rest
+    Some ((key, cid) : others)
+  JObjEnd -> Some []
   _ -> None
 
-answer: forall a. (a -> String) -> Option a -> String
-answer render parsed = case parsed of
-  Some value -> string-concat "valid:" (render value)
-  None -> "invalid"
+tree-input: String -> Option (List (TreeKey, Cid))
+tree-input text = do
+  json <-? parse (string-to-bytes text)
+  entries tree-key json
+
+print-index: List (TreeKey, Cid) -> String
+print-index index = print-json (object (map (\(key, cid) -> (render-tree-key key, JStr (render-cid cid))) index))
 
 block-id: Codec -> String -> Option String
-block-id codec text = case base64-decode text of
-  Err _ -> None
-  Ok block -> case identify codec block of
-    Some cid -> Some (render-cid cid)
-    None -> None
+block-id codec text = map-option (\payload -> render-cid (identify codec payload)) (input-bytes text)
 
-#[diverges]
+diff-operations: String -> Option String
+diff-operations text = do
+  json <-? parse (string-to-bytes text)
+  before <-? field "before" json
+  after <-? field "after" json
+  old <-? entries parse-path before
+  new <-? entries parse-path after
+  Some (print-json (to-json (operations (changes old new))))
+
+string-items: Json -> Option (List String)
+string-items json = case json of
+  JArr (JStr text) rest -> map-option (\others -> text : others) (string-items rest)
+  JArrEnd -> Some []
+  _ -> None
+
+proof-car: String -> Option String
+proof-car text = do
+  json <-? parse (string-to-bytes text)
+  index <-? field "index" json
+  names <-? field "keys" json
+  items <-? entries tree-key index
+  listed <-? string-items names
+  keys <-? traverse tree-key listed
+  (root, children) <-? covering-proof items keys
+  Some (base64-encode (write-car root children))
+
+restored: String -> Option String
+restored text = do
+  bytes <-? input-bytes text
+  (root, blocks) <-? read-car bytes
+  index <-? restore-tree root blocks
+  Some (print-index index)
+
+car-root: String -> Option String
+car-root text = do
+  bytes <-? input-bytes text
+  (root, _) <-? read-car bytes
+  Some (render-cid root)
+
+parse-edit: Json -> Option Edit
+parse-edit json = case json of
+  JArr (JStr "delete") (JArr (JStr name) JArrEnd) -> map-option (\path -> Remove path) (parse-path name)
+  JArr (JStr action) (JArr (JStr name) (JArr (JStr text) JArrEnd)) -> do
+    path <-? parse-path name
+    cid <-? parse-cid text
+    case action of
+      "add" -> Some (Insert path cid)
+      "update" -> Some (Replace path cid)
+      _ -> None
+  _ -> None
+
+-- | The tree root after each edit, starting from an empty repository.
+roots: Index -> Json -> Option (List String)
+roots index items = case items of
+  JArrEnd -> Some []
+  JArr item rest -> do
+    edit <-? parse-edit item
+    next <-? apply-edit edit index
+    root <-? tree-root (map (\(path, cid) -> (record-key path, cid)) next)
+    others <-? roots next rest
+    Some (render-cid root : others)
+  _ -> None
+
+history: String -> Option String
+history text = do
+  json <-? parse (string-to-bytes text)
+  items <-? field "edits" json
+  found <-? roots [] items
+  Some (print-json (strings found))
+
+-- | The outer Option is None for a usage error.
 validate: String -> String -> Option String
-validate kind text =
-  if kind == "recordkey" then Some (answer render-key (parse-key text))
-  else if kind == "tid" then Some (answer render-tid (parse-tid text))
-  else if kind == "uri" then Some (answer render-absolute (parse-absolute text))
-  else if kind == "cid" then Some (answer render-candidate (parse-candidate text))
-  else if kind == "language" then Some (answer render-language (parse-language text))
-  else if kind == "datetime" then Some (answer render-datetime (parse-datetime text))
-  else if kind == "did" then Some (answer render-did (parse-did text))
-  else if kind == "handle" then Some (answer render-handle (parse-handle text))
-  else if kind == "nsid" then Some (answer render-nsid (parse-nsid text))
-  else if kind == "aturi" then Some (answer render-uri (parse-uri text))
-  else if kind == "path" then Some (answer render-path (parse-path text))
-  else if kind == "decode" then case base64-decode text of
-    Err _ -> Some "invalid"
-    Ok bytes -> case decode-document bytes of
-      None -> Some "invalid"
-      Some doc -> Some (print-json (document-json doc))
-  else if kind == "cbor" then case parse-document text of
-    Some doc -> case encode-document doc of
-      Some bytes -> Some (base64-encode bytes)
-      None -> None
-    None -> None
-  else if kind == "height" then Some (nat-to-string (key-height (string-to-bytes text)))
-  else if kind == "diff" then case parse-document text of
-    Some input -> case (field "before" (document-json input), field "after" (document-json input)) of
-      (Some old, Some new) -> case (check-document old, check-document new) of
-        (Some before, Some after) -> case changes before after of
-          Some items -> Some (print-json (operations items))
-          None -> Some "invalid"
-        _ -> Some "invalid"
-      _ -> Some "invalid"
-    None -> Some "invalid"
-  else if kind == "proof" then case parse-document text of
-    None -> Some "invalid"
-    Some input -> case (field "index" (document-json input), field "keys" (document-json input)) of
-      (Some index, Some keys) -> case (check-document index, proof-keys keys Nil) of
-        (Some doc, Some paths) -> case covering-proof doc paths of
-          Some (root, children) -> case write-car root children of
-            Some bytes -> Some (base64-encode bytes)
-            None -> Some "invalid"
-          None -> Some "invalid"
-        _ -> Some "invalid"
-      _ -> Some "invalid"
-  else if kind == "tree-car" then case parse-document text of
-    Some doc -> case tree-blocks doc of
-      Some (root, children) -> case write-car root children of
-        Some bytes -> Some (base64-encode bytes)
-        None -> None
-      None -> None
-    None -> None
-  else if kind == "restore" then case base64-decode text of
-    Err _ -> Some "invalid"
-    Ok bytes -> case read-car bytes of
-      None -> Some "invalid"
-      Some (cid, blocks) -> case restore-tree cid blocks of
-        Some doc -> Some (print-json (document-json doc))
-        None -> Some "invalid"
-  else if kind == "car-root" then case base64-decode text of
-    Err _ -> Some "invalid"
-    Ok bytes -> case read-car bytes of
-      None -> Some "invalid"
-      Some (cid, _) -> Some (render-cid cid)
-  else if kind == "history" then case parse-document text of
-    None -> Some "invalid"
-    Some doc -> case history doc of
-      None -> Some "invalid"
-      Some roots -> Some (print-json roots)
-  else if kind == "root" then case parse-document text of
-    Some doc -> case tree-root doc of
-      Some cid -> Some (render-cid cid)
-      None -> None
-    None -> None
-  else if kind == "model" then case parse-document text of
-    Some _ -> Some "valid"
-    None -> Some "invalid"
-  else if kind == "link" then Some (answer render-cid (parse-cid text))
-  else if kind == "raw-id" then block-id Raw text
-  else if kind == "cbor-id" then block-id DagCbor text
-  else if kind == "atidentifier" then Some (answer render-identifier (parse-identifier text))
-  else None
+validate kind text = case kind of
+  "recordkey" -> answer render-key (parse-key text)
+  "tid" -> answer render-tid (parse-tid text)
+  "uri" -> answer render-absolute (parse-absolute text)
+  "cid" -> answer render-candidate (parse-candidate text)
+  "language" -> answer render-language (parse-language text)
+  "datetime" -> answer render-datetime (parse-datetime text)
+  "did" -> answer render-did (parse-did text)
+  "handle" -> answer render-handle (parse-handle text)
+  "nsid" -> answer render-nsid (parse-nsid text)
+  "aturi" -> answer render-uri (parse-uri text)
+  "path" -> answer render-path (parse-path text)
+  "atidentifier" -> answer render-identifier (parse-identifier text)
+  "link" -> answer render-cid (parse-cid text)
+  "model" -> or-invalid (map-option (\_ -> "valid") (parse-value text))
+  "decode" -> or-invalid (do
+    bytes <-? input-bytes text
+    value <-? decode bytes
+    Some (print-json (to-json value)))
+  "diff" -> or-invalid (diff-operations text)
+  "proof" -> or-invalid (proof-car text)
+  "restore" -> or-invalid (restored text)
+  "car-root" -> or-invalid (car-root text)
+  "history" -> or-invalid (history text)
+  "cbor" -> map-option (\value -> base64-encode (encode value)) (parse-value text)
+  "height" -> Some (nat-to-string (key-height (string-to-bytes text)))
+  "tree-car" -> do
+    index <-? tree-input text
+    (root, children) <-? tree-blocks index
+    Some (base64-encode (write-car root children))
+  "root" -> do
+    index <-? tree-input text
+    map-option render-cid (tree-root index)
+  "raw-id" -> block-id Raw text
+  "cbor-id" -> block-id DagCbor text
+  _ -> None
 
-#[diverges]
+prefix-length: String -> String -> Option String
+prefix-length left right = do
+  a <-? input-bytes left
+  b <-? input-bytes right
+  Some (nat-to-string (unrefine (common-prefix a b)))
+
 main: [IO] Int
-main = case process-args of
-  Ok (Cons kind (Cons a (Cons b Nil))) -> if kind == "prefix" then (case (base64-decode a, base64-decode b) of
-    (Ok left, Ok right) -> do { ioWrite (string-to-bytes (nat-to-string (common-prefix left right))); 0 }
-    _ -> 2) else 2
-  Ok (Cons kind (Cons text Nil)) -> case validate kind text of
-    Some output -> do { ioWrite (string-to-bytes output); 0 }
+main = do
+  args <- process-args
+  let output = case args of
+        Ok ["prefix", left, right] -> prefix-length left right
+        Ok [kind, text] -> validate kind text
+        _ -> None
+  case output of
+    Some text -> do { ioWrite (string-to-bytes text); 0 }
     None -> 2
-  other -> 2

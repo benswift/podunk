@@ -1,21 +1,32 @@
+import buffer
 import data/bytes
-import data/string
-import data/list
-import data/option
-import data/nat
 import data/machine
-import decode (slice)
+import data/nat
+import data/option
+import data/string
 
-export Ticket (..), issue-ticket, lookup-ticket, consume-ticket, consume-grant, TicketRead (..), inspect-ticket
+export Ticket (..), issue, Lookup (..), inspect, consume, consume-pair
 
+-- | Single-use and expiring OAuth state, stored by hashed name.
 data Ticket
-  | Challenge: Ticket
-  | Replay: Ticket
-  | Request: Ticket
-  | Consent: Ticket
-  | Code: Ticket
-  | Access: Ticket
-  | Refresh: Ticket
+  | Challenge
+  | Replay
+  | Request
+  | Consent
+  | Code
+  | Access
+  | Refresh
+
+data Lookup
+  | Found String
+  | Missing
+  | Unavailable
+
+data Operation
+  | Read
+  | Take
+  | Insert
+  | TakePair
 
 prefix: Ticket -> String
 prefix kind = case kind of
@@ -27,55 +38,57 @@ prefix kind = case kind of
   Access -> "access-v2:"
   Refresh -> "refresh-v2:"
 
+operation-code: Operation -> I64
+operation-code operation = case operation of
+  Read -> 0
+  Take -> 1
+  Insert -> 2
+  TakePair -> 3
+
 foreign import ccall "pds_ticket" ticket-raw: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
 
-#[inline(never)]
-retain: Bytes -> Bytes -> I64 -> I64
-retain key buf result = let _ = bytes-len key + bytes-len buf in result
+run: Operation -> Ticket -> String -> Bytes -> Nat -> Nat -> [IO] Option Nat
+run operation kind name buffer now ttl = do
+  let key = sha256-bytes (string-to-bytes (string-concat (prefix kind) name))
+  stamp <-? checked-nat-to-i64 now
+  expiry <-? checked-nat-to-i64 (now + ttl)
+  status <- hold key (hold buffer (ticket-raw (operation-code operation)
+    (bytes-data key) (bytes-len-i64 key)
+    (bytes-data buffer) (bytes-len-i64 buffer)
+    stamp expiry))
+  checked-nat-from-i64 status
 
-ticket: I64 -> Ticket -> String -> Bytes -> Nat -> Nat -> [IO] I64
-ticket op kind name buf now ttl =
-  let key = sha256-bytes (string-to-bytes (string-concat (prefix kind) name)) in
-  case (checked-nat-to-i64 now, checked-nat-to-i64 (now + ttl)) of
-    (Some stamp, Some expiry) -> retain key buf (ticket-raw op (bytes-data key) (bytes-len-i64 key) (bytes-data buf) (bytes-len-i64 buf) stamp expiry)
-    _ -> wrapping-neg-i64 1
-
-issue-ticket: Ticket -> String -> String -> Nat -> Nat -> [IO] Bool
-issue-ticket kind name value now ttl = case ticket 2 kind name (string-to-bytes value) now ttl of
-  1 -> True
+-- | Store a value for `ttl` seconds. False if the name exists.
+issue: Ticket -> String -> String -> Nat -> Nat -> [IO] Bool
+issue kind name value now ttl = case run Insert kind name (string-to-bytes value) now ttl of
+  Some 1 -> True
   _ -> False
 
-data TicketRead
-  | Unavailable: TicketRead
-  | Missing: TicketRead
-  | Found: String -> TicketRead
-
-read-ticket: I64 -> Ticket -> String -> Nat -> [IO] TicketRead
-read-ticket op kind name now =
-  let buf = bytes-new 4096 in
-  case checked-nat-from-i64 (ticket op kind name buf now 0) of
+read-with: Operation -> Ticket -> String -> Nat -> [IO] Lookup
+read-with operation kind name now = do
+  let buffer = bytes-new 4096
+  size <- run operation kind name buffer now 0
+  case size of
     None -> Unavailable
-    Some n -> if n == 0 then Missing else case slice buf 0 n of
+    Some 0 -> Missing
+    Some n -> case try-slice buffer 0 n of
       None -> Unavailable
-      Some bytes -> case string-from-bytes bytes of
-        None -> Unavailable
-        Some value -> Found value
+      Some bytes -> maybe Unavailable (\value -> Found value) (string-from-bytes bytes)
 
-inspect-ticket: Ticket -> String -> Nat -> [IO] TicketRead
-inspect-ticket kind name now = read-ticket 0 kind name now
+inspect: Ticket -> String -> Nat -> [IO] Lookup
+inspect kind name now = read-with Read kind name now
 
-value-of: TicketRead -> Option String
-value-of result = case result of Found value -> Some value; _ -> None
+-- | Read and delete in one statement.
+consume: Ticket -> String -> Nat -> [IO] Option String
+consume kind name now = case read-with Take kind name now of
+  Found value -> Some value
+  Missing -> None
+  Unavailable -> None
 
-lookup-ticket: Ticket -> String -> Nat -> [IO] Option String
-lookup-ticket kind name now = value-of (inspect-ticket kind name now)
-
-consume-ticket: Ticket -> String -> Nat -> [IO] Option String
-consume-ticket kind name now = value-of (read-ticket 1 kind name now)
-
--- Both members share the exact grant, including a unique access reference.
-consume-grant: Ticket -> String -> String -> Nat -> [IO] Bool
-consume-grant kind name value now = case ticket 3 kind name (string-to-bytes value) now 0 of
-  1 -> True
-  2 -> True
+-- | Delete an access and refresh pair, which share the exact grant,
+-- including a unique access reference.
+consume-pair: Ticket -> String -> String -> Nat -> [IO] Bool
+consume-pair kind name value now = case run TakePair kind name (string-to-bytes value) now 0 of
+  Some 1 -> True
+  Some 2 -> True
   _ -> False

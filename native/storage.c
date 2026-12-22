@@ -100,13 +100,6 @@ int64_t pds_read(uintptr_t out, int64_t capacity) {
     return result;
 }
 
-int64_t pds_clock(int64_t unused) {
-    (void)unused;
-    struct timespec t;
-    if (clock_gettime(CLOCK_REALTIME, &t)) return -1;
-    return (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000;
-}
-
 int64_t pds_authorised(uintptr_t data, int64_t n) {
     if (n != 71 || memcmp((void *)data, "Bearer ", 7)) return 0;
     FILE *f = fopen("access.token", "r");

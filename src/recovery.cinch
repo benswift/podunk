@@ -1,46 +1,47 @@
+import config (read-file)
 import attestation (public-bytes, authentic)
-import blobs (blobs-valid)
-import content (Cid, render-cid)
+import blobs
+import check
+import content
 import data/bytes
-import data/json
+import data/list
 import data/option
 import data/path (path-from-string)
 import data/result
 import data/string
-import effect/fs (fs-read, fs-metadata)
-import model (field)
+import effect/fs (fs-metadata, fs-read)
 import repository
+import repository as repo
 import signatures (local-public)
 import signer (sign-local)
-import storage (load-head, clear-restored-grants)
-import syntax (Did)
+import storage
+import syntax
 
-export recover-account
+export RecoveryError (..), recover-account
 
--- Do not call startup here. A missing backup must never create a new head.
-verify-backup: Did -> Cid -> Bytes -> Bytes -> [IO] Int
-verify-backup owner expected pinned packedKey =
-  case public-bytes packedKey of
-    None -> 4
-    Some pub -> if not (bytes-content-eq pub pinned) then 4 else
-      case load-head 0 of
-        None -> 4
-        Some (packed, archive, sig) -> if not (authentic pinned archive sig) then 4 else
-          (case sign-local (string-to-bytes "cinch-pds/offline-recovery-v1") of
-            None -> 4
-            Some (raw, _) -> case local-public raw of
-              None -> 4
-              Some key -> case verify-repo owner key archive of
-                None -> 4
-                Some repo -> case (field "cid" (repo-head repo), field "records" (repo-json repo)) of
-                  (Some (JStr cid), Some records) ->
-                    if cid /= render-cid expected then 4
-                    else if not (blobs-valid records) then 8
-                    else if clear-restored-grants packed then 0 else 5
-                  _ -> 4)
+data RecoveryError
+  | BackupMissing
+  | BackupInvalid
+  | GrantsNotCleared
+  | BlobMissing
 
-recover-account: Did -> Cid -> String -> [IO] Int
-recover-account owner expected pin =
-  case (fs-metadata (path-from-string "repo.sqlite"), fs-read (path-from-string pin), fs-read (path-from-string "mldsa.seed")) of
-    (Ok _, Ok pinned, Ok seed) -> verify-backup owner expected pinned seed
-    _ -> 3
+-- | Check a restored account against an independent pin and head, then drop
+-- its old credentials. This never calls `startup`: a missing backup must
+-- not create a new head.
+recover-account: Did -> Cid -> String -> [IO] Result RecoveryError Unit
+recover-account owner expected pin = do
+  _ <-? map-err (\_ -> BackupMissing) (fs-metadata (path-from-string "repo.sqlite"))
+  pinned <-? map-err (\_ -> BackupMissing) (fs-read (path-from-string pin))
+  seed <-? option-to-result BackupMissing (read-file "mldsa.seed")
+  public <-? option-to-result BackupInvalid (public-bytes seed)
+  _ <-? expect (bytes-content-eq public pinned) BackupInvalid
+  snapshot <-? option-to-result BackupInvalid load-snapshot
+  _ <-? expect (authentic pinned snapshot.archive snapshot.attestation) BackupInvalid
+  signed <-? option-to-result BackupInvalid (sign-local (string-to-bytes "cinch-pds/offline-recovery-v1"))
+  key <-? option-to-result BackupInvalid (local-public signed.public)
+  source <-? option-to-result BackupInvalid (verify-repo owner key snapshot.archive)
+  _ <-? expect (repo/head-cid source == expected) BackupInvalid
+  stored <- blobs-valid (concat-map (\item -> blobs-in item.value) (repo/records source))
+  _ <-? expect stored BlobMissing
+  cleared <- clear-restored-grants snapshot.packed
+  expect cleared GrantsNotCleared

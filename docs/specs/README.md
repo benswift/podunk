@@ -12,7 +12,7 @@ NSID valid line 4 has a 283-character authority. The specification caps it at 25
 
 [Data model CID profile](https://atproto.com/specs/data-model#link-and-cid-formats) uses CIDv1, SHA-256 and raw or DAG-CBOR. tools/test_content.py compares hashes of supplied CBOR bytes with data-model/data-model-fixtures.json and generated binary inputs with Python hashlib. The syntax/cid_* fixtures include general multibase strings and other codecs. The narrower AT link parser cannot establish general syntax conformance.
 
-The data-model-valid and data-model-invalid arrays exercise JSON input validation through Text.Json and the opaque Document constructor. These cases cover numeric forms, nested lists, typed objects, links, binary fields and blobs. Duplicate keys and extreme number spellings need direct string tests because a Python JSON round trip can alter them.
+The data-model-valid and data-model-invalid arrays exercise JSON input validation through Text.Json and the conversion to `Value` in src/model.cinch. The top level must be a map, so a bare link or bytes object is rejected. These cases cover numeric forms, nested lists, typed objects, links, binary fields and blobs. Duplicate keys and extreme number spellings need direct string tests because a Python JSON round trip can alter them.
 
 For data-model-fixtures.json the harness encodes each JSON document, compares the decoded bytes against cbor_base64 and compares its derived CID. Generated comparisons also call the published @atproto/lex-cbor 0.1.13 encode and cidForLex functions with permuted object keys. These are separate from the official case counts.
 

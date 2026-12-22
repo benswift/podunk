@@ -1,59 +1,81 @@
-import storage (unpack-head)
-import event
-import repository
-import signatures
-import syntax
-import formats
-import decode (slice)
+import account
+import buffer
+import check
 import data/bytes
-import data/string
-import data/option
-import data/nat
 import data/machine
+import data/nat
+import data/option
+import data/string
+import event
+import formats
+import repository
+import signatures (PublicKey)
+import storage
+import syntax
 
 export latest, earliest, replay-frame
 
-foreign import ccall "pds_event_kind" event-kind: I64 -> [IO] I64
-foreign import ccall "pds_bound" bound: I64 -> [IO] I64
-foreign import ccall "pds_history" history-row: I64 -> I64 -> I64 -> [IO] I64
+foreign import ccall "pds_event_kind" event-kind-raw: I64 -> [IO] I64
+foreign import ccall "pds_bound" bound-raw: I64 -> [IO] I64
+foreign import ccall "pds_history" history-raw: I64 -> I64 -> I64 -> [IO] I64
 
-latest: I64 -> [IO] Option Nat
-latest ignored = checked-nat-from-i64 (bound 1)
+-- | What a history row records.
+data EventKind
+  | CommitEvent
+  | AccountEvent Status
 
-earliest: I64 -> [IO] Option Nat
-earliest ignored = checked-nat-from-i64 (bound 0)
+-- | The last retained sequence number.
+latest: [IO] Option Nat
+latest = do
+  seq <- bound-raw 1
+  checked-nat-from-i64 seq
 
-#[inline(never)]
-keep: Bytes -> I64 -> I64
-keep buffer value = let _ = bytes-len buffer in value
+-- | The first retained sequence number, or zero if there is none.
+earliest: [IO] Option Nat
+earliest = do
+  seq <- bound-raw 0
+  checked-nat-from-i64 seq
 
-load-revision: Did -> PublicKey -> Nat -> [IO] Option (Datetime, VerifiedRepo, Bytes)
-load-revision owner key seq = if seq > 9223372036854775807 then None else do
-  let number = nat-to-i64 seq
-  size <- history-row number 0 0
-  case checked-nat-from-i64 size of
-    None -> None
-    Some n -> if n <= 24 then None else do
-      let raw = bytes-new n
-      read <- keep raw (history-row number (bytes-data raw) size)
-      if read /= size then None else case (slice raw 0 24, slice raw 24 (n - 24)) of
-        (Some stamp, Some packed) -> case (string-from-bytes stamp, unpack-head packed) of
-          (Some text, Some (_, archive, _)) -> case (parse-datetime text, verify-repo owner key archive) of
-            (Some time, Some repo) -> Some (time, repo, archive)
-            _ -> None
-          _ -> None
-        _ -> None
+event-kind: I64 -> [IO] Option EventKind
+event-kind seq = case event-kind-raw seq of
+  0 -> Some CommitEvent
+  1 -> Some (AccountEvent Deactivated)
+  2 -> Some (AccountEvent Active)
+  _ -> None
 
+data Revision = { time: Datetime, repo: VerifiedRepo, archive: Bytes }
+
+-- A row is a 24-byte timestamp followed by the packed snapshot.
+load-revision: Did -> PublicKey -> I64 -> [IO] Option Revision
+load-revision owner key seq = do
+  size <- history-raw seq 0 0
+  n <-? checked-nat-from-i64 size
+  let raw = bytes-new n
+  count <- hold raw (history-raw seq (bytes-data raw) size)
+  _ <-? ensure (count == size)
+  stamp <-? try-slice raw 0 24
+  packed <-? if 24 < n then try-slice raw 24 (n - 24) else None
+  text <-? string-from-bytes stamp
+  time <-? parse-datetime text
+  snapshot <-? open-snapshot packed
+  repo <-? verify-repo owner key snapshot.archive
+  Some (Revision { time, repo, archive = snapshot.archive })
+
+-- | Rebuild the message for one sequence number. The first retained row has
+-- no predecessor to compare with, so it becomes a sync event.
 replay-frame: Did -> PublicKey -> Nat -> Nat -> [IO] Option Bytes
-replay-frame owner key first seq = if seq > 9223372036854775807 then None else case load-revision owner key seq of
-  None -> None
-  Some (time, after, archive) -> do
-    kind <- event-kind (nat-to-i64 seq)
-    if kind < 0 then None
-      else if kind > 0 then account-frame (nat-to-int seq) time owner (kind == 2)
-      else if seq == first then sync-frame (nat-to-int seq) time after archive
-      else if seq < first || seq == 0 then None else case load-revision owner key (seq - 1) of
-        None -> None
-        Some (_, before, _) -> case commit-frame (nat-to-int seq) time before after archive of
-          Some bytes -> Some bytes
-          None -> sync-frame (nat-to-int seq) time after archive
+replay-frame owner key first position = do
+  _ <-? ensure (position > 0)
+  seq <-? checked-nat-to-i64 position
+  after <-? load-revision owner key seq
+  kind <-? event-kind seq
+  case kind of
+    AccountEvent status -> Some (account-frame seq after.time owner (status == Active))
+    CommitEvent ->
+      if position == first then sync-frame seq after.time after.repo after.archive
+      else if position < first then None
+      else do
+        before <-? load-revision owner key (wrapping-sub-i64 seq 1)
+        case commit-frame seq after.time before.repo after.repo after.archive of
+          Some frame -> Some frame
+          None -> sync-frame seq after.time after.repo after.archive

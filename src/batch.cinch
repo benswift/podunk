@@ -1,63 +1,109 @@
 import catalog
-import lexicon (record-ok)
-import text/json (parse-json)
-import text/parse (ParseOutcome, Parsed, Failed)
-import data/bytes
-import model
-import syntax
-import path
-import data/string
+import check
 import data/json
-import data/option
 import data/list
 import data/nat
+import data/option
+import data/string
+import json (field, text-field, parse)
+import lexicon (record-ok)
+import model
+import path
 import storage (generated-key)
+import syntax
 
-export apply-batch, drop-record, allowed-record
+export Operation (..), Validation (..), parse-validation, single-write, batch-writes, Write (..), apply-writes
 
-drop-record: String -> Json -> Json
-drop-record name records = case records of
-  JObj k value rest -> if name == k then rest else JObj k value (drop-record name rest)
-  _ -> JObjEnd
+data Operation
+  | Create
+  | Put
+  | Delete
+  deriving (Eq)
 
-#[diverges]
-apply-one: Option Json -> String -> String -> String -> String -> Json -> Json -> [IO] Option Json
-apply-one validation rkey action name collection item records =
-  let present = case field name records of Some _ -> True; None -> False in
-  let remaining = drop-record name records in
-  if action == "com.atproto.repo.applyWrites#delete" then Some remaining
-  else if action == "com.atproto.repo.applyWrites#create" && present then None
-  else if action /= "com.atproto.repo.applyWrites#create" && action /= "com.atproto.repo.applyWrites#update" then None
-  else case field "value" item of
-    None -> None
-    Some record -> case field "$type" record of
-      Some (JStr tag) -> if tag == collection && allowed-record validation collection rkey record then Some (JObj name record remaining) else None
-      _ -> None
+-- | The lexicon checks a client asked for.
+data Validation
+  | Skip
+  | KnownOnly
+  | Required
 
-#[diverges]
-apply-batch: Option Json -> Tid -> Json -> Json -> List String -> Nat -> [IO] Option Json
-apply-batch validation rev items records seen count = case items of
-  JArrEnd -> Some records
-  JArr item rest -> if count >= 200 then None else case (field "$type" item, field "collection" item) of
-    (Some (JStr action), Some (JStr collection)) ->
-      let generated = generated-key rev count in
-      let rkey = case field "rkey" item of Some (JStr key) -> key; None -> if action == "com.atproto.repo.applyWrites#create" then generated else ""; _ -> "" in
-      case parse-path (string-concat-all [collection, "/", rkey]) of
-        None -> None
-        Some path ->
-          let name = render-path path in
-          if elem name seen then None else case apply-one validation rkey action name collection item records of
-            None -> None
-            Some next -> apply-batch validation rev rest next (Cons name seen) (count + 1)
-    _ -> None
+data Write = { operation: Operation, path: RepoPath, record: Option Json }
+
+parse-validation: Json -> Option Validation
+parse-validation input = case field "validate" input of
+  None -> Some KnownOnly
+  Some (JBool True) -> Some Required
+  Some (JBool False) -> Some Skip
+  Some _ -> None
+
+-- A create may omit its key, which then comes from the revision.
+parse-write: Operation -> Tid -> Nat -> String -> Json -> Option Write
+parse-write operation rev position record-field item = do
+  collection <-? text-field "collection" item
+  key <-? case field "rkey" item of
+    Some (JStr key) -> Some key
+    None -> if operation == Create then Some (generated-key rev position) else None
+    Some _ -> None
+  path <-? parse-path (string-concat-all [collection, "/", key])
+  Some (Write { operation, path, record = field record-field item })
+
+single-write: Operation -> Tid -> Json -> Option Write
+single-write operation rev input = parse-write operation rev 0 "record" input
+
+parse-operation: String -> Option Operation
+parse-operation name = case name of
+  "com.atproto.repo.applyWrites#create" -> Some Create
+  "com.atproto.repo.applyWrites#update" -> Some Put
+  "com.atproto.repo.applyWrites#delete" -> Some Delete
   _ -> None
 
-#[diverges]
-allowed-record: Option Json -> String -> String -> Json -> [IO] Bool
-allowed-record validation collection rkey record = case validation of
-  Some (JBool False) -> True
-  _ -> case parse-json "catalog" (string-to-bytes catalog-text) of
-    Failed _ -> False
-    Parsed schemas _ -> case field collection schemas of
-      None -> case validation of None -> True; _ -> False
-      Some _ -> record-ok schemas rkey record
+-- | Up to 200 writes to distinct paths.
+batch-writes: Tid -> Json -> Option (List Write)
+batch-writes rev items = parse-items rev 0 [] items
+
+parse-items: Tid -> Nat -> List RepoPath -> Json -> Option (List Write)
+parse-items rev position seen items = case items of
+  JArrEnd -> Some []
+  JArr item rest -> do
+    _ <-? ensure (position < 200)
+    name <-? text-field "$type" item
+    operation <-? parse-operation name
+    write <-? parse-write operation rev position "value" item
+    _ <-? ensure (not-elem write.path seen)
+    writes <-? parse-items rev (position + 1) (write.path : seen) rest
+    Some (write : writes)
+  _ -> None
+
+record-allowed: Validation -> RepoPath -> Json -> [IO] Bool
+record-allowed validation path record = case validation of
+  Skip -> True
+  KnownOnly -> schema-allows True path record
+  Required -> schema-allows False path record
+
+schema-allows: Bool -> RepoPath -> Json -> [IO] Bool
+schema-allows unknown path record = case parse (string-to-bytes catalog-text) of
+  None -> False
+  Some schemas ->
+    if is-none (field (render-nsid (path-collection path)) schemas) then unknown
+    else record-ok schemas (render-key (path-key path)) record
+
+apply-write: Validation -> List (RepoPath, Value) -> Write -> [IO] Option (List (RepoPath, Value))
+apply-write validation records write = do
+  let rest = filter (\(path, _) -> path /= write.path) records
+  let present = is-some (lookup write.path records)
+  if write.operation == Delete then Some rest else do
+    _ <-? ensure (write.operation == Put || not present)
+    record <-? write.record
+    tag <-? text-field "$type" record
+    _ <-? ensure (tag == render-nsid (path-collection write.path))
+    allowed <- record-allowed validation write.path record
+    _ <-? ensure allowed
+    value <-? record-from-json record
+    Some ((write.path, value) : rest)
+
+-- | Apply every write or none of them.
+apply-writes: Validation -> List (RepoPath, Value) -> List Write -> [IO] Option (List (RepoPath, Value))
+apply-writes validation records writes = case writes of
+  [] -> Some records
+  write : rest -> do
+    next <-? apply-write validation records write
+    apply-writes validation next rest

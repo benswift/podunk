@@ -1,426 +1,422 @@
-import recovery (recover-account)
-import model (field)
-import origin (trusted-host)
-import oauth (oauth-route, oauth-request, write-proof)
-import migration (import-archive)
+import account
 import appview
-import stream (serve-local)
-import car (read-car, write-blocks)
-import content
-import blockset
-import text/url (url-values-get-all)
-import identity
-import data/machine
-import text/strconv (parse-uint)
-import listing
-import session
+import batch
 import blobs
+import check
+import config (read-file)
+import content
 import crypto/tls (TlsConfig, tls-load-x509-key-pair, tls-config-server-default, tls-config-with-curves, tls-config-with-certificate, CurveX25519MlKem768)
-import storage
-import writes
-import repository
-import signatures
-import path
 import data/bytes
-import data/path (path-from-string)
-import effect/fs (fs-read)
-import effect/process
-import syntax
-import data/string
-import data/list
-import data/option
-import data/result
 import data/json
-import text/json (print-json, parse-json)
-import text/parse (ParseOutcome, Parsed, Failed)
-import formats (parse-datetime)
-import text/http
-import effect/net
+import data/list
+import data/machine
+import data/option
+import data/path (path-from-string)
+import data/result
+import data/string
+import effect/fs (fs-read)
 import effect/http/server
+import effect/net
+import effect/process
+import formats (parse-datetime)
+import json (object, field, text-field, parse)
+import migration
+import model
+import oauth
+import origin (trusted-host)
+import queries
+import recovery
+import reply
+import repository
+import repository as repo
+import session
+import signatures (PublicKey, parse-did-key)
+import storage (authorised)
+import stream (serve-local, http-limits)
+import strings (strip-prefix)
+import syntax
+import text/http
+import text/strconv (parse-uint)
+import writes
 
-reply: Nat -> Json -> HttpWireResponse
-reply code value = http-response-bytes code "application/json" (string-to-bytes (print-json value))
+data Transport
+  | Plain
+  | Hybrid
+  deriving (Eq)
 
-problem: Nat -> String -> String -> HttpWireResponse
-problem code name message =
-  reply code (JObj "error" (JStr name) (JObj "message" (JStr message) JObjEnd))
+data Account = { owner: Did, key: PublicKey, transport: Transport }
 
-data State
-  | Empty: State
-  | Local: Did -> PublicKey -> Bool -> State
-  | Loaded: VerifiedRepo -> Bytes -> State
+-- | What this process serves.
+data Site
+  -- | No repository, for the unauthenticated probes.
+  | Bare
+  -- | One read-only archive from a file.
+  | Fixture VerifiedRepo Bytes
+  -- | The writable account in the working directory.
+  | Local Account
 
-list-response: VerifiedRepo -> HttpWireRequest -> HttpWireResponse
-list-response repo request =
-  let limit = case req-query-param request "limit" of Some text -> text; None -> "50" in
-  let direction = case req-query-param request "reverse" of Some text -> text; None -> "false" in
-  case (req-query-param request "repo", req-query-param request "collection") of
-    (Some actor, Some collection) -> if actor /= render-did (repo-owner repo) then problem 400 "InvalidRequest" "Unknown repository" else case list-records repo collection limit direction (req-query-param request "cursor") of
-      None -> problem 400 "InvalidRequest" "Invalid listing parameters"
-      Some records -> reply 200 records
-    _ -> problem 400 "InvalidRequest" "Expected repo and collection"
+-- | The server's own DID and its loopback HTTP origin.
+data Server = { service: Did, origin: String }
 
-read-record: VerifiedRepo -> HttpWireRequest -> HttpWireResponse
-read-record repo request =
-  case (req-query-param request "repo", req-query-param request "collection", req-query-param request "rkey") of
-    (Some actor, Some collection, Some key) ->
-      if actor /= render-did (repo-owner repo) then problem 400 "InvalidRequest" "Unknown repository"
-      else case parse-path (string-concat-all [collection, "/", key]) of
-        None -> problem 400 "InvalidRequest" "Invalid collection or record key"
-        Some path -> case get-record repo path (req-query-param request "cid") of
-          None -> problem 400 "RecordNotFound" "No matching record"
-          Some record -> reply 200 record
-    _ -> problem 400 "InvalidRequest" "Expected repo, collection and rkey"
+expected-get: HttpWireResponse
+expected-get = invalid "Expected GET"
 
-requested-blocks: List Bytes -> BlockSet -> List String -> List Block -> HttpWireResponse
-requested-blocks keys blocks seen found = case keys of
-  Nil -> case write-blocks (reverse found) of
-    None -> problem 500 "InternalServerError" "Cannot encode blocks"
-    Some bytes -> http-response-bytes 200 "application/vnd.ipld.car" bytes
-  Cons raw rest -> case string-from-bytes raw of
-    None -> problem 400 "InvalidRequest" "Invalid CID encoding"
-    Some key -> case parse-cid key of
-      None -> problem 400 "InvalidRequest" "Invalid CID"
-      Some cid -> if elem key seen then requested-blocks rest blocks seen found else case take-block (render-cid cid) blocks of
-        None -> problem 400 "BlockNotFound" "Unknown block"
-        Some (block, others) -> requested-blocks rest others (Cons key seen) (Cons block found)
+unknown-method: HttpWireResponse
+unknown-method = invalid "Unknown method"
 
-blocks-response: Bytes -> HttpWireRequest -> HttpWireResponse
-blocks-response archive request = case req-query request of
-  Err _ -> problem 400 "InvalidRequest" "Invalid query"
-  Ok params -> case url-values-get-all (string-to-bytes "cids") params of
-    Nil -> problem 400 "InvalidRequest" "Expected cids"
-    keys -> case read-car archive of
-      None -> problem 500 "InternalServerError" "Cannot read repository"
-      Some (_, blocks) -> requested-blocks keys (block-set blocks) Nil Nil
+empty: HttpWireResponse
+empty = http-response-bytes 200 "application/octet-stream" (bytes-new 0)
 
-proof-response: VerifiedRepo -> Bytes -> HttpWireRequest -> HttpWireResponse
-proof-response repo archive request = case (req-query-param request "collection", req-query-param request "rkey") of
-  (Some collection, Some key) -> case parse-path (string-concat-all [collection, "/", key]) of
-    None -> problem 400 "InvalidRequest" "Invalid record path"
-    Some path -> case record-proof repo archive path of
-      None -> problem 500 "InternalServerError" "Cannot build proof"
-      Some bytes -> http-response-bytes 200 "application/vnd.ipld.car" bytes
-  _ -> problem 400 "InvalidRequest" "Expected collection and rkey"
+internal: String -> HttpWireResponse
+internal message = problem 500 "InternalServerError" message
 
-sync-read: VerifiedRepo -> Bytes -> HttpWireRequest -> HttpWireResponse
-sync-read repo archive request = case req-query-param request "did" of
-  None -> problem 400 "InvalidRequest" "Expected did"
-  Some owner ->
-    if owner /= render-did (repo-owner repo) then problem 400 "RepoNotFound" "Unknown repository"
-    else if req-path request == "/xrpc/com.atproto.sync.getBlocks" then blocks-response archive request
-    else if req-path request == "/xrpc/com.atproto.sync.getRecord" then proof-response repo archive request
-    else if req-path request == "/xrpc/com.atproto.sync.getLatestCommit" then reply 200 (repo-head repo)
-    else if req-path request == "/xrpc/com.atproto.sync.listBlobs" then
-      case req-query-param request "since" of
-        Some _ -> problem 400 "InvalidRequest" "Incremental blob listing unavailable"
-        None ->
-          let limit = case req-query-param request "limit" of Some text -> text; None -> "500" in
-          case list-blobs repo limit (req-query-param request "cursor") of
-            None -> problem 400 "InvalidRequest" "Invalid blob listing parameters"
-            Some page -> reply 200 page
-    else case req-query-param request "since" of
-      Some _ -> problem 400 "InvalidRequest" "Incremental sync unavailable"
-      None -> http-response-bytes 200 "application/vnd.ipld.car" archive
+describe-route: String
+describe-route = "/xrpc/com.atproto.server.describeServer"
 
-dispatch: Did -> State -> HttpWireRequest -> HttpWireResponse
-dispatch service state request =
-  let route = req-path request in
-  if req-method request /= "GET" then problem 400 "InvalidRequest" "Expected GET"
-  else if route == "/xrpc/com.atproto.server.describeServer" then
-    reply 200 (JObj "did" (JStr (render-did service)) (JObj "availableUserDomains" JArrEnd JObjEnd))
-  else case state of
-    Local _ _ _ -> problem 500 "InternalServerError" "Repository not loaded"
-    Empty -> problem 400 "InvalidRequest" "Unknown method"
-    Loaded repo archive ->
-      if route == "/xrpc/com.atproto.repo.getRecord" then read-record repo request
-      else if route == "/xrpc/com.atproto.repo.listRecords" then list-response repo request
-      else if elem route ["/xrpc/com.atproto.sync.getRepo", "/xrpc/com.atproto.sync.getLatestCommit", "/xrpc/com.atproto.sync.getBlocks", "/xrpc/com.atproto.sync.getRecord", "/xrpc/com.atproto.sync.listBlobs"] then sync-read repo archive request
-      else problem 400 "InvalidRequest" "Unknown method"
+describe-server: Did -> HttpWireResponse
+describe-server service = reply 200 (object [("did", JStr (render-did service)), ("availableUserDomains", JArrEnd)])
 
-write-action: String -> Option String
-write-action route =
-  if route == "/xrpc/com.atproto.repo.createRecord" then Some "create"
-  else if route == "/xrpc/com.atproto.repo.applyWrites" then Some "batch"
-  else if route == "/xrpc/com.atproto.repo.putRecord" then Some "put"
-  else if route == "/xrpc/com.atproto.repo.deleteRecord" then Some "delete"
-  else None
+-- | Requests that need no account state.
+public-request: Did -> (HttpWireRequest -> HttpWireResponse) -> HttpWireRequest -> HttpWireResponse
+public-request service query request =
+  if req-method request /= "GET" then expected-get
+  else if req-path request == describe-route then describe-server service
+  else query request
 
-token-header: HttpWireRequest -> String
-token-header request = case req-header-values request "Authorization" of
-  Cons token Nil -> token
-  _ -> ""
+parse-session: HttpWireRequest -> Option SessionAction
+parse-session request = case (req-method request, req-path request) of
+  ("GET", "/xrpc/com.atproto.server.getSession") -> Some Inspect
+  ("POST", "/xrpc/com.atproto.server.createSession") -> Some Login
+  ("POST", "/xrpc/com.atproto.server.refreshSession") -> Some Refresh
+  ("POST", "/xrpc/com.atproto.server.deleteSession") -> Some Logout
+  _ -> None
 
-json-input: HttpWireRequest -> Bool
-json-input request = case req-header request "Content-Type" of
-  Some "application/json" -> True
-  Some "application/json; charset=utf-8" -> True
-  _ -> False
+session-problem: SessionError -> HttpWireResponse
+session-problem error = case error of
+  BadLogin -> invalid "Expected identifier and password"
+  WrongCredentials -> problem 401 "AuthenticationRequired" "Invalid credentials"
+  InvalidToken -> problem 401 "InvalidToken" "Invalid or expired session"
+  SessionUnavailable -> internal "Session unavailable"
 
-session-action: HttpWireRequest -> Option String
-session-action request =
-  let route = req-path request in
-  if req-method request == "GET" && route == "/xrpc/com.atproto.server.getSession" then Some "get"
-  else if req-method request /= "POST" then None
-  else if route == "/xrpc/com.atproto.server.createSession" then Some "login"
-  else if route == "/xrpc/com.atproto.server.refreshSession" then Some "refresh"
-  else if route == "/xrpc/com.atproto.server.deleteSession" then Some "logout"
-  else None
-
-#[diverges]
-session-response: Did -> Did -> String -> HttpWireRequest -> [IO] HttpWireResponse
+session-response: Did -> Did -> SessionAction -> HttpWireRequest -> [IO] HttpWireResponse
 session-response service owner action request =
-  if action == "login" && not (json-input request) then problem 400 "InvalidRequest" "Expected JSON" else do
-    result <- session-request service owner action (token-header request) (req-body request)
-    case result of
-      Granted obj -> resp-with-header (reply 200 obj) "Cache-Control" "no-store"
-      LoggedOut -> http-response-bytes 200 "application/octet-stream" (bytes-new 0)
-      Denied -> if action == "login" then problem 401 "AuthenticationRequired" "Invalid credentials" else problem 401 "InvalidToken" "Invalid or expired session"
-      BadLogin -> problem 400 "InvalidRequest" "Expected identifier and password"
-      SessionError -> problem 500 "InternalServerError" "Session unavailable"
+  let typed = case action of
+        Login -> json-input request
+        Inspect -> True
+        Refresh -> True
+        Logout -> True
+  in if not typed then invalid "Expected JSON"
+  else case session-request service owner action (authorization request) (req-body request) of
+    Ok (Session json) -> resp-with-header (reply 200 json) "Cache-Control" "no-store"
+    Ok LoggedOut -> empty
+    Err error -> session-problem error
 
-get-blob: VerifiedRepo -> HttpWireRequest -> [IO] HttpWireResponse
-get-blob repo request = case (req-query-param request "did", req-query-param request "cid") of
-  (Some actor, Some cid) -> if actor /= render-did (repo-owner repo) then problem 400 "RepoNotFound" "Unknown repository" else case retrieve (repo-json repo) cid of
-    None -> problem 400 "BlobNotFound" "No linked blob"
-    Some (mime, body) -> resp-with-header (http-response-bytes 200 mime body) "X-Content-Type-Options" "nosniff"
-  _ -> problem 400 "InvalidRequest" "Expected did and cid"
+-- | What a POST to the repository asks for.
+data Procedure
+  | UploadBlob
+  | WriteRecords Action
 
-#[diverges]
-procedure: String -> VerifiedRepo -> PublicKey -> Bytes -> HttpWireRequest -> [IO] HttpWireResponse
-procedure origin repo key packed request =
-  let route = req-path request in
-  let token = token-header request in
-  if route /= "/xrpc/com.atproto.repo.uploadBlob" && (case write-action route of None -> True; Some _ -> False) then problem 400 "InvalidRequest" "Unknown method" else do
-    auth <- if pack (take 5 (unpack token)) == "DPoP " then
-      (if origin == "" then Err (problem 401 "InvalidToken" "Loopback OAuth only") else case write-proof origin (repo-owner repo) request of
-        Err response -> Err response
-        Ok collection -> if route == "/xrpc/com.atproto.repo.createRecord" && bytes-len (req-body request) <= 65536 && (case parse-json "write" (req-body request) of
-          Parsed input _ -> case field "collection" input of Some (JStr name) -> name == collection && (case field "validate" input of Some (JBool False) -> False; _ -> True); _ -> False
-          Failed _ -> False) then Ok True else Err (problem 403 "insufficient_scope" "Only post creation is allowed"))
-      else if authorised token || access-ok token then Ok True else Err (problem 401 "AuthenticationRequired" "Expected access token")
-    case auth of
-      Err response -> response
-      Ok _ ->
-        if route == "/xrpc/com.atproto.repo.uploadBlob" then (case req-header request "Content-Type" of
-          None -> problem 400 "InvalidRequest" "Expected media type"
-          Some mime -> case upload mime (req-body request) of
-            None -> problem 400 "InvalidRequest" "Expected a supported image up to 1000000 bytes"
-            Some obj -> reply 200 obj) else
-        case write-action route of
-          None -> problem 400 "InvalidRequest" "Unknown method"
-          Some action -> if not (json-input request) then problem 400 "InvalidRequest" "Expected JSON" else do
-            result <- write-request action (req-body request) repo key packed
-            case result of
-              Written value -> reply 200 value
-              Invalid -> problem 400 "InvalidRequest" "Invalid write"
-              Conflict -> problem 400 "InvalidSwap" "Repository or record changed"
-              Unavailable -> problem 500 "InternalServerError" "Cannot commit repository"
+parse-procedure: String -> Option Procedure
+parse-procedure route = case route of
+  "/xrpc/com.atproto.repo.uploadBlob" -> Some UploadBlob
+  "/xrpc/com.atproto.repo.createRecord" -> Some (WriteRecords (Single Create))
+  "/xrpc/com.atproto.repo.putRecord" -> Some (WriteRecords (Single Put))
+  "/xrpc/com.atproto.repo.deleteRecord" -> Some (WriteRecords (Single Delete))
+  "/xrpc/com.atproto.repo.applyWrites" -> Some (WriteRecords Batch)
+  _ -> None
 
-identity-route: String -> Bool
-identity-route route = elem route ["/.well-known/atproto-did", "/.well-known/did.json", "/xrpc/com.atproto.identity.resolveHandle", "/xrpc/com.atproto.identity.resolveDid", "/xrpc/com.atproto.repo.describeRepo"]
-
-same-param: HttpWireRequest -> String -> String -> Bool
-same-param request name expected = case req-query-param request name of
-  Some value -> expected == value
-  None -> False
-
-identity-response: VerifiedRepo -> PublicKey -> HttpWireRequest -> [IO] HttpWireResponse
-identity-response repo key request =
-  let owner = repo-owner repo in
-  let did = render-did owner in
-  let route = req-path request in
-  case local-handle 0 of
-    None -> problem 400 "InvalidRequest" "No configured handle"
-    Some name -> case web-document owner name key of
-      None -> problem 400 "InvalidRequest" "Local DID and handle do not match"
-      Some doc ->
-        if route == "/.well-known/atproto-did" then http-response-bytes 200 "text/plain" (string-to-bytes did)
-        else if route == "/.well-known/did.json" then reply 200 doc
-        else if route == "/xrpc/com.atproto.identity.resolveHandle" then
-          (if same-param request "handle" (render-handle name) then reply 200 (JObj "did" (JStr did) JObjEnd) else problem 400 "HandleNotFound" "Unknown handle")
-        else if route == "/xrpc/com.atproto.identity.resolveDid" then
-          (if same-param request "did" did then reply 200 (JObj "didDoc" doc JObjEnd) else problem 400 "DidNotFound" "Unknown DID")
-        else if same-param request "repo" did || same-param request "repo" (render-handle name) then reply 200 (repo-description repo name doc)
-        else problem 400 "InvalidRequest" "Unknown repository"
-
-#[diverges]
-active-request: String -> Did -> State -> HttpWireRequest -> [IO] HttpWireResponse
-active-request origin service state request = case state of
-  Local owner key _ -> case session-action request of
-    Some action -> session-response service owner action request
-    None -> case current owner key of
-      None -> problem 500 "InternalServerError" "Cannot verify stored repository"
-      Some (repo, packed, bytes, sig) ->
-        if req-method request == "GET" && identity-route (req-path request) then identity-response repo key request
-        else if req-method request == "GET" && req-path request == "/xrpc/com.atproto.sync.getRepoStatus" then (if same-param request "did" (render-did owner) then reply 200 (JObj "did" (JStr (render-did owner)) (JObj "active" (JBool True) JObjEnd)) else problem 400 "RepoNotFound" "Unknown repository")
-        else if req-method request == "GET" && req-path request == "/local/archive.mldsa65" then http-response-bytes 200 "application/octet-stream" sig
-        else if req-method request == "GET" && req-path request == "/xrpc/com.atproto.sync.getBlob" then get-blob repo request
-        else if req-method request == "POST" then procedure origin repo key packed request
-        else case view-method (req-path request) of
-          None -> dispatch service (Loaded repo bytes) request
-          Some method -> if req-method request /= "GET" then problem 400 "InvalidRequest" "Expected GET"
-            else if not (access-ok (token-header request)) then problem 401 "AuthenticationRequired" "Session required"
-            else case view-query owner method (req-raw-query request) of
-              None -> problem 502 "UpstreamFailure" "AppView unavailable"
-              Some result -> result
-  _ -> dispatch service state request
-
-foreign import ccall "pds_active" account-state: I64 -> [IO] I64
-
-valid-advice: Bytes -> Bool
-valid-advice body = if bytes-len body > 4096 then False else case parse-json "deactivate" body of
-  Parsed JObjEnd _ -> True
-  Parsed (JObj "deleteAfter" (JStr text) JObjEnd) _ -> case parse-datetime text of Some _ -> True; None -> False
+-- OAuth can only create records in the granted collection, with the
+-- Lexicon checks left on.
+within-grant: String -> Procedure -> Bytes -> Bool
+within-grant collection procedure body = case procedure of
+  WriteRecords (Single Create) | bytes-len body <= 65536 -> is-some (do
+    input <-? parse body
+    name <-? text-field "collection" input
+    ensure (name == collection && (case field "validate" input of
+      Some (JBool checked) -> checked
+      _ -> True)))
   _ -> False
 
-change-status: Bool -> HttpWireRequest -> [IO] HttpWireResponse
-change-status activate request =
-  if not (authorised (token-header request)) then problem 401 "AuthenticationRequired" "Operator token required"
-  else if (if activate then bytes-len (req-body request) /= 0 else not (json-input request && valid-advice (req-body request))) then problem 400 "InvalidRequest" "Invalid account request"
-  else do
-    result <- account-state (if activate then 1 else 2)
-    if result < 0 then problem 500 "InternalServerError" "Account transition failed" else http-response-bytes 200 "application/octet-stream" (bytes-new 0)
+expect-oauth: Server -> Account -> Procedure -> HttpWireRequest -> [IO] Result HttpWireResponse Unit
+expect-oauth server account procedure request = case account.transport of
+  Hybrid -> Err (problem 401 "InvalidToken" "Loopback OAuth only")
+  Plain -> do
+    collection <-? write-proof server.origin account.owner request
+    expect (within-grant collection procedure (req-body request)) (problem 403 "insufficient_scope" "Only post creation is allowed")
 
-foreign import ccall "pds_allow" allow: I64 -> I64 -> [IO] I64
+expect-session: HttpWireRequest -> [IO] Result HttpWireResponse Unit
+expect-session request = do
+  let token = authorization request
+  allowed <- (if authorised token then True else access-ok token)
+  expect allowed (problem 401 "AuthenticationRequired" "Expected access token")
 
-budget: HttpWireRequest -> [IO] I64
-budget request =
-  let route = req-path request in
-  if route == "/xrpc/com.atproto.server.createSession" && req-method request == "POST" then (if json-input request then allow 1 12 else 1)
-  else if oauth-route request || pack (take 5 (unpack (token-header request))) == "DPoP " then allow 2 180
-  else if route == "/xrpc/com.atproto.server.activateAccount" || route == "/xrpc/com.atproto.server.deactivateAccount" then allow 3 20
-  else 1
+write-problem: WriteError -> HttpWireResponse
+write-problem error = case error of
+  InvalidWrite -> invalid "Invalid write"
+  SwapConflict -> problem 400 "InvalidSwap" "Repository or record changed"
+  WriteUnavailable -> internal "Cannot commit repository"
 
-#[diverges]
-handle-request: String -> Did -> State -> HttpWireRequest -> [IO] HttpWireResponse
-handle-request origin service state request = case state of
-  Local _ _ _ -> if not (trusted-host request) then problem 400 "InvalidRequest" "Unrecognised host" else case budget request of
-    1 -> local-request origin service state request
-    0 -> resp-with-header (problem 429 "RateLimitExceeded" "Request budget exhausted") "Retry-After" "60"
-    _ -> problem 503 "InternalServerError" "Rate limit unavailable"
-  _ -> dispatch service state request
+run-procedure: Head -> Account -> Procedure -> HttpWireRequest -> [IO] Result HttpWireResponse HttpWireResponse
+run-procedure head account procedure request = case procedure of
+  UploadBlob -> do
+    mime <-? option-to-result (invalid "Expected media type") (req-header request "Content-Type")
+    stored <- upload mime (req-body request)
+    blob <-? option-to-result (invalid "Expected a supported image up to 1000000 bytes") stored
+    Ok (reply 200 (object [("blob", to-json (blob-value blob))]))
+  WriteRecords action -> do
+    _ <-? expect (json-input request) (invalid "Expected JSON")
+    result <- write-request action (req-body request) head account.key
+    written <-? map-err write-problem result
+    Ok (reply 200 written)
 
-#[diverges]
-local-request: String -> Did -> State -> HttpWireRequest -> [IO] HttpWireResponse
-local-request origin service state request = case state of
-  Local owner key _ ->
-    let route = req-path request in
-    let post = req-method request == "POST" in
-    if post && route == "/xrpc/com.atproto.server.deactivateAccount" then change-status False request
-    else if post && route == "/xrpc/com.atproto.server.activateAccount" then
-      (case current owner key of
-        None -> problem 500 "InternalServerError" "Cannot verify stored repository"
-        Some _ -> change-status True request)
-    else case account-state 0 of
-      1 -> if oauth-route request then (case state of Local _ _ False -> oauth-request origin owner request; _ -> problem 400 "InvalidRequest" "Loopback OAuth only") else active-request (case state of Local _ _ False -> origin; _ -> "") service state request
-      0 -> if req-method request == "GET" && route == "/xrpc/com.atproto.sync.getRepoStatus" then
-        (if same-param request "did" (render-did owner) then reply 200 (JObj "did" (JStr (render-did owner)) (JObj "active" (JBool False) (JObj "status" (JStr "deactivated") JObjEnd))) else problem 400 "RepoNotFound" "Unknown repository")
-        else if route == "/xrpc/com.atproto.server.describeServer" then dispatch service Empty request
-        else problem 400 "RepoDeactivated" "Account is deactivated"
-      _ -> problem 500 "InternalServerError" "Account state unavailable"
-  _ -> dispatch service state request
+procedure-response: Server -> Head -> Account -> HttpWireRequest -> [IO] HttpWireResponse
+procedure-response server head account request = settle (do
+  procedure <-? option-to-result unknown-method (parse-procedure (req-path request))
+  _ <-? (if dpop-token request then expect-oauth server account procedure request else expect-session request)
+  run-procedure head account procedure request)
+
+view-response: Did -> String -> HttpWireRequest -> [IO] HttpWireResponse
+view-response owner method request = settle (do
+  _ <-? expect (req-method request == "GET") expected-get
+  allowed <- access-ok (authorization request)
+  _ <-? expect allowed (problem 401 "AuthenticationRequired" "Session required")
+  answer <- view-query owner method (req-raw-query request)
+  option-to-result (problem 502 "UpstreamFailure" "AppView unavailable") answer)
+
+-- | Requests against the stored repository, which is verified first.
+repository-request: Server -> Account -> HttpWireRequest -> [IO] HttpWireResponse
+repository-request server account request = case current account.owner account.key of
+  None -> internal "Cannot verify stored repository"
+  Some head -> case (req-method request, req-path request) of
+    ("POST", _) -> procedure-response server head account request
+    ("GET", "/xrpc/com.atproto.sync.getRepoStatus") -> status-query account.owner [("active", JBool True)] request
+    ("GET", "/xrpc/com.atproto.sync.getBlob") -> blob-query head.repo request
+    ("GET", "/local/archive.mldsa65") -> http-response-bytes 200 "application/octet-stream" head.snapshot.attestation
+    (method, route) -> case (method, parse-lookup route, view-method route) of
+      ("GET", Some lookup, _) -> identity-query lookup head.repo account.key request
+      (_, _, Some view) -> view-response account.owner view request
+      _ -> public-request server.service (repository-query head.repo head.snapshot.archive) request
+
+active-request: Server -> Account -> HttpWireRequest -> [IO] HttpWireResponse
+active-request server account request = case (parse-route request, account.transport, parse-session request) of
+  (Some route, Plain, _) -> oauth-request server.origin account.owner route request
+  (Some _, Hybrid, _) -> invalid "Loopback OAuth only"
+  (None, _, Some action) -> session-response server.service account.owner action request
+  (None, _, None) -> repository-request server account request
+
+deactivated-request: Server -> Account -> HttpWireRequest -> HttpWireResponse
+deactivated-request server account request = case (req-method request, req-path request) of
+  ("GET", "/xrpc/com.atproto.sync.getRepoStatus") ->
+    status-query account.owner [("active", JBool False), ("status", JStr "deactivated")] request
+  (_, "/xrpc/com.atproto.server.describeServer") ->
+    public-request server.service (\_ -> unknown-method) request
+  _ -> problem 400 "RepoDeactivated" "Account is deactivated"
+
+-- | The optional `deleteAfter` advice. It is checked and not acted on.
+valid-advice: Bytes -> Bool
+valid-advice body = bytes-len body <= 4096 && (case parse body of
+  Some JObjEnd -> True
+  Some (JObj "deleteAfter" (JStr text) JObjEnd) -> is-some (parse-datetime text)
+  _ -> False)
+
+change-status: Status -> HttpWireRequest -> [IO] HttpWireResponse
+change-status status request = settle (do
+  operator <- authorised (authorization request)
+  _ <-? expect operator (problem 401 "AuthenticationRequired" "Operator token required")
+  let valid = case status of
+        Active -> bytes-len (req-body request) == 0
+        Deactivated -> json-input request && valid-advice (req-body request)
+  _ <-? expect valid (invalid "Invalid account request")
+  changed <- set-status status
+  _ <-? expect changed (internal "Account transition failed")
+  Ok empty)
+
+account-request: Server -> Account -> HttpWireRequest -> [IO] HttpWireResponse
+account-request server account request = case (req-method request, req-path request) of
+  ("POST", "/xrpc/com.atproto.server.deactivateAccount") -> change-status Deactivated request
+  ("POST", "/xrpc/com.atproto.server.activateAccount") -> case current account.owner account.key of
+    None -> internal "Cannot verify stored repository"
+    Some _ -> change-status Active request
+  _ -> case account-status of
+    Some Active -> active-request server account request
+    Some Deactivated -> deactivated-request server account request
+    None -> internal "Account state unavailable"
+
+-- | The request budget a request draws on.
+request-budget: HttpWireRequest -> Budget
+request-budget request = case (req-method request, req-path request) of
+  -- A login that is not JSON fails before any credential check.
+  ("POST", "/xrpc/com.atproto.server.createSession") -> if json-input request then Logins else Unmetered
+  _ | is-some (parse-route request) || dpop-token request -> OAuthRequests
+  (_, "/xrpc/com.atproto.server.activateAccount") -> StatusChanges
+  (_, "/xrpc/com.atproto.server.deactivateAccount") -> StatusChanges
+  _ -> Unmetered
+
+local-request: Server -> Account -> HttpWireRequest -> [IO] HttpWireResponse
+local-request server account request = do
+  trusted <- trusted-host request
+  if not trusted then invalid "Unrecognised host" else do
+    allowance <- spend (request-budget request)
+    case allowance of
+      Allowed -> account-request server account request
+      Exhausted -> resp-with-header (problem 429 "RateLimitExceeded" "Request budget exhausted") "Retry-After" "60"
+      BudgetUnavailable -> problem 503 "InternalServerError" "Rate limit unavailable"
+
+site-request: Server -> Site -> HttpWireRequest -> [IO] HttpWireResponse
+site-request server site request = case site of
+  Bare -> public-request server.service (\_ -> unknown-method) request
+  Fixture source archive -> public-request server.service (repository-query source archive) request
+  Local account -> local-request server account request
 
 -- The standard TLS accept loop sets no socket timeouts, so one silent
 -- connection would stop the server.
 #[diverges]
 accept-tls: TlsConfig -> Listener -> HttpHandler -> [IO] Int
-accept-tls config listener hdl = case net-accept listener of
+accept-tls tls listener hdl = case net-accept listener of
   Err _ -> 1
   Ok sock -> do
-    _ <- case (net-set-read-timeout sock 5000, net-set-write-timeout sock 5000) of
-      (Ok _, Ok _) -> case http-serve-tls-with (HttpServerConfig 16384 1000000 False 1) config sock hdl of
-        Ok _ -> True
-        Err _ -> False
-      _ -> False
+    _ <- (do
+      _ <-? result-to-option (net-set-read-timeout sock 5000)
+      _ <-? result-to-option (net-set-write-timeout sock 5000)
+      result-to-option (http-serve-tls-with http-limits tls sock hdl))
     _ <- ignore (net-close sock)
-    accept-tls config listener hdl
+    accept-tls tls listener hdl
 
-#[diverges]
-https: Listener -> String -> HttpHandler -> [IO] Int
-https listener address hdl = do
-  cert <- fs-read (path-from-string "tls.crt")
-  secret <- fs-read (path-from-string "tls.key")
-  case (cert, secret) of
-    (Ok chain, Ok pem) -> case tls-load-x509-key-pair chain pem of
-      Err _ -> 5
-      Ok pair -> do
-        let tlsCfg = tls-config-with-curves [CurveX25519MlKem768] (tls-config-with-certificate pair tls-config-server-default)
-        ioWrite (string-to-bytes (string-concat-all ["https://", address, "\n"]))
-        accept-tls tlsCfg listener hdl
-    _ -> 5
+load-tls: [IO] Option TlsConfig
+load-tls = do
+  chain <-? read-file "tls.crt"
+  secret <-? read-file "tls.key"
+  pair <-? result-to-option (tls-load-x509-key-pair chain secret)
+  Some (tls-config-with-curves [CurveX25519MlKem768] (tls-config-with-certificate pair tls-config-server-default))
 
-#[diverges]
-serve: State -> Listener -> String -> [IO] Int
-serve state listener address =
-  let port = pack (drop 10 (unpack address)) in
-  case parse-did (string-concat "did:web:localhost%3A" port) of
-    None -> 2
-    Some did ->
-      let hdl = http-handler-func (handle-request (string-concat "http://" address) did state) in
-      case state of
-        Local _ _ True -> https listener address hdl
-        Local owner key False -> do
-          ioWrite (string-to-bytes (string-concat-all ["http://", address, "\n"]))
-          serve-local listener hdl owner key
-        _ -> do
-          ioWrite (string-to-bytes (string-concat-all ["http://", address, "\n"]))
-          result <- http-serve-listener-n (HttpServerConfig 16384 1000000 False 1) listener 0 hdl
-          case result of
-            Ok _ -> 0
-            Err _ -> 1
+announce: String -> String -> [IO] Unit
+announce scheme address = ioWrite (string-to-bytes (string-concat-all [scheme, "://", address, "\n"]))
 
-#[diverges]
-listen: State -> U64 -> [IO] Int
-listen state port = case net-listen "127.0.0.1" port of
+serve: Site -> Listener -> String -> Did -> [IO] Int
+serve site listener address service =
+  let
+    server = Server { service, origin = string-concat "http://" address }
+    hdl = http-handler-func (site-request server site)
+  in case site of
+    Local account -> case account.transport of
+      Hybrid -> case load-tls of
+        None -> 5
+        Some tls -> do
+          announce "https" address
+          accept-tls tls listener hdl
+      Plain -> do
+        announce "http" address
+        serve-local listener hdl account.owner account.key
+    Bare -> serve-reads listener address hdl
+    Fixture _ _ -> serve-reads listener address hdl
+
+serve-reads: Listener -> String -> HttpHandler -> [IO] Int
+serve-reads listener address hdl = do
+  announce "http" address
+  case http-serve-listener-n http-limits listener 0 hdl of
+    Ok _ -> 0
+    Err _ -> 1
+
+service-did: String -> Option Did
+service-did address = do
+  port <-? strip-prefix "127.0.0.1:" address
+  parse-did (string-concat "did:web:localhost%3A" port)
+
+listen: Site -> U64 -> [IO] Int
+listen site port = case net-listen "127.0.0.1" port of
   Err _ -> 1
   Ok listener -> do
-    status <- case net-listener-addr listener of
+    status <- (case net-listener-addr listener of
       Err _ -> 1
-      Ok address -> serve state listener address
+      Ok address -> case service-did address of
+        None -> 2
+        Some service -> serve site listener address service)
     closed <- net-listener-close listener
     case closed of
       Ok _ -> status
       Err _ -> 1
 
-#[diverges]
-start-local: String -> String -> U64 -> [IO] Int
-start-local mode did port =
-  if mode /= "local" && mode /= "secure" && mode /= "upgrade" then 2 else
-  case parse-did did of
-    None -> 2
-    Some owner -> do
-      ready <- startup owner (mode == "upgrade")
-      case ready of
-        None -> 4
-        Some key -> if mode == "upgrade" then 0 else listen (Local owner key (mode == "secure")) port
+-- Exit codes are part of the operator interface: 0 success, 1 network
+-- failure, 2 usage, 3 missing file, 4 invalid data. Codes from 5 are
+-- specific to a command.
 
-#[diverges]
+import-status: Result ImportError Unit -> Int
+import-status result = case result of
+  Ok _ -> 0
+  Err BadArchive -> 4
+  Err ImportFailed -> 5
+  Err HeadExists -> 6
+  Err ClockBehind -> 7
+  Err MissingBlob -> 8
+
+recovery-status: Result RecoveryError Unit -> Int
+recovery-status result = case result of
+  Ok _ -> 0
+  Err BackupMissing -> 3
+  Err BackupInvalid -> 4
+  Err GrantsNotCleared -> 5
+  Err BlobMissing -> 8
+
+run-local: Transport -> String -> U64 -> [IO] Result Int Int
+run-local transport did port = do
+  owner <-? option-to-result 2 (parse-did did)
+  ready <- startup owner Serve
+  key <-? option-to-result 4 ready
+  Ok (listen (Local (Account { owner, key, transport })) port)
+
+run-upgrade: String -> [IO] Result Int Int
+run-upgrade did = do
+  owner <-? option-to-result 2 (parse-did did)
+  ready <- startup owner Upgrade
+  _ <-? option-to-result 4 ready
+  Ok 0
+
+run-recover: String -> String -> String -> [IO] Result Int Int
+run-recover did head pin = do
+  owner <-? option-to-result 2 (parse-did did)
+  expected <-? option-to-result 2 (parse-cid head)
+  Ok (recovery-status (recover-account owner expected pin))
+
+run-import: String -> String -> String -> String -> [IO] Result Int Int
+run-import did did-key head file = do
+  owner <-? option-to-result 2 (parse-did did)
+  key <-? option-to-result 2 (parse-did-key did-key)
+  archive <-? map-err (\_ -> 3) (fs-read (path-from-string file))
+  expected <-? option-to-result 4 (parse-cid head)
+  Ok (import-status (import-archive owner key expected archive))
+
+run-fixture: String -> String -> String -> [IO] Result Int Int
+run-fixture did did-key file = do
+  owner <-? option-to-result 2 (parse-did did)
+  key <-? option-to-result 2 (parse-did-key did-key)
+  archive <-? map-err (\_ -> 3) (fs-read (path-from-string file))
+  loaded <- verify-repo owner key archive
+  source <-? option-to-result 4 loaded
+  Ok (listen (Fixture source archive) 0)
+
+parse-listen-port: String -> Result Int U64
+parse-listen-port text = map-err (\_ -> 2) (parse-uint text 10 16)
+
+run: List String -> [IO] Result Int Int
+run args = case args of
+  [] -> Ok (listen Bare 0)
+  ["recover", did, head, pin] -> run-recover did head pin
+  ["import", did, key, head, file] -> run-import did key head file
+  ["upgrade", did] -> run-upgrade did
+  ["local", did] -> run-local Plain did 0
+  ["secure", did] -> run-local Hybrid did 0
+  ["local", did, text] -> do
+    port <-? parse-listen-port text
+    run-local Plain did port
+  ["secure", did, text] -> do
+    port <-? parse-listen-port text
+    run-local Hybrid did port
+  [did, key, file] -> run-fixture did key file
+  _ -> Err 2
+
 main: [IO] Int
 main = case process-args of
-  Ok Nil -> listen Empty 0
-  Ok (Cons "recover" (Cons did (Cons head (Cons pin Nil)))) -> case (parse-did did, parse-cid head) of
-    (Some owner, Some expected) -> recover-account owner expected pin
-    _ -> 2
-  Ok (Cons "import" (Cons did (Cons key (Cons expected (Cons file Nil))))) -> case (parse-did did, parse-did-key key) of
-    (Some owner, Some pub) -> case fs-read (path-from-string file) of
-      Err _ -> 3
-      Ok archive -> import-archive owner pub expected archive
-    _ -> 2
-  Ok (Cons mode (Cons did Nil)) -> start-local mode did 0
-  Ok (Cons "local" (Cons did (Cons port Nil))) -> case parse-uint port 10 16 of
-    Ok n -> start-local "local" did n
-    Err _ -> 2
-  Ok (Cons "secure" (Cons did (Cons port Nil))) -> case parse-uint port 10 16 of
-    Ok n -> start-local "secure" did n
-    Err _ -> 2
-  Ok (Cons did (Cons key (Cons file Nil))) -> case (parse-did did, parse-did-key key) of
-    (Some owner, Some pub) -> case fs-read (path-from-string file) of
-      Err _ -> 3
-      Ok bytes -> do
-        loaded <- verify-repo owner pub bytes
-        case loaded of
-          None -> 4
-          Some repo -> listen (Loaded repo bytes) 0
-    _ -> 2
-  _ -> 2
+  Err _ -> 2
+  Ok args -> case run args of
+    Ok status -> status
+    Err status -> status

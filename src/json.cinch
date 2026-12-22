@@ -1,0 +1,34 @@
+import data/bytes
+import data/json
+import data/list
+import data/option
+import data/string
+import text/json (parse-json)
+import text/parse (Parsed, Failed)
+
+export object, array, strings, field, text-field, parse
+
+-- | Build an object from its members, in the order given.
+object: List (String, Json) -> Json
+object members = foldr (\(key, value) rest -> JObj key value rest) JObjEnd members
+
+array: List Json -> Json
+array items = foldr (\item rest -> JArr item rest) JArrEnd items
+
+strings: List String -> Json
+strings items = array (map (\item -> JStr item) items)
+
+field: String -> Json -> Option Json
+field key json = case json of
+  JObj name value rest -> if name == key then Some value else field key rest
+  _ -> None
+
+text-field: String -> Json -> Option String
+text-field key json = case field key json of
+  Some (JStr text) -> Some text
+  _ -> None
+
+parse: Bytes -> Option Json
+parse input = case parse-json "json" input of
+  Parsed json _ -> Some json
+  Failed _ -> None

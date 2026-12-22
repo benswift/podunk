@@ -1,113 +1,97 @@
-import model
+import buffer
+import cbor (encode)
+import check
 import content
-import cbor
-import data/json
-import data/option
 import data/bytes
-import data/string
-import data/nat
-import text/base32
-import text/base64/encoding (base64-raw-standard-encoding, base64-encode-text)
+import data/int
 import data/list
-import data/char
+import data/machine
+import data/nat
+import data/option
+import data/string
+import model
 
-export decode-document, slice
-
-slice: Bytes -> Nat -> Nat -> Option Bytes
-slice input start size =
-  if start + size <= bytes-len input then
-    let out = bytes-new size in
-    let copied = bytes-copy-range out input 0 start size in Some out
-  else None
+export decode
 
 unsigned: Bytes -> Nat -> Nat -> Nat -> Option (Nat, Nat)
 unsigned input pos left acc =
   if left == 0 then Some (acc, pos)
-  else if pos < bytes-len input then
-    unsigned input (pos + 1) (left - 1) (acc * 256 + bytes-get input pos)
+  else if pos < bytes-len input then unsigned input (pos + 1) (left - 1) (acc * 256 + bytes-get input pos)
   else None
 
 argument: Bytes -> Nat -> Nat -> Option (Nat, Nat)
-argument input pos code =
-  if code < 24 then Some (code, pos)
-  else if code == 24 then unsigned input pos 1 0
-  else if code == 25 then unsigned input pos 2 0
-  else if code == 26 then unsigned input pos 4 0
-  else if code == 27 then unsigned input pos 8 0
-  else None
+argument input pos code = case code of
+  24 -> unsigned input pos 1 0
+  25 -> unsigned input pos 2 0
+  26 -> unsigned input pos 4 0
+  27 -> unsigned input pos 8 0
+  _ -> if code < 24 then Some (code, pos) else None
 
-link: Bytes -> Nat -> Option (Json, Nat)
-link input pos =
-  if pos + 39 <= bytes-len input then
-    if bytes-get input pos == 88 && bytes-get input (pos + 1) == 37 && bytes-get input (pos + 2) == 0 then
-      case slice input (pos + 3) 36 of
-        Some bytes ->
-          let text = pack (Cons 'b' (map to-lower-ascii (unpack (base32-raw-encode Base32Standard bytes)))) in
-          Some (JObj "$link" (JStr text) JObjEnd, pos + 39)
-        None -> None
-    else None
-  else None
+-- Tag 42 wraps a 37-byte string with an identity multibase prefix.
+link: Bytes -> Nat -> Option (Value, Nat)
+link input pos = do
+  prefix <-? try-slice input pos 3
+  _ <-? ensure (bytes-content-eq prefix (bytes-from-list [88, 37, 0]))
+  raw <-? try-slice input (pos + 3) 36
+  cid <-? parse-binary-cid raw
+  Some (Link cid, pos + 39)
 
-value-at: Bytes -> Nat -> Nat -> Option (Json, Nat)
+value-at: Bytes -> Nat -> Nat -> Option (Value, Nat)
 value-at input pos depth =
-  if depth == 0 then None else
-  if pos < bytes-len input then
-    let first = bytes-get input pos in
-    let major = nat-div first 32 in
-    case argument input (pos + 1) (nat-rem first 32) of
-      None -> None
-      Some (n, next) ->
-        if n > 9223372036854775807 then None
-        else if major == 0 then Some (JNum (nat-to-int n), next)
-        else if major == 1 then Some (JNum (0 - 1 - nat-to-int n), next)
-        else if major == 2 || major == 3 then case slice input next n of
-          None -> None
-          Some bytes ->
-            if major == 2 then case base64-encode-text base64-raw-standard-encoding bytes of
-              Some text -> Some (JObj "$bytes" (JStr text) JObjEnd, next + n)
-              None -> None
-            else case string-from-bytes bytes of
-              Some text -> Some (JStr text, next + n)
-              None -> None
-        else if major == 4 && n <= 1024 then array-at input next (depth - 1) n
-        else if major == 5 && n <= 1024 then map-at input next (depth - 1) n
-        else if major == 6 && n == 42 then link input next
-        else if first == 244 then Some (JBool False, next)
-        else if first == 245 then Some (JBool True, next)
-        else if first == 246 then Some (JNull, next)
-        else None
+  if depth > 0 && pos < bytes-len input then
+    let first = bytes-get input pos
+    in case first of
+      244 -> Some (Boolean False, pos + 1)
+      245 -> Some (Boolean True, pos + 1)
+      246 -> Some (Null, pos + 1)
+      _ -> do
+        (n, next) <-? argument input (pos + 1) (nat-rem first 32)
+        size <-? checked-nat-to-i64 n
+        case nat-div first 32 of
+          0 -> Some (Integer size, next)
+          1 -> Some (Integer (wrapping-sub-i64 (wrapping-neg-i64 size) 1), next)
+          2 -> do
+            bytes <-? try-slice input next n
+            Some (Binary bytes, next + n)
+          3 -> do
+            bytes <-? try-slice input next n
+            text <-? string-from-bytes bytes
+            Some (Text text, next + n)
+          4 -> do
+            _ <-? ensure (n <= 1024)
+            (items, end) <-? items-at input next (depth - 1) n
+            Some (Items items, end)
+          5 -> do
+            _ <-? ensure (n <= 1024)
+            (members, end) <-? members-at input next (depth - 1) n
+            value <-? fields members
+            Some (value, end)
+          6 -> if n == 42 then link input next else None
+          _ -> None
   else None
 
-array-at: Bytes -> Nat -> Nat -> Nat -> Option (Json, Nat)
-array-at input pos depth left =
-  if left == 0 then Some (JArrEnd, pos) else
-  case value-at input pos depth of
-    None -> None
-    Some (item, next) -> case array-at input next depth (left - 1) of
-      None -> None
-      Some (tail, end) -> Some (JArr item tail, end)
+items-at: Bytes -> Nat -> Nat -> Nat -> Option (List Value, Nat)
+items-at input pos depth left =
+  if left == 0 then Some ([], pos) else do
+    (item, next) <-? value-at input pos depth
+    (items, end) <-? items-at input next depth (left - 1)
+    Some (item : items, end)
 
-different-key: String -> Json -> Bool
-different-key name rest = case rest of
-  JObj key _ _ -> key /= name
-  _ -> True
-
-map-at: Bytes -> Nat -> Nat -> Nat -> Option (Json, Nat)
-map-at input pos depth left =
-  if left == 0 then Some (JObjEnd, pos) else
-  case value-at input pos depth of
-    Some (JStr key, after-key) -> case value-at input after-key depth of
-      None -> None
-      Some (item, next) -> case map-at input next depth (left - 1) of
-        None -> None
-        Some (rest, end) -> if different-key key rest then Some (JObj key item rest, end) else None
+members-at: Bytes -> Nat -> Nat -> Nat -> Option (List (String, Value), Nat)
+members-at input pos depth left =
+  if left == 0 then Some ([], pos) else case value-at input pos depth of
+    Some (Text key, after-key) -> do
+      (item, next) <-? value-at input after-key depth
+      (members, end) <-? members-at input next depth (left - 1)
+      -- Re-encoding catches other duplicates, since those are out of order.
+      _ <-? ensure (maybe True (\(name, _) -> name /= key) (head members))
+      Some ((key, item) : members, end)
     _ -> None
 
-decode-document: Bytes -> Option Document
-decode-document input = case value-at input 0 65 of
-  Some (value, end) -> if end /= bytes-len input then None else case check-document value of
-    None -> None
-    Some doc -> case encode-document doc of
-      None -> None
-      Some bytes -> if bytes-content-eq input bytes then Some doc else None
-  None -> None
+-- | Decode one canonical top-level map and nothing after it.
+decode: Bytes -> Option Value
+decode input = case value-at input 0 65 of
+  Some (Fields members, end) ->
+    let value = Fields members
+    in if end == bytes-len input && bytes-content-eq input (encode value) then Some value else None
+  _ -> None

@@ -62,12 +62,12 @@ gave these medians on the development host with 100-byte records.
 
 | Records | CAR | Read | Write | Peak memory |
 |---:|---:|---:|---:|---:|
-| 1 | 570 B | 2 ms | 6 ms | 17 MiB |
-| 200 | 53 kB | 17 ms | 57 ms | 18 MiB |
-| 1,000 | 263 kB | 81 ms | 265 ms | 21 MiB |
-| 4,000 | 1.0 MB | 316 ms | 1.0 s | 35 MiB |
-| 8,000 | 2.1 MB | 638 ms | 2.1 s | 54 MiB |
-| 70 | 4.1 MB | 30 ms | 101 ms | 49 MiB |
+| 1 | 570 B | 2 ms | 5 ms | 17 MiB |
+| 200 | 53 kB | 6 ms | 19 ms | 18 MiB |
+| 1,000 | 263 kB | 25 ms | 74 ms | 20 MiB |
+| 4,000 | 1.0 MB | 97 ms | 279 ms | 34 MiB |
+| 8,000 | 2.1 MB | 196 ms | 564 ms | 52 MiB |
+| 70 | 4.1 MB | 23 ms | 88 ms | 55 MiB |
 
 The last row uses 59,000-byte records near the 4 MiB snapshot limit.
 A write that would pass the limit fails and leaves the head unchanged.

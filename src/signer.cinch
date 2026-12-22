@@ -1,46 +1,57 @@
+import buffer (hold, slice)
 import data/bytes
 import data/machine
 import data/option
-import data/string
-import decode (slice)
 
-export sign-once, sign-local
+export Algorithm (..), Signed (..), sign-once, sign-local
 
-foreign import ccall "pds_ephemeral_key" generate: I64 -> [IO] I64
-foreign import ccall "pds_release_key" free-key: I64 -> [IO] I64
+-- | A compressed public key and the compact signature it verifies.
+data Signed = { public: Bytes, sig: Bytes }
+
+data Algorithm
+  | ES256
+  | ES256K
+
+foreign import ccall "pds_ephemeral_key" ephemeral-key: I64 -> [IO] I64
+foreign import ccall "pds_local_key" local-key: [IO] I64
+foreign import ccall "pds_release_key" release-key: I64 -> [IO] I64
 foreign import ccall "pds_sign" sign-raw: I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
 
+-- | An OpenSSL private key. Linearity makes every exit path release it.
 data %1 Lease
-  | KeyLease: I64 -> Lease
+  | Lease I64
 
 release: Lease %1 -> [IO] Unit
-release key = case key of
-  KeyLease ptr -> case free-key ptr of
+release lease = case lease of
+  Lease key -> case release-key key of
     _ -> ()
 
-#[inline(never)]
-keep: Bytes -> Bytes -> I64 -> I64
-keep input output result =
-  let _ = bytes-len input in
-  let _ = bytes-len output in result
+address: forall (r: Region). Ref r Lease -> I64
+address lease = case lease of
+  Lease key -> copyOut key
 
-with-key: I64 -> Bytes -> [IO] Option (Bytes, Bytes)
-with-key ptr message = do
-  using lease <- KeyLease ptr with release
+sign: forall (r: Region). Ref r Lease -> Bytes -> [IO] Option Signed
+sign lease message = do
   let output = bytes-new 97
-  status <- keep message output (sign-raw ptr (bytes-data message) (bytes-len-i64 message) (bytes-data output) (bytes-len-i64 output))
-  if status /= 1 then None else case (slice output 0 33, slice output 33 64) of
-    (Some pub, Some sig) -> Some (pub, sig)
-    _ -> None
+  status <- hold message (hold output (sign-raw (address lease)
+    (bytes-data message) (bytes-len-i64 message)
+    (bytes-data output) (bytes-len-i64 output)))
+  if status == 1 then Some (Signed { public = slice output 0 33, sig = slice output 33 64 }) else None
 
-sign-once: String -> Bytes -> [IO] Option (Bytes, Bytes)
-sign-once alg message = do
-  ptr <- generate (if alg == "ES256" then 1 else if alg == "ES256K" then 2 else 0)
-  if ptr == 0 then None else with-key ptr message
+-- | Take ownership of a key returned by C. Null means it could not be loaded.
+sign-and-release: I64 -> Bytes -> [IO] Option Signed
+sign-and-release key message = if key == 0 then None else do
+  using lease <- Lease key with release
+  sign (borrow lease) message
 
-foreign import ccall "pds_local_key" local-key: I64 -> [IO] I64
+-- | Sign with a fresh key and discard it.
+sign-once: Algorithm -> Bytes -> [IO] Option Signed
+sign-once algorithm message = do
+  key <- ephemeral-key (case algorithm of ES256 -> 1; ES256K -> 2)
+  sign-and-release key message
 
-sign-local: Bytes -> [IO] Option (Bytes, Bytes)
+-- | Sign with the account's own key.
+sign-local: Bytes -> [IO] Option Signed
 sign-local message = do
-  ptr <- local-key 0
-  if ptr == 0 then None else with-key ptr message
+  key <- local-key
+  sign-and-release key message

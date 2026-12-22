@@ -1,84 +1,76 @@
-import blobs (blob-names)
-import repository
-import model
-import path
-import syntax
-import data/list
+import blobs
+import content
 import data/json
+import data/list
 import data/nat
-import data/string
 import data/option
+import data/result
+import data/string
+import json (object, array, strings)
+import model (to-json)
+import path
+import repository
+import repository as repo
+import syntax
 import text/show (nat-to-string)
+import text/strconv (parse-uint)
+import data/machine
 
-export list-records, list-blobs, distinct-names
+export commit-json, record-json, parse-limit, Order (..), list-records, list-blobs, collections
 
-page-limit: String -> Nat -> Option Nat
-page-limit text n = if n == 0 then None else if nat-to-string n == text then Some n else page-limit text (n - 1)
+data Order
+  | Ascending
+  | Descending
+  deriving (Eq)
 
-keys: String -> Json -> List String
-keys collection records = case records of
-  JObj name _ rest ->
-    let prefix = string-concat collection "/" in
-    let n = string-byte-length prefix in
-    let chars = unpack name in
-    let tail = keys collection rest in
-    if pack (take n chars) == prefix then Cons (pack (drop n chars)) tail else tail
-  _ -> Nil
+-- | A canonical decimal between one and `most`.
+parse-limit: Nat -> String -> Option Nat
+parse-limit most text = do
+  parsed <-? result-to-option (parse-uint text 10 16)
+  let n = u32-to-nat (wrapping-u64-to-u32 parsed)
+  if n > 0 && n <= most && nat-to-string n == text then Some n else None
 
-page: VerifiedRepo -> String -> List String -> Nat -> Option String -> Option (Json, Option String)
-page repo collection names left last-key = if left == 0 then Some (JArrEnd, last-key) else case names of
-  Nil -> Some (JArrEnd, last-key)
-  Cons key rest -> case parse-path (string-concat-all [collection, "/", key]) of
-    None -> None
-    Some path -> case get-record repo path None of
-      None -> None
-      Some record -> case page repo collection rest (left - 1) (Some key) of
-        None -> None
-        Some (tail, cursor) -> Some (JArr record tail, cursor)
+with-cursor: Option String -> List (String, Json) -> Json
+with-cursor cursor members = object (append-list members (maybe [] (\key -> [("cursor", JStr key)]) cursor))
 
-after: Bool -> Option String -> String -> Bool
-after ascending cursor name = case cursor of
+distinct: List String -> List String
+distinct names = filter-map head (group-by (\a b -> a == b) (sort names))
+
+after: Order -> Option String -> String -> Bool
+after order cursor name = case cursor of
   None -> True
-  Some key -> if ascending then name > key else name < key
+  Some key -> if order == Ascending then name > key else name < key
 
-list-records: VerifiedRepo -> String -> String -> String -> Option String -> Option Json
-list-records repo collection limit backwards cursor =
-  let ascending = backwards == "true" in
-  if not ascending && backwards /= "false" then None else
-  case (parse-nsid collection, page-limit limit 100, field "records" (repo-json repo)) of
-    (Some nsid, Some n, Some records) ->
-      let names = sort (filter (after ascending cursor) (keys (render-nsid nsid) records)) in
-      let ordered = if ascending then names else reverse names in
-      case page repo collection ordered n None of
-        None -> None
-        Some (items, next) ->
-          let tail = case next of None -> JObjEnd; Some key -> JObj "cursor" (JStr key) JObjEnd in
-          Some (JObj "records" items tail)
-    _ -> None
+commit-json: VerifiedRepo -> Json
+commit-json source = object [
+  ("cid", JStr (render-cid (repo/head-cid source))),
+  ("rev", JStr (render-tid (repo/rev source)))]
 
--- Count each collection or blob once, even when many records share it.
-distinct-sorted: List String -> Option String -> List String
-distinct-sorted names previous = case names of
-  Nil -> Nil
-  Cons name rest -> if after True previous name then
-    Cons name (distinct-sorted rest (Some name))
-    else distinct-sorted rest previous
+record-json: VerifiedRepo -> Record -> Json
+record-json source item = object [
+  ("uri", JStr (repo/record-uri source item.path)),
+  ("cid", JStr (render-cid item.cid)),
+  ("value", to-json item.value)]
 
-distinct-names: List String -> List String
-distinct-names names = distinct-sorted (sort names) None
+key-of: Record -> String
+key-of item = render-key (path-key item.path)
 
-blob-page: List String -> Option String -> (Json, Option String)
-blob-page names last-key = case names of
-  Nil -> (JArrEnd, last-key)
-  Cons name rest -> case blob-page rest (Some name) of
-    (items, next) -> (JArr (JStr name) items, next)
+list-records: VerifiedRepo -> Nsid -> Nat -> Order -> Option String -> Json
+list-records source collection limit order cursor =
+  let
+    listed = \item -> path-collection item.path == collection && after order cursor (key-of item)
+    -- The tree yields records in key order.
+    found = filter listed (repo/records source)
+    page = take limit (if order == Ascending then found else reverse found)
+  in with-cursor (map-option key-of (last page)) [("records", array (map (record-json source) page))]
 
-list-blobs: VerifiedRepo -> String -> Option String -> Option Json
-list-blobs repo limit cursor = case (page-limit limit 1000, field "records" (repo-json repo)) of
-  (Some n, Some records) ->
-    let names = distinct-names (filter (after True cursor) (blob-names records)) in
-    case blob-page (take n names) None of
-      (items, next) ->
-        let tail = case next of None -> JObjEnd; Some key -> JObj "cursor" (JStr key) JObjEnd in
-        Some (JObj "cids" items tail)
-  _ -> None
+list-blobs: VerifiedRepo -> Nat -> Option String -> Json
+list-blobs source limit cursor =
+  let
+    names = map (\blob -> render-cid blob.cid) (concat-map (\item -> blobs-in item.value) (repo/records source))
+    page = take limit (filter (after Ascending cursor) (distinct names))
+  in with-cursor (last page) [("cids", strings page)]
+
+-- | Each collection with at least one record.
+collections: VerifiedRepo -> List String
+collections source = distinct (map (\item -> render-nsid (path-collection item.path)) (repo/records source))

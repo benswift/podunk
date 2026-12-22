@@ -1,177 +1,146 @@
+import batch
+import blobs
+import check
+import content
+import data/bytes
+import data/json
+import data/list
+import data/option
+import data/result
+import data/string
 import diff
 import event (commit-slice)
-import batch
-import blobs (blobs-valid)
-import data/machine (wrapping-neg-i64)
+import initial
+import listing (commit-json)
+import json (object, field, text-field, parse)
+import model
+import path
+import repository
+import repository as repo
+import signatures (PublicKey, local-public)
 import storage
 import syntax
-import path
-import model
-import repository
-import initial
-import signatures
-import data/json
-import data/option
-import data/list
-import data/bytes
-import data/string
-import text/json (parse-json)
-import text/parse (ParseOutcome, Parsed, Failed)
 
-export WriteResult (..), write-request, startup, current
+export Head (..), current, Startup (..), startup
+export Action (..), WriteError (..), write-request
 
-data WriteResult
-  | Written: Json -> WriteResult
-  | Invalid: WriteResult
-  | Conflict: WriteResult
-  | Unavailable: WriteResult
+-- | The verified repository and the stored bytes it came from.
+data Head = { repo: VerifiedRepo, snapshot: Snapshot }
 
-current: Did -> PublicKey -> [IO] Option (VerifiedRepo, Bytes, Bytes, Bytes)
+current: Did -> PublicKey -> [IO] Option Head
 current owner key = do
-  loaded <- load-head 0
-  case loaded of
-    None -> None
-    Some (packed, bytes, sig) -> do
-      checked <- verify-repo owner key bytes
-      case checked of
-        None -> None
-        Some repo -> Some (repo, packed, bytes, sig)
+  snapshot <-? load-snapshot
+  verified <-? verify-repo owner key snapshot.archive
+  Some (Head { repo = verified, snapshot })
 
-startup: Did -> Bool -> [IO] Option PublicKey
-startup owner upgrading = do
-  stamp <- revision-now 0
-  case (stamp, check-document JObjEnd) of
-    (Some rev, Some empty) -> do
-      result <- local-repo owner rev empty
-      case result of
-        None -> None
-        Some (pub, bytes) -> case local-public pub of
-          None -> None
-          Some key -> do
-            status <- if upgrading then upgrade-head owner key else save-head (bytes-new 0) bytes
-            if status < 0 then None else do
-              loaded <- current owner key
-              case loaded of
-                None -> None
-                Some _ -> Some key
-    _ -> None
+data Startup
+  | Serve
+  | Upgrade
+  deriving (Eq)
 
-matches: Option Json -> Option Json -> Bool
-matches expected actual = case (expected, actual) of
+-- | Derive the public key from the signing key, create a first head if there
+-- is none and verify what is stored.
+startup: Did -> Startup -> [IO] Option PublicKey
+startup owner mode = do
+  rev <-? revision-now
+  created <-? local-repo owner rev []
+  key <-? local-public created.public
+  ready <- case mode of
+    Upgrade -> upgrade-head owner key
+    Serve -> (do
+      result <- create-head created.archive
+      result /= SaveFailed)
+  _ <-? ensure ready
+  _ <-? current owner key
+  Some key
+
+-- | Only an explicit offline upgrade may attest a previously unsigned CAR.
+upgrade-head: Did -> PublicKey -> [IO] Bool
+upgrade-head owner key = case load-packed of
+  None -> False
+  Some archive -> case verify-repo owner key archive of
+    None -> False
+    Some _ -> (do
+      result <- replace-head archive archive
+      result == Saved)
+
+data Action
+  | Single Operation
+  | Batch
+
+data WriteError
+  | InvalidWrite
+  | SwapConflict
+  | WriteUnavailable
+
+-- An absent expectation always holds. Null expects no record.
+swap-ok: Option Json -> Option Cid -> Bool
+swap-ok expected actual = case (expected, actual) of
   (None, _) -> True
   (Some JNull, None) -> True
-  (Some (JStr a), Some (JStr b)) -> a == b
+  (Some (JStr text), Some cid) -> text == render-cid cid
   _ -> False
 
-check-swap: Json -> VerifiedRepo -> RepoPath -> Bool
-check-swap input repo path =
-  let previous = case get-record repo path None of None -> None; Some value -> field "cid" value in
-  matches (field "swapCommit" input) (field "cid" (repo-head repo)) && matches (field "swapRecord" input) previous
+record-swap-ok: Action -> Json -> List Write -> VerifiedRepo -> Bool
+record-swap-ok action input writes source = case (action, writes) of
+  (Single _, [write]) ->
+    swap-ok (field "swapRecord" input) (map-option (\item -> item.cid) (repo/lookup-record write.path source))
+  _ -> True
 
-output: VerifiedRepo -> RepoPath -> Bool -> Option Json
-output repo path deleting =
-  let metadata = JObj "commit" (repo-head repo) JObjEnd in
-  if deleting then Some metadata else case get-record repo path None of
-    None -> None
-    Some record -> case (field "uri" record, field "cid" record) of
-      (Some uri, Some cid) -> Some (JObj "uri" uri (JObj "cid" cid metadata))
-      _ -> None
-
-receipt-output: VerifiedRepo -> Option (RepoPath, Bool) -> Option Json
-receipt-output repo receipt = case receipt of
-  None -> Some (JObj "commit" (repo-head repo) JObjEnd)
-  Some (path, deleting) -> output repo path deleting
+parse-writes: Action -> Tid -> Json -> Option (List Write)
+parse-writes action rev input = case action of
+  Single operation -> map-option (\write -> [write]) (single-write operation rev input)
+  Batch -> do
+    items <-? field "writes" input
+    batch-writes rev items
 
 -- Unchanged records had their blobs checked when they were written.
-changed-blobs-valid: List Change -> Json -> [IO] Bool
-changed-blobs-valid items records = case items of
-  Nil -> True
-  Cons item rest -> case field (render-path (changed-path item)) records of
-    None -> changed-blobs-valid rest records
-    Some record -> if blobs-valid record then changed-blobs-valid rest records else False
+changed-blobs: VerifiedRepo -> List Change -> List Blob
+changed-blobs source items =
+  let written = filter-map (\item -> repo/lookup-record (changed-path item) source) items
+  in concat-map (\item -> blobs-in item.value) written
 
-persist: VerifiedRepo -> PublicKey -> Bytes -> Tid -> Option (RepoPath, Bool) -> Json -> [IO] WriteResult
-persist repo key old rev receipt records = case check-document records of
-  None -> Invalid
-  Some doc -> do
-    let owner = repo-owner repo
-    generated <- local-repo owner rev doc
-    case generated of
-      None -> Unavailable
-      Some (_, bytes) -> do
-        checked <- verify-repo owner key bytes
-        case checked of
-          None -> Unavailable
-          Some next -> case receipt-output next receipt of
-            None -> Unavailable
-            Some response -> case commit-slice repo next bytes of
-              None -> Invalid
-              Some (items, _) -> if not (changed-blobs-valid items records) then Invalid else do
-                status <- save-head old bytes
-                if status == 1 then Written response else if status == 0 then Conflict else Unavailable
+-- A single create or put also reports the record it wrote.
+response: Action -> List Write -> VerifiedRepo -> Json
+response action writes source =
+  let
+    metadata = [("commit", commit-json source)]
+    written = case (action, writes) of
+      (Single _, [write]) -> repo/lookup-record write.path source
+      _ -> None
+  in object (case written of
+    None -> metadata
+    Some item -> ("uri", JStr (repo/record-uri source item.path)) : ("cid", JStr (render-cid item.cid)) : metadata)
 
-#[diverges]
-change: String -> String -> String -> RepoPath -> Json -> VerifiedRepo -> PublicKey -> Bytes -> Tid -> [IO] WriteResult
-change rkey action collection path input repo key old rev =
-  let name = render-path path in
-  if not (check-swap input repo path) then Conflict else
-  case (field "records" (repo-json repo), field "rev" (repo-head repo)) of
-    (Some records, Some (JStr previous)) ->
-      let rest = drop-record name records in
-      if render-tid rev <= previous then Unavailable
-      else if action == "delete" then persist repo key old rev (Some (path, True)) rest
-      else case (field "record" input, field "validate" input) of
-        (Some record, validation) -> do
-          allowed <- allowed-record validation collection rkey record
-          let duplicate = case field name records of None -> False; Some _ -> True
-          if not allowed || (action == "create" && duplicate) then Invalid else case field "$type" record of
-            Some (JStr tag) -> if tag /= collection then Invalid else persist repo key old rev (Some (path, False)) (JObj name record rest)
-            _ -> Invalid
-        _ -> Invalid
-    _ -> Unavailable
+-- Sign the new contents, verify the result as a reader would, then store it.
+persist: Head -> PublicKey -> Tid -> List (RepoPath, Value) -> [IO] Result WriteError VerifiedRepo
+persist head key rev records = do
+  let owner = repo/owner head.repo
+  built <-? option-to-result WriteUnavailable (local-repo owner rev records)
+  next <-? option-to-result WriteUnavailable (verify-repo owner key built.archive)
+  slice <-? option-to-result InvalidWrite (commit-slice head.repo next built.archive)
+  stored <- blobs-valid (changed-blobs next slice.changes)
+  _ <-? expect stored InvalidWrite
+  result <- replace-head head.snapshot.packed built.archive
+  case result of
+    Saved -> Ok next
+    Stale -> Err SwapConflict
+    SaveFailed -> Err WriteUnavailable
 
-#[diverges]
-batch-request: Json -> VerifiedRepo -> PublicKey -> Bytes -> [IO] WriteResult
-batch-request input repo key old =
-  let owner = repo-owner repo in
-  case (field "repo" input, field "writes" input, field "records" (repo-json repo), field "rev" (repo-head repo)) of
-    (Some (JStr actor), Some items, Some records, Some (JStr previous)) ->
-      if actor /= render-did owner then Invalid
-      else if not (matches (field "swapCommit" input) (field "cid" (repo-head repo))) then Conflict
-      else case revision-now 0 of
-        None -> Unavailable
-        Some rev -> if render-tid rev <= previous then Unavailable else case apply-batch (field "validate" input) rev items records Nil 0 of
-          None -> Invalid
-          Some next -> persist repo key old rev None next
-    _ -> Invalid
-
-#[diverges]
-write-request: String -> Bytes -> VerifiedRepo -> PublicKey -> Bytes -> [IO] WriteResult
-write-request action body repo key old =
-  if bytes-len body > 65536 then Invalid else
-  case parse-json "write" body of
-    Failed _ -> Invalid
-    Parsed input _ -> if not (case field "validate" input of None -> True; Some (JBool _) -> True; _ -> False) then Invalid else if action == "batch" then batch-request input repo key old else case (field "repo" input, field "collection" input) of
-      (Some (JStr actor), Some (JStr collection)) ->
-        if actor /= render-did (repo-owner repo) then Invalid else do
-          stamp <- revision-now 0
-          case stamp of
-            None -> Unavailable
-            Some rev ->
-              let rkey = case field "rkey" input of Some (JStr text) -> text; None -> if action == "create" then render-tid rev else ""; _ -> "" in
-              case parse-path (string-concat-all [collection, "/", rkey]) of
-                None -> Invalid
-                Some path -> change rkey action collection path input repo key old rev
-      _ -> Invalid
-
--- Only an explicit offline upgrade may attest a previously unsigned CAR.
-upgrade-head: Did -> PublicKey -> [IO] I64
-upgrade-head owner key = case load-packed 0 of
-  None -> wrapping-neg-i64 1
-  Some archive -> do
-    verified <- verify-repo owner key archive
-    case verified of
-      None -> wrapping-neg-i64 1
-      Some _ -> do
-        changed <- save-head archive archive
-        if changed == 1 then 1 else wrapping-neg-i64 1
+write-request: Action -> Bytes -> Head -> PublicKey -> [IO] Result WriteError Json
+write-request action body head key = do
+  let source = head.repo
+  _ <-? expect (bytes-len body <= 65536) InvalidWrite
+  input <-? option-to-result InvalidWrite (parse body)
+  validation <-? option-to-result InvalidWrite (parse-validation input)
+  actor <-? option-to-result InvalidWrite (text-field "repo" input)
+  _ <-? expect (actor == render-did (repo/owner source)) InvalidWrite
+  rev <-? option-to-result WriteUnavailable revision-now
+  writes <-? option-to-result InvalidWrite (parse-writes action rev input)
+  _ <-? expect (swap-ok (field "swapCommit" input) (Some (repo/head-cid source))) SwapConflict
+  _ <-? expect (record-swap-ok action input writes source) SwapConflict
+  _ <-? expect (rev > repo/rev source) WriteUnavailable
+  let records = map (\item -> (item.path, item.value)) (repo/records source)
+  applied <-? option-to-result InvalidWrite (apply-writes validation records writes)
+  next <-? persist head key rev applied
+  Ok (response action writes next)

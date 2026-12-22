@@ -1,18 +1,18 @@
-import model
-import path
 import content
-import data/json
-import data/option
 import data/hash-map
 import data/list
+import data/option
 import data/string
+import edits (Index)
+import model
+import path
 
-export Change, changes, operations, changed-path
+export Change (..), changes, changed-path, operations
 
 data Change
-  | Created: RepoPath -> Cid -> Change
-  | Updated: RepoPath -> Cid -> Cid -> Change
-  | Deleted: RepoPath -> Cid -> Change
+  | Created RepoPath Cid
+  | Updated RepoPath Cid Cid
+  | Deleted RepoPath Cid
 
 changed-path: Change -> RepoPath
 changed-path change = case change of
@@ -20,47 +20,30 @@ changed-path change = case change of
   Updated path _ _ -> path
   Deleted path _ -> path
 
--- Examine the new index for additions and replacements, then the old
--- index for deletions. A path can appear only once in the result.
-by-path: Json -> HashMap String Json -> HashMap String Json
-by-path items found = case items of
-  JObj name value rest -> by-path rest (hash-map-insert-str name value found)
-  _ -> found
+by-path: Index -> HashMap String Cid
+by-path index = hash-map-from-pairs (map (\(path, cid) -> (render-path path, cid)) index)
 
-scan: Bool -> Json -> HashMap String Json -> List Change -> Option (List Change)
-scan deleting items other acc = case items of
-  JObjEnd -> Some acc
-  JObj name (JStr text) rest -> case (parse-path name, parse-cid text) of
-    (Some path, Some cid) -> case hash-map-lookup-str name other of
-      None -> scan deleting rest other (Cons (if deleting then Deleted path cid else Created path cid) acc)
-      Some (JStr prev) -> if deleting || prev == text then scan deleting rest other acc else case parse-cid prev of
-        Some old -> scan deleting rest other (Cons (Updated path old cid) acc)
-        None -> None
-      _ -> None
-    _ -> None
-  _ -> None
-
-changes: Document -> Document -> Option (List Change)
+-- | Every path that differs between two indexes, once each. An update
+-- carries the previous CID, then the new one.
+changes: Index -> Index -> List Change
 changes before after =
-  let old = document-json before in
-  let new = document-json after in
-  case scan False new (by-path old hash-map-empty) Nil of
-    None -> None
-    Some acc -> scan True old (by-path new hash-map-empty) acc
+  let
+    old = by-path before
+    new = by-path after
+    written = \(path, cid) -> case hash-map-lookup-str (render-path path) old of
+      None -> Some (Created path cid)
+      Some previous -> if previous == cid then None else Some (Updated path previous cid)
+    removed = \(path, cid) ->
+      if is-some (hash-map-lookup-str (render-path path) new) then None else Some (Deleted path cid)
+  in append-list (filter-map written after) (filter-map removed before)
 
-link: Cid -> Json
-link cid = JObj "$link" (JStr (render-cid cid)) JObjEnd
-
-operation: Change -> Json
+operation: Change -> Value
 operation change =
-  let name = render-path (changed-path change) in
-  let fields = case change of
-        Created _ cid -> JObj "action" (JStr "create") (JObj "cid" (link cid) JObjEnd)
-        Updated _ old cid -> JObj "action" (JStr "update") (JObj "cid" (link cid) (JObj "prev" (link old) JObjEnd))
-        Deleted _ old -> JObj "action" (JStr "delete") (JObj "cid" JNull (JObj "prev" (link old) JObjEnd)) in
-  JObj "path" (JStr name) fields
+  let details = case change of
+        Created _ cid -> [("action", Text "create"), ("cid", Link cid)]
+        Updated _ old cid -> [("action", Text "update"), ("cid", Link cid), ("prev", Link old)]
+        Deleted _ old -> [("action", Text "delete"), ("cid", Null), ("prev", Link old)]
+  in Fields (("path", Text (render-path (changed-path change))) : details)
 
-operations: List Change -> Json
-operations items = case items of
-  Nil -> JArrEnd
-  Cons change rest -> JArr (operation change) (operations rest)
+operations: List Change -> Value
+operations items = Items (map operation items)

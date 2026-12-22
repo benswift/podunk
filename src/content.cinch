@@ -1,90 +1,82 @@
-import data/bytes/build (bytes-clone)
+import buffer
+import check
 import data/bytes
-import data/string
-import data/char
+import data/bytes/build (bytes-clone, bytes-concat)
+import data/hash
 import data/list
 import data/option
 import data/result
+import data/string
+import relation/eq
 import text/base32
+import text/scan (string-upcase-ascii, string-downcase-ascii)
+import strings (strip-prefix)
 
-export Cid, Codec (..), parse-cid, render-cid, identify, cid-bytes, cid-codec
-export same-cid, parse-binary-cid, Block, seal, block-bytes, block-cid
+export Codec (..), Cid, cid-codec, cid-bytes, parse-cid, render-cid, parse-binary-cid, identify
+export Block, seal, block-cid, block-bytes
 
 data Codec
-  | Raw: Codec
-  | DagCbor: Codec
+  | Raw
+  | DagCbor
+  deriving (Eq)
 
-data Cid
-  | ContentId: Codec -> Bytes -> Cid
+-- | A CIDv1 with a SHA-256 digest. `bytes` stays private to this module
+-- because Bytes is mutable.
+data Cid = { codec: Codec, bytes: Bytes }
+
+instance Eq_Cid: Eq Cid
+  (==) a b = bytes-content-eq a.bytes b.bytes
+  (/=) a b = not (bytes-content-eq a.bytes b.bytes)
+
+instance Hash_Cid: Hash Cid
+  hash cid = hash cid.bytes
+
+-- Version 1, codec, SHA-256, 32-byte digest.
+prefix: Codec -> Bytes
+prefix codec = case codec of
+  Raw -> bytes-from-list [1, 85, 18, 32]
+  DagCbor -> bytes-from-list [1, 113, 18, 32]
 
 cid-codec: Cid -> Codec
-cid-codec value = case value of
-  ContentId codec _ -> codec
+cid-codec cid = cid.codec
 
 cid-bytes: Cid -> Bytes
-cid-bytes value = case value of
-  ContentId _ bytes ->
-    let out = bytes-new (bytes-len bytes) in
-    let copied = bytes-copy-range out bytes 0 0 (bytes-len bytes) in out
+cid-bytes cid = bytes-clone cid.bytes
 
-same-cid: Cid -> Cid -> Bool
-same-cid left right = case (left, right) of
-  (ContentId _ a, ContentId _ b) -> bytes-content-eq a b
-
-render-cid: Cid -> String
-render-cid value = case value of
-  ContentId _ bytes ->
-    let encoded = base32-raw-encode Base32Standard bytes in
-    pack (Cons 'b' (map to-lower-ascii (unpack encoded)))
-
-decode-cid: Bytes -> Option Cid
-decode-cid bytes =
-  if bytes-len bytes == 36 then
-    if bytes-get bytes 0 /= 1 || bytes-get bytes 2 /= 18 || bytes-get bytes 3 /= 32 then None
-    else if bytes-get bytes 1 == 85 then Some (ContentId Raw bytes)
-    else if bytes-get bytes 1 == 113 then Some (ContentId DagCbor bytes)
-    else None
-  else None
-
-parse-cid: String -> Option Cid
-parse-cid text =
-  if string-byte-length text /= 59 then None else
-  case base32-raw-decode Base32Standard (pack (map to-upper-ascii (drop 1 (unpack text)))) of
-    Err _ -> None
-    Ok bytes -> case decode-cid bytes of
-      None -> None
-      Some value -> if render-cid value == text then Some value else None
-
-identify: Codec -> Bytes -> Option Cid
-identify codec block =
-  let digest = sha256-bytes block in
-  if bytes-len digest == 32 then
-    let bytes = bytes-new 36 in
-    let version = bytes-set bytes 0 1 in
-    let format = case codec of Raw -> bytes-set bytes 1 85; DagCbor -> bytes-set bytes 1 113 in
-    let hash = bytes-set bytes 2 18 in
-    let size = bytes-set bytes 3 32 in
-    let copied = bytes-copy-range bytes digest 4 0 32 in
-    Some (ContentId codec bytes)
-  else None
+-- | The content address of a payload.
+identify: Codec -> Bytes -> Cid
+identify codec payload = Cid { codec, bytes = bytes-concat [prefix codec, sha256-bytes payload] }
 
 parse-binary-cid: Bytes -> Option Cid
-parse-binary-cid input = if bytes-len input == 36 then decode-cid (bytes-clone input) else None
+parse-binary-cid input = do
+  _ <-? ensure (bytes-len input == 36)
+  start <-? try-slice input 0 4
+  codec <-? find (\codec -> bytes-content-eq start (prefix codec)) [Raw, DagCbor]
+  Some (Cid { codec, bytes = bytes-clone input })
 
-data Block
-  | Sealed: Cid -> Bytes -> Block
+render-cid: Cid -> String
+render-cid cid = string-concat "b" (string-downcase-ascii (base32-raw-encode Base32Standard cid.bytes))
 
-seal: Codec -> Bytes -> Option Block
+-- | Only the canonical spelling parses, which excludes stray padding bits.
+parse-cid: String -> Option Cid
+parse-cid text = do
+  _ <-? ensure (string-byte-length text == 59)
+  digits <-? strip-prefix "b" text
+  bytes <-? result-to-option (base32-raw-decode Base32Standard (string-upcase-ascii digits))
+  cid <-? parse-binary-cid bytes
+  _ <-? ensure (render-cid cid == text)
+  Some cid
+
+-- | A payload paired with the CID computed from it.
+data Block = { cid: Cid, payload: Bytes }
+
+seal: Codec -> Bytes -> Block
 seal codec input =
-  let bytes = bytes-clone input in
-  case identify codec bytes of
-    None -> None
-    Some cid -> Some (Sealed cid bytes)
-
-block-bytes: Block -> Bytes
-block-bytes block = case block of
-  Sealed _ bytes -> bytes-clone bytes
+  let payload = bytes-clone input
+  in Block { cid = identify codec payload, payload }
 
 block-cid: Block -> Cid
-block-cid block = case block of
-  Sealed cid _ -> cid
+block-cid block = block.cid
+
+block-bytes: Block -> Bytes
+block-bytes block = bytes-clone block.payload

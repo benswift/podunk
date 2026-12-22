@@ -96,7 +96,7 @@ run = ["npm ci --prefix tools/pds --ignore-scripts --no-audit --no-fund", "npm r
 
 [tasks.pq-build]
 run = "cinch build src/pq.cinch -o .work/pq"
-sources = ["src/attestation.cinch", "src/pq.cinch", "tools/cinch-revision"]
+sources = ["src/*.cinch", "tools/cinch-revision"]
 outputs = [".work/pq"]
 
 [tasks.package]

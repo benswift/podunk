@@ -1,42 +1,41 @@
-import listing (distinct-names)
-import data/list
-import data/string
 import data/json
+import data/list
 import data/option
-import syntax
-import signatures
+import data/string
+import json (object, array, strings)
+import listing (collections)
 import repository
-import model
+import repository as repo
+import signatures
+import syntax
 
 export web-document, repo-description
 
+-- | The DID document for a did:web identifier that matches the handle.
 web-document: Did -> Handle -> PublicKey -> Option Json
 web-document owner name key =
-  let did = render-did owner in
-  let host = render-handle name in
-  if did /= string-concat "did:web:" host then None else
-  let names = JArr (JStr (string-concat "at://" host)) JArrEnd in
-  let endpoint = JObj "serviceEndpoint" (JStr (string-concat "https://" host)) JObjEnd in
-  let service = JObj "id" (JStr "#atproto_pds") (JObj "type" (JStr "AtprotoPersonalDataServer") endpoint) in
-  let pub = JObj "publicKeyMultibase" (JStr (render-multikey key)) JObjEnd in
-  let method = JObj "id" (JStr (string-concat did "#atproto")) (JObj "type" (JStr "Multikey") (JObj "controller" (JStr did) pub)) in
-  let entries = JObj "verificationMethod" (JArr method JArrEnd) (JObj "service" (JArr service JArrEnd) JObjEnd) in
-  Some (JObj "id" (JStr did) (JObj "alsoKnownAs" names entries))
-
-collections: Json -> List String
-collections records = case records of
-  JObj name _ rest -> case break (\c -> c == '/') (unpack name) of
-    (prefix, _) -> Cons (pack prefix) (collections rest)
-  _ -> Nil
-
-as-array: List String -> Json
-as-array items = case items of
-  Nil -> JArrEnd
-  Cons first rest -> JArr (JStr first) (as-array rest)
+  let
+    did = render-did owner
+    host = render-handle name
+    method = object [
+      ("id", JStr (string-concat did "#atproto")),
+      ("type", JStr "Multikey"),
+      ("controller", JStr did),
+      ("publicKeyMultibase", JStr (render-multikey key))]
+    service = object [
+      ("id", JStr "#atproto_pds"),
+      ("type", JStr "AtprotoPersonalDataServer"),
+      ("serviceEndpoint", JStr (string-concat "https://" host))]
+  in if did /= string-concat "did:web:" host then None else Some (object [
+    ("id", JStr did),
+    ("alsoKnownAs", strings [string-concat "at://" host]),
+    ("verificationMethod", array [method]),
+    ("service", array [service])])
 
 repo-description: VerifiedRepo -> Handle -> Json -> Json
-repo-description repo name doc =
-  let records = case field "records" (repo-json repo) of Some obj -> obj; None -> JObjEnd in
-  let names = as-array (distinct-names (collections records)) in
-  let info = JObj "didDoc" doc (JObj "collections" names (JObj "handleIsCorrect" (JBool True) JObjEnd)) in
-  JObj "did" (JStr (render-did (repo-owner repo))) (JObj "handle" (JStr (render-handle name)) info)
+repo-description source name doc = object [
+  ("did", JStr (render-did (repo/owner source))),
+  ("handle", JStr (render-handle name)),
+  ("didDoc", doc),
+  ("collections", strings (collections source)),
+  ("handleIsCorrect", JBool True)]

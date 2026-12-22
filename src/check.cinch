@@ -1,0 +1,12 @@
+import data/option
+import data/result
+
+export ensure, expect
+
+-- | Continue an `Option` block only if a condition holds.
+ensure: Bool -> Option Unit
+ensure ok = if ok then Some () else None
+
+-- | Continue a `Result` block only if a condition holds.
+expect: forall e. Bool -> e -> Result e Unit
+expect ok failure = if ok then Ok () else Err failure
