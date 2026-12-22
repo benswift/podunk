@@ -214,3 +214,48 @@ The container needs SYS_ADMIN within its user namespace for systemd to
 apply the unit's mount restrictions. The script checks for rootless
 Podman before starting it. The PDS unit has an empty capability set.
 This test does not exercise a host firewall or reverse proxy.
+
+## Import a signed repository offline
+
+Use a disposable account. Run `mise run setup:integration` and
+`mise run test:migration` for the complete local example. The test
+exports a signed CAR and an image from the TypeScript PDS, stops it,
+then imports into Cinch with a new signing key.
+
+For a manual test, freeze writes on the source. Obtain the DID, its
+trusted signing key in `did:key` form and the latest commit CID
+independently of the CAR. A valid signature alone permits an older
+snapshot. Set `archive` to the absolute path of the complete CAR from
+`com.atproto.sync.getRepo`. Download each referenced image separately
+with `com.atproto.sync.getBlob` and name the file by its CID.
+
+```sh
+server="$PWD/.work/server"
+sh tools/init-local.sh .work/destination repository.test
+# Copy the image files into .work/destination/blobs/ before importing.
+cd .work/destination
+"$server" import "$did" "$source_key" "$head_cid" "$archive" &&
+  "$server" local "$did"
+```
+
+Run the import before starting the new server. Starting it first creates
+an empty repository. Import will never replace an existing head.
+
+| Exit | Meaning |
+|---|---|
+| 0 | imported |
+| 2 | invalid arguments |
+| 3 | cannot read the CAR |
+| 4 | invalid or oversized CAR, wrong DID, signing key or commit |
+| 5 | clock, signing, verification or storage failure |
+| 6 | destination already has a head |
+| 7 | destination clock has not advanced beyond the source revision |
+| 8 | missing, damaged or unsupported blob |
+
+The CAR limit is 4 MiB. The rebuilt CAR and detached signature must fit
+within 4 MiB together. The importer reads the file before checking the
+size, so bound the input before invoking it. It retains record paths and
+CIDs. The new account has its own app password, sessions, keys and
+event sequence. This command leaves the source account and public DID
+document untouched. It does not implement the network account migration
+workflow or the HTTP importRepo endpoint.

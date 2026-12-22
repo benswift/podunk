@@ -1,0 +1,53 @@
+import repository
+import signatures
+import syntax
+import storage
+import model
+import cbor (encode-document)
+import initial (local-repo)
+import blobs (blobs-valid)
+import data/bytes
+import data/json
+import data/option
+import data/string
+
+export import-archive
+
+-- Compare canonical path-to-record-CID maps independently of the new commit.
+same-records: VerifiedRepo -> VerifiedRepo -> Bool
+same-records source target = case (repo-index source, repo-index target) of
+  (Some a, Some b) -> case (encode-document a, encode-document b) of
+    (Some x, Some y) -> bytes-content-eq x y
+    _ -> False
+  _ -> False
+
+install: VerifiedRepo -> Document -> Tid -> [IO] Int
+install source doc rev =
+  let owner = repo-owner source in
+  case local-repo owner rev doc of
+    None -> 5
+    Some (pub, archive) -> case local-public pub of
+      None -> 5
+      Some key -> case verify-repo owner key archive of
+        None -> 5
+        Some target -> if not (same-records source target) then 5 else do
+          status <- save-head (bytes-new 0) archive
+          if status == 1 then 0 else if status == 0 then 6 else 5
+
+import-archive: Did -> PublicKey -> String -> Bytes -> [IO] Int
+import-archive owner key expected archive =
+  if bytes-len archive > 4194304 then 4 else case verify-repo owner key archive of
+    None -> 4
+    Some source ->
+      let head = repo-head source in
+      case (field "cid" head, field "rev" head, field "records" (repo-json source)) of
+        (Some (JStr cid), Some (JStr previous), Some records) ->
+          if cid /= expected then 4 else case revision-now 0 of
+            None -> 5
+            Some rev ->
+              if render-tid rev <= previous then 7
+              else if not (blobs-valid records) then 8
+              else case check-document records of
+                None -> 4
+                Some doc -> install source doc rev
+        _ -> 4

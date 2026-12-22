@@ -1,0 +1,58 @@
+"""Move records and image bytes from the official PDS to a new local signer."""
+
+import json
+from pathlib import Path
+from subprocess import run
+from tempfile import TemporaryDirectory
+
+from integration import launch
+
+
+def client(url: str, root: Path, phase: str) -> None:
+    run(["node", "tools/pds/migration.mjs", url, root, phase], check=True, timeout=20)
+
+
+def check() -> None:
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        with launch(["node", "tools/pds/start.mjs", tmp, "relay"]) as url:
+            client(url, root, "source")
+        print("Verified official signed repository and downloaded its image")
+        source = json.loads((root / "session.json").read_bytes())
+        meta = json.loads((root / "metadata.json").read_bytes())
+        dest = root / "destination"
+        run(["sh", "tools/init-local.sh", dest, "repository.test"], check=True)
+        server = str(Path(".work/server").resolve())
+        archive = root / "source.car"
+        did = source["did"]
+        args = [server, "import", did, source["signing"], meta["head"], str(archive)]
+
+        def expect(command: list[str], status: int) -> None:
+            result = run(command, check=False, cwd=dest, timeout=15)
+            assert result.returncode == status, (result.returncode, status)
+
+        expect([*args[:2], "did:web:other.test", *args[3:]], 4)
+        expect([*args[:3], meta["unrelated"], *args[4:]], 4)
+        expect([*args[:4], meta["cid"], str(archive)], 4)
+        damaged = root / "truncated.car"
+        damaged.write_bytes(archive.read_bytes()[:-1])
+        expect([*args[:-1], str(damaged)], 4)
+        expect(args, 8)
+        blob = dest / "blobs" / meta["cid"]
+        blob.write_bytes(b"damaged")
+        expect(args, 8)
+        assert not (dest / "repo.sqlite").exists()
+        blob.write_bytes((root / "pixel").read_bytes())
+        expect(args, 0)
+        expect(args, 6)
+        for phase in ("destination", "restart"):
+            with launch([server, "local", did], dest) as url:
+                client(url, root, phase)
+            expect(args, 6)
+    print(
+        "Preserved the MST root and image, rejected overwrites and verified new writes after restart"
+    )
+
+
+if __name__ == "__main__":
+    check()

@@ -1,3 +1,4 @@
+import migration (import-archive)
 import appview
 import stream (serve-local)
 import car (read-car, write-blocks)
@@ -309,6 +310,11 @@ start-local mode did port =
 main: [IO] Int
 main = case process-args of
   Ok Nil -> listen Empty 0
+  Ok (Cons "import" (Cons did (Cons key (Cons expected (Cons file Nil))))) -> case (parse-did did, parse-did-key key) of
+    (Some owner, Some pub) -> case fs-read (path-from-string file) of
+      Err _ -> 3
+      Ok archive -> import-archive owner pub expected archive
+    _ -> 2
   Ok (Cons mode (Cons did Nil)) -> start-local mode did 0
   Ok (Cons "local" (Cons did (Cons port Nil))) -> case parse-uint port 10 16 of
     Ok n -> start-local "local" did n

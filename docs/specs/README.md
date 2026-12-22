@@ -117,3 +117,13 @@ inter-service authentication and proxying. Compare the reference
 Run `mise run test:appview` to check authenticated viewer state against
 the official AppView and verify the method, audience, issuer, lifetime,
 nonce and ES256 signature separately using @atproto/crypto.
+
+## Offline repository import
+
+The migration test adapts the export, blob transfer and repository
+comparison from the [PDS account migration test](https://github.com/bluesky-social/atproto/blob/c359beb45a1565b88ccae524c5ba6215e45d2bff/packages/pds/tests/account-migration.test.ts).
+The [repository specification](https://atproto.com/specs/repository)
+defines the signed commit and MST. The test uses the official PDS to
+create the source and @atproto/repo to check both signatures and compare
+the data roots across a change of signer. PLC rotation, activation and
+deactivation remain untested.
