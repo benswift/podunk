@@ -8,7 +8,7 @@ import data/result
 import text/base32
 
 export Cid, Codec (..), parse-cid, render-cid, identify, cid-bytes, cid-codec
-export parse-binary-cid, Block, seal, block-bytes, block-cid
+export same-cid, parse-binary-cid, Block, seal, block-bytes, block-cid
 
 data Codec
   | Raw: Codec
@@ -26,6 +26,10 @@ cid-bytes value = case value of
   ContentId _ bytes ->
     let out = bytes-new (bytes-len bytes) in
     let copied = bytes-copy-range out bytes 0 0 (bytes-len bytes) in out
+
+same-cid: Cid -> Cid -> Bool
+same-cid left right = case (left, right) of
+  (ContentId _ a, ContentId _ b) -> bytes-content-eq a b
 
 render-cid: Cid -> String
 render-cid value = case value of

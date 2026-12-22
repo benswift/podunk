@@ -72,7 +72,7 @@ read-block section =
         None -> None
         Some payload -> case seal (cid-codec cid) payload of
           None -> None
-          Some block -> if render-cid cid == render-cid (block-cid block) then Some block else None
+          Some block -> if same-cid cid (block-cid block) then Some block else None
 
 read-sections: Bytes -> Nat -> List Block -> Option (List Block)
 read-sections input pos acc =
@@ -87,7 +87,7 @@ read-sections input pos acc =
 contains: Cid -> List Block -> Bool
 contains root blocks = case blocks of
   Nil -> False
-  Cons block rest -> render-cid root == render-cid (block-cid block) || contains root rest
+  Cons block rest -> same-cid root (block-cid block) || contains root rest
 
 read-car: Bytes -> Option (Cid, List Block)
 read-car input = case read-frame input 0 of

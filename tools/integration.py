@@ -16,6 +16,14 @@ DESCRIBE = "/xrpc/com.atproto.server.describeServer"
 
 @contextmanager
 def launch(args: list[str], cwd: Path | None = None) -> Iterator[str]:
+    with launch_process(args, cwd) as (address, _):
+        yield address
+
+
+@contextmanager
+def launch_process(
+    args: list[str], cwd: Path | None = None
+) -> Iterator[tuple[str, int]]:
     with subprocess.Popen(
         args, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
     ) as proc:
@@ -28,7 +36,7 @@ def launch(args: list[str], cwd: Path | None = None) -> Iterator[str]:
             address = proc.stdout.readline().strip()
             if not address:
                 raise RuntimeError(f"No address from {args[0]}")
-            yield address
+            yield address, proc.pid
         finally:
             proc.stdin.close()
             if args[0] != "node":

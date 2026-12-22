@@ -1,3 +1,4 @@
+import diff
 import event (commit-slice)
 import batch
 import blobs (blobs-valid)
@@ -81,8 +82,16 @@ receipt-output repo receipt = case receipt of
   None -> Some (JObj "commit" (repo-head repo) JObjEnd)
   Some (path, deleting) -> output repo path deleting
 
+-- Unchanged records had their blobs checked when they were written.
+changed-blobs-valid: List Change -> Json -> [IO] Bool
+changed-blobs-valid items records = case items of
+  Nil -> True
+  Cons item rest -> case field (render-path (changed-path item)) records of
+    None -> changed-blobs-valid rest records
+    Some record -> if blobs-valid record then changed-blobs-valid rest records else False
+
 persist: VerifiedRepo -> PublicKey -> Bytes -> Tid -> Option (RepoPath, Bool) -> Json -> [IO] WriteResult
-persist repo key old rev receipt records = if not (blobs-valid records) then Invalid else case check-document records of
+persist repo key old rev receipt records = case check-document records of
   None -> Invalid
   Some doc -> do
     let owner = repo-owner repo
@@ -97,7 +106,7 @@ persist repo key old rev receipt records = if not (blobs-valid records) then Inv
             None -> Unavailable
             Some response -> case commit-slice repo next bytes of
               None -> Invalid
-              Some _ -> do
+              Some (items, _) -> if not (changed-blobs-valid items records) then Invalid else do
                 status <- save-head old bytes
                 if status == 1 then Written response else if status == 0 then Conflict else Unavailable
 

@@ -148,3 +148,7 @@ run = ["uv run --no-project python -B tools/check_oauth.py", "uv run --no-projec
 [tasks."test:consent-browser"]
 depends = ["server-build"]
 run = "uv run --no-project python -B tools/check_consent.py --browser"
+
+[tasks.measure]
+depends = ["server-build"]
+run = "uv run --no-project python -B tools/measure.py"

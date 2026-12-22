@@ -1,3 +1,4 @@
+import blockset
 import content
 import model
 import tree
@@ -9,19 +10,10 @@ import data/list
 import data/nat
 import data/option
 
-export restore-tree, restore-index, extract, link-target
+export restore-tree, restore-index, link-target
 
 data Walk
-  | Remaining: List Block -> Json -> Walk
-
-extract: String -> List Block -> Option (Block, List Block)
-extract target blocks = case blocks of
-  Nil -> None
-  Cons first rest ->
-    if render-cid (block-cid first) == target then Some (first, rest)
-    else case extract target rest of
-      None -> None
-      Some (block, others) -> Some (block, Cons first others)
+  | Remaining: BlockSet -> Json -> Walk
 
 link-target: Json -> Option String
 link-target value = case value of
@@ -49,7 +41,7 @@ visit depth link state = case link of
   _ -> if depth == 0 then None else case link-target link of
     None -> None
     Some target -> case state of
-      Remaining blocks records -> case extract target blocks of
+      Remaining blocks records -> case take-block target blocks of
         None -> None
         Some (block, rest) -> case decode-document (block-bytes block) of
           None -> None
@@ -72,7 +64,7 @@ walk-entries depth previous entries state = case entries of
       _ -> None
   _ -> None
 
-restore-index: Cid -> List Block -> Option (Document, List Block)
+restore-index: Cid -> BlockSet -> Option (Document, BlockSet)
 restore-index root blocks =
   let link = JObj "$link" (JStr (render-cid root)) JObjEnd in
   case visit 129 link (Remaining blocks JObjEnd) of
@@ -84,6 +76,8 @@ restore-index root blocks =
     _ -> None
 
 restore-tree: Cid -> List Block -> Option Document
-restore-tree root blocks = case restore-index root blocks of
-  Some (doc, Nil) -> Some doc
+restore-tree root blocks = case restore-index root (block-set blocks) of
+  Some (doc, others) -> case block-names others of
+    Nil -> Some doc
+    _ -> None
   _ -> None

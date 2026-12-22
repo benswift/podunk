@@ -1,0 +1,44 @@
+import content
+import data/hash-map
+import data/list
+import data/nat
+import data/option
+import data/string
+
+export BlockSet, block-set, take-block, find-block, block-names
+
+-- Blocks by rendered CID, with a count for each. An archive can repeat a
+-- block, and taking one copy must leave the others visible so that callers
+-- can still reject unexpected leftovers.
+data BlockSet
+  | Counted: HashMap String (Block, Nat) -> BlockSet
+
+add-all: List Block -> HashMap String (Block, Nat) -> HashMap String (Block, Nat)
+add-all blocks found = case blocks of
+  Nil -> found
+  Cons block rest ->
+    let name = render-cid (block-cid block) in
+    let count = case hash-map-lookup-str name found of None -> 0; Some (_, n) -> n in
+    add-all rest (hash-map-insert-str name (block, count + 1) found)
+
+block-set: List Block -> BlockSet
+block-set blocks = Counted (add-all blocks hash-map-empty)
+
+find-block: String -> BlockSet -> Option Block
+find-block name blocks = case blocks of
+  Counted found -> case hash-map-lookup-str name found of
+    None -> None
+    Some (block, _) -> Some block
+
+take-block: String -> BlockSet -> Option (Block, BlockSet)
+take-block name blocks = case blocks of
+  Counted found -> case hash-map-lookup-str name found of
+    None -> None
+    Some (block, count) ->
+      if count <= 1 then Some (block, Counted (hash-map-delete-str name found))
+      else Some (block, Counted (hash-map-insert-str name (block, count - 1) found))
+
+-- Each distinct CID once, in no particular order.
+block-names: BlockSet -> List String
+block-names blocks = case blocks of
+  Counted found -> hash-map-keys found

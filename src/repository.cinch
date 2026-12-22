@@ -1,4 +1,5 @@
 import tree (covering-proof)
+import blockset
 import car
 import cbor
 import content
@@ -9,6 +10,7 @@ import restore
 import signatures
 import syntax
 import data/bytes
+import data/hash-map
 import data/list
 import data/option
 import data/json
@@ -47,16 +49,14 @@ envelope owner obj = case obj of
       _ -> None
   _ -> None
 
-lookup-record: String -> List Block -> Option Document
-lookup-record target payloads = case payloads of
-  Nil -> None
-  Cons block rest ->
-    if render-cid (block-cid block) /= target then lookup-record target rest else
-    case cid-codec (block-cid block) of
+lookup-record: String -> BlockSet -> Option Document
+lookup-record target payloads = case find-block target payloads of
+  None -> None
+  Some block -> case cid-codec (block-cid block) of
       Raw -> None
       DagCbor -> decode-document (block-bytes block)
 
-records-for: Json -> List Block -> Option Json
+records-for: Json -> BlockSet -> Option Json
 records-for index payloads = case index of
   JObjEnd -> Some JObjEnd
   JObj key (JStr target) rest -> case parse-path key of
@@ -71,7 +71,7 @@ records-for index payloads = case index of
 verify-repo: Did -> PublicKey -> Bytes -> [IO] Option VerifiedRepo
 verify-repo owner key archive = case read-car archive of
   None -> None
-  Some (root, blocks) -> case extract (render-cid root) blocks of
+  Some (root, blocks) -> case take-block (render-cid root) (block-set blocks) of
     None -> None
     Some (commit, rest) -> case cid-codec root of
       Raw -> None
@@ -85,15 +85,17 @@ verify-repo owner key archive = case read-car archive of
               None -> None
               Some (index, payloads) -> case records-for (document-json index) payloads of
                 None -> None
-                Some records -> if all (referenced (document-json index)) payloads then Some (Verified owner rev root (document-json index) records) else None
+                Some records -> if all-referenced (document-json index) payloads then Some (Verified owner rev root (document-json index) records) else None
 
-has-reference: String -> Json -> Bool
-has-reference target index = case index of
-  JObj _ (JStr cid) rest -> cid == target || has-reference target rest
-  _ -> False
+references: Json -> HashMap String Bool -> HashMap String Bool
+references index found = case index of
+  JObj _ (JStr cid) rest -> references rest (hash-map-insert-str cid True found)
+  _ -> found
 
-referenced: Json -> Block -> Bool
-referenced index block = has-reference (render-cid (block-cid block)) index
+all-referenced: Json -> BlockSet -> Bool
+all-referenced index payloads =
+  let known = references index hash-map-empty in
+  all (\name -> case hash-map-lookup-str name known of Some _ -> True; None -> False) (block-names payloads)
 
 repo-owner: VerifiedRepo -> Did
 repo-owner repo = case repo of
@@ -119,11 +121,11 @@ record-proof repo archive path = case repo of
   Verified _ _ root index _ ->
     let name = render-path path in
     case (read-car archive, check-document index) of
-      (Some (_, blocks), Some doc) -> case (extract (render-cid root) blocks, covering-proof doc [name]) of
+      (Some (_, blocks), Some doc) -> case (take-block (render-cid root) (block-set blocks), covering-proof doc [name]) of
         (Some (commit, rest), Some (top, children)) -> case field name index of
           None -> write-car commit (Cons top children)
-          Some (JStr cid) -> case extract cid rest of
-            Some (record, _) -> write-car commit (Cons top (Cons record children))
+          Some (JStr cid) -> case find-block cid rest of
+            Some record -> write-car commit (Cons top (Cons record children))
             None -> None
           _ -> None
         _ -> None

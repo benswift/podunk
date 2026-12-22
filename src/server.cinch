@@ -6,7 +6,7 @@ import appview
 import stream (serve-local)
 import car (read-car, write-blocks)
 import content
-import restore (extract)
+import blockset
 import text/url (url-values-get-all)
 import identity
 import data/machine
@@ -71,7 +71,7 @@ read-record repo request =
           Some record -> reply 200 record
     _ -> problem 400 "InvalidRequest" "Expected repo, collection and rkey"
 
-requested-blocks: List Bytes -> List Block -> List String -> List Block -> HttpWireResponse
+requested-blocks: List Bytes -> BlockSet -> List String -> List Block -> HttpWireResponse
 requested-blocks keys blocks seen found = case keys of
   Nil -> case write-blocks (reverse found) of
     None -> problem 500 "InternalServerError" "Cannot encode blocks"
@@ -80,7 +80,7 @@ requested-blocks keys blocks seen found = case keys of
     None -> problem 400 "InvalidRequest" "Invalid CID encoding"
     Some key -> case parse-cid key of
       None -> problem 400 "InvalidRequest" "Invalid CID"
-      Some cid -> if elem key seen then requested-blocks rest blocks seen found else case extract (render-cid cid) blocks of
+      Some cid -> if elem key seen then requested-blocks rest blocks seen found else case take-block (render-cid cid) blocks of
         None -> problem 400 "BlockNotFound" "Unknown block"
         Some (block, others) -> requested-blocks rest others (Cons key seen) (Cons block found)
 
@@ -91,7 +91,7 @@ blocks-response archive request = case req-query request of
     Nil -> problem 400 "InvalidRequest" "Expected cids"
     keys -> case read-car archive of
       None -> problem 500 "InternalServerError" "Cannot read repository"
-      Some (_, blocks) -> requested-blocks keys blocks Nil Nil
+      Some (_, blocks) -> requested-blocks keys (block-set blocks) Nil Nil
 
 proof-response: VerifiedRepo -> Bytes -> HttpWireRequest -> HttpWireResponse
 proof-response repo archive request = case (req-query-param request "collection", req-query-param request "rkey") of

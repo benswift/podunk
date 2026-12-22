@@ -5,7 +5,7 @@ import tree
 import model
 import content
 import car
-import restore
+import blockset
 import syntax
 import formats
 import path
@@ -20,12 +20,12 @@ import text/base64/encoding (base64-encode-text, base64-raw-standard-encoding)
 
 export commit-slice, commit-frame, sync-frame, cursor-notice, account-frame
 
-payloads: Json -> List String -> List Block -> List String -> List Block -> Option (List Block)
+payloads: Json -> List String -> BlockSet -> List String -> List Block -> Option (List Block)
 payloads index keys blocks seen acc = case keys of
   Nil -> Some acc
   Cons key rest -> case field key index of
     None -> payloads index rest blocks seen acc
-    Some (JStr cid) -> if elem cid seen then payloads index rest blocks seen acc else case extract cid blocks of
+    Some (JStr cid) -> if elem cid seen then payloads index rest blocks seen acc else case take-block cid blocks of
       None -> None
       Some (block, others) -> payloads index rest others (Cons cid seen) (Cons block acc)
     _ -> None
@@ -33,7 +33,7 @@ payloads index keys blocks seen acc = case keys of
 event-car: Document -> List String -> String -> Bytes -> Option Bytes
 event-car index keys cid archive = case read-car archive of
   None -> None
-  Some (root, blocks) -> if render-cid root /= cid then None else case extract cid blocks of
+  Some (root, blocks) -> if render-cid root /= cid then None else case take-block cid (block-set blocks) of
     None -> None
     Some (commit, rest) -> case keys of
       Nil -> write-car commit Nil

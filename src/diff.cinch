@@ -3,6 +3,7 @@ import path
 import content
 import data/json
 import data/option
+import data/hash-map
 import data/list
 import data/string
 
@@ -21,11 +22,16 @@ changed-path change = case change of
 
 -- Examine the new index for additions and replacements, then the old
 -- index for deletions. A path can appear only once in the result.
-scan: Bool -> Json -> Json -> List Change -> Option (List Change)
+by-path: Json -> HashMap String Json -> HashMap String Json
+by-path items found = case items of
+  JObj name value rest -> by-path rest (hash-map-insert-str name value found)
+  _ -> found
+
+scan: Bool -> Json -> HashMap String Json -> List Change -> Option (List Change)
 scan deleting items other acc = case items of
   JObjEnd -> Some acc
   JObj name (JStr text) rest -> case (parse-path name, parse-cid text) of
-    (Some path, Some cid) -> case field name other of
+    (Some path, Some cid) -> case hash-map-lookup-str name other of
       None -> scan deleting rest other (Cons (if deleting then Deleted path cid else Created path cid) acc)
       Some (JStr prev) -> if deleting || prev == text then scan deleting rest other acc else case parse-cid prev of
         Some old -> scan deleting rest other (Cons (Updated path old cid) acc)
@@ -38,9 +44,9 @@ changes: Document -> Document -> Option (List Change)
 changes before after =
   let old = document-json before in
   let new = document-json after in
-  case scan False new old Nil of
+  case scan False new (by-path old hash-map-empty) Nil of
     None -> None
-    Some acc -> scan True old new acc
+    Some acc -> scan True old (by-path new hash-map-empty) acc
 
 link: Cid -> Json
 link cid = JObj "$link" (JStr (render-cid cid)) JObjEnd
