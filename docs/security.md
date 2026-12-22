@@ -1,8 +1,14 @@
-# Security review for the isolated Linux alpha
+# Security review for the isolated Linux release
 
 Use a dedicated machine with trusted local users and disposable accounts.
 The review covers the packaged Linux x86_64 service and the local test
 network. Public deployment remains outside the tested configuration.
+
+A separate Claude agent reviewed 0.1.0-alpha.5 by reading the source and
+attacking the package on loopback. It reported no authentication bypass,
+scope escalation, path traversal or memory-safety error. It found several
+ways to stall the server, which 0.1.0 fixes and `mise run test:load`
+covers. No person outside the project has reviewed the code.
 
 ## Access and transport
 
@@ -11,6 +17,11 @@ the host can read published data. The operator token can change account
 status and approve OAuth requests. An app password can create sessions
 with broad repository access. Keep both out of browser storage, command
 arguments and logs.
+
+The server answers requests for 127.0.0.1, localhost and the configured
+handle. It rejects other Host values, so a website cannot read it by
+pointing a hostname at the loopback address. It also rejects WebSocket
+upgrades that carry an Origin header.
 
 The Caddy ingress test checks HTTPS and WSS with a private CA. The
 read-only allowlist excludes the private OAuth and operator routes.
@@ -28,6 +39,53 @@ The browser never receives the permanent operator token. A client can
 still misrepresent its intentions to an operator. Check both the client
 and callback before approving the request.
 
+## Availability
+
+The server handles one request at a time.
+
+- Caddy buffers request bodies and responses, so slow public clients wait
+  on Caddy. Each concurrent download can use 5 MB of Caddy's memory, and
+  Caddy sets no connection limit.
+- A WebSocket control frame must arrive within half a second of its first
+  byte. Otherwise the server drops the subscriber.
+- There is one subscription slot. Caddy only forwards subscriptions from
+  the addresses in PDS_RELAY.
+- Local processes bypass Caddy. Each idle connection can hold the server
+  for five seconds, in both plain and hybrid TLS modes.
+- The request limits apply to the whole account, so an attacker who can
+  reach the login route can delay the owner.
+
+## Resource use
+
+Each read and write verifies the complete repository. `mise run measure`
+gave these medians on the development host with 100-byte records.
+
+| Records | CAR | Read | Write | Peak memory |
+|---:|---:|---:|---:|---:|
+| 1 | 570 B | 2 ms | 6 ms | 17 MiB |
+| 200 | 53 kB | 17 ms | 57 ms | 18 MiB |
+| 1,000 | 263 kB | 81 ms | 265 ms | 21 MiB |
+| 4,000 | 1.0 MB | 316 ms | 1.0 s | 35 MiB |
+| 8,000 | 2.1 MB | 638 ms | 2.1 s | 54 MiB |
+| 70 | 4.1 MB | 30 ms | 101 ms | 49 MiB |
+
+The last row uses 59,000-byte records near the 4 MiB snapshot limit.
+A write that would pass the limit fails and leaves the head unchanged.
+The database keeps 64 snapshots, up to 256 MiB. The blob directory has no
+quota and keeps images after their records are deleted.
+
+## Service isolation
+
+The systemd unit runs without capabilities, with a read-only root, a
+system call filter, a 512 MiB memory limit and IP traffic restricted to
+loopback. The Ubuntu guest test checks the running process. The AppView
+and OAuth metadata connections also use loopback, so the unit needs no
+outbound network access. Host firewall rules for Caddy are up to the operator.
+
+The packaged binaries use PIE and have a non-executable stack. They also
+contain [ELF text relocations](../CINCH.md#elf-text-relocations-on-linux-x86_64),
+so the unit cannot set MemoryDenyWriteExecute.
+
 ## Backup trust
 
 The recovery command requires a trusted head CID and ML-DSA public
@@ -39,24 +97,14 @@ only backups protected against tampering. Follow the
 [offline recovery procedure](../deploy/README.md#backup-and-restore)
 before accepting requests.
 
-## Outstanding release checks
+## Before a public deployment
 
-- Measure memory use, database growth and latency near the 4 MiB snapshot
-  limit. Each write rebuilds a complete tree. The server retains up to 64
-  snapshots. The blob directory can continue growing after record deletion.
-- Review write timeouts, slow consumers and resource exhaustion under load.
-  The account-wide request limits can also delay the legitimate owner.
-- Verify the signing-key rotation procedure with a trusted directory.
-  Local PLC tests exercise a disposable identity. They do not test an
-  operator losing a rotation key.
-- Review the Cinch crypto dependencies and runtime with an independent
-  reviewer. OpenSSL interoperability tests establish compatible outputs.
-  Key erasure and side-channel properties remain unverified.
-- Review host firewall rules, outbound network policy, binary hardening
-  and isolation of the local gateway processes before expanding access.
-
-The packaged Linux binaries use PIE and have a non-executable stack.
-They also contain [ELF text relocations](../CINCH.md#elf-text-relocations-on-linux-x86_64).
-The Ubuntu guest can start the service under its current unit settings.
-Check compatibility with stricter executable-memory policies before
-deploying elsewhere.
+- Have an independent person review the Cinch cryptography and runtime.
+  Interoperability tests establish compatible outputs. Key erasure and
+  side-channel properties remain unverified.
+- Rehearse key rotation against the real directory. Local tests cover
+  did:web rotation and a disposable PLC directory. They do not cover an
+  operator losing a PLC rotation key.
+- Serve requests concurrently, or cache the verified repository, before
+  exposing a repository with thousands of records.
+- Add blob quotas and per-client limits at the ingress.

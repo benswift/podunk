@@ -17,7 +17,7 @@ A valid identifier prints `valid:` followed by its original spelling. Rejection 
 
 The default tests run offline after setup and the first build. Run `mise run conformance` to regenerate [the report](../CONFORMANCE.md) and conformance.json. To update the CC0 snapshot from a clean vendor tree run `mise exec -- sh tools/update-interop.sh FULL_COMMIT_SHA` and review both diffs. The formatter covers Python tooling. The smoke task exits 2 until a Bluesky browser client runs locally with the two test accounts.
 
-The default task currently exits non-zero for two discrepancies. The NSID fixture exceeds the specified authority limit. The incremental TypeScript MST differs from both Cinch and fresh TypeScript trees after deleting the last key. See [the reproducer](specs/README.md#empty-tree-regression).
+Two upstream discrepancies are pinned by exact position. One NSID fixture exceeds the specified authority limit, and the report still counts it as FAIL. The incremental TypeScript MST differs from Cinch, Indigo and fresh TypeScript trees after deleting the last key. The tasks print both and pass. Any other failure, or either discrepancy disappearing, fails the run. See [the reproducer](specs/README.md#empty-tree-regression).
 
 
 `mise run probes` exercises the standard library and SQLite FFI separately from the identifier suite. See [Cinch notes](../CINCH.md) for dependencies.
@@ -134,8 +134,8 @@ suite, including every pinned fixture.
 
 After a successful build, test stages run independently so an integration
 failure still leaves a conformance report. CI checks both generated files
-against Git and uploads them for 14 days. The two known discrepancies fail
-CI just as they fail `mise run test`. See the [reproducer](specs/README.md#empty-tree-regression)
+against Git and uploads them for 14 days. The two known
+discrepancies are pinned as they are in `mise run test`. See the [reproducer](specs/README.md#empty-tree-regression)
 and [fixture report](../CONFORMANCE.md).
 
 ## Official client workflow
@@ -286,6 +286,29 @@ event sequence. This command leaves the source account and public DID
 document untouched. It does not implement the network account migration
 workflow or the HTTP importRepo endpoint.
 
+## Rotate a did:web signing key
+
+Import the account into a fresh directory, which has its own keys. Record
+the public key from `/.well-known/did.json` and the latest commit CID,
+export the CAR, then stop the old server. Copy `blobs/` across and run the
+[offline import](#import-a-signed-repository-offline) with the same DID
+and handle. Start the new directory in place of the old one. The DID
+document then serves the new key. `mise run test:migration` checks that
+records keep their CIDs and that the old key no longer verifies new commits.
+
+Event numbering starts again at 1. A relay holding a higher cursor gets
+FutureCursor and must subscribe again without one. For did:plc, the
+holder of the PLC rotation key must also update the directory. The server
+holds no PLC rotation key.
+
+## Load and resource tests
+
+`mise run test:load` needs `mise run setup:integration`. It holds
+connections open through Caddy and directly, checks foreign Host and
+Origin headers, and reads and writes a repository of 4,000 records.
+`mise run measure` prints latency, peak memory and database growth for
+several repository sizes. [Results](security.md#resource-use).
+
 ## Read-only federation test
 
 The relay test starts Caddy on 127.0.0.1 with a disposable certificate
@@ -298,8 +321,10 @@ The sample deploy/Caddyfile requires PDS_HOST, PDS_CERT and PDS_KEY.
 It defaults to loopback and port 443, with the native server on port 2583.
 PDS_BIND, PDS_TLS_PORT and PDS_PORT override those defaults. It uses
 a supplied certificate and disables automatic issuance. Only the listed
-GET routes pass through. The server still supports one subscriber and
-has no per-client rate limiter. Keep this test deployment isolated.
+GET routes pass through. PDS_RELAY lists the addresses allowed to use the
+single subscription slot and defaults to 127.0.0.1/32. Caddy buffers
+requests and responses so that a slow client does not occupy the PDS.
+There is no per-client rate limiter. Keep this test deployment isolated.
 
 ## Loopback OAuth
 

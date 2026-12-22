@@ -210,6 +210,18 @@ on app.bsky.feed.post with validation enabled. The regular repository
 writer checks the owner, key, record and existing state. The scope
 does not authorise batch, update, delete or blob operations.
 
+## Request boundary
+
+`trusted-host` accepts loopback names and the configured handle before any
+route runs. WebSocket upgrades must also carry no Origin. One thread
+serves requests and the subscriber in turn, so each socket operation has a
+timeout and each control frame has one deadline.
+
+Verification indexes an archive's blocks by CID and counts repeats. Taking
+a tree node removes one copy. Any block left over must be a referenced
+record, so repeated or unrelated nodes are still rejected. A write checks
+the image files of the records it changes. Import and recovery check them all.
+
 ## Offline recovery
 
 `server recover DID CID PIN` checks the ML-DSA public key derived from

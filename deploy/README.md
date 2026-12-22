@@ -1,6 +1,6 @@
-# cinch-pds 0.1.0-alpha.5
+# cinch-pds 0.1.0
 
-Local testing only. Use a disposable identity. The server binds to
+For isolated testing on Linux. Use a disposable identity. The server binds to
 127.0.0.1. Anyone on the host can read published records and linked images.
 Use app passwords for general writes. Loopback OAuth supports identity
 access and post creation for a pinned HTTPS client with
@@ -84,6 +84,9 @@ image files. WebSocket replay can disclose deleted records from retained
 snapshots. Only one subscription is supported on the local port. The test account
 has no public DID registration or recovery service.
 The database keeps up to 64 snapshots including deleted records (up to 256 MiB).
+The server handles one request at a time and verifies the whole repository
+for each. On the development host a read took about 0.1 s per 1,000 small
+records and a write about 0.3 s. Event numbering restarts after an import.
 
 ## Optional local AppView
 
@@ -103,8 +106,12 @@ history. It retains the signed head and files. Back up before moving
 the account.
 
 The included Caddyfile is a read-only test configuration. It defaults
-to loopback and needs PDS_HOST, PDS_CERT and PDS_KEY. The private
-operator endpoints and OAuth routes stay on the native port.
+to loopback and needs PDS_HOST, PDS_CERT and PDS_KEY. Set PDS_RELAY to the
+space-separated CIDR ranges allowed to subscribe to events (default
+127.0.0.1/32). There is one subscription slot, so an open range lets
+anyone block your relay. The private operator endpoints and OAuth routes
+stay on the native port. The native port only answers requests for
+127.0.0.1, localhost or the configured handle.
 
 ## Local consent
 

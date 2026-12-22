@@ -6,13 +6,14 @@ records over XRPC, restart the server and export the signed repository from
 SQLite.
 
 The official TypeScript client can log in with a local app password and
-publish a post with an image. The Linux 0.1.0-alpha.5 package supports one
+publish a post with an image. The Linux 0.1.0 package supports one
 WebSocket subscriber, replay across restarts and authenticated reads
 from a local AppView. Tests use two isolated accounts and an
 Indigo relay. The [development guide](docs/development.md) covers offline
 migration, a read-only Caddy endpoint and loopback OAuth. The operator can
 approve identity access or allow a pinned client to create posts.
-Keep this alpha on an isolated network. See the [security review](docs/security.md).
+Keep this release on an isolated network with a disposable account. See the
+[security review and limits](docs/security.md).
 
 ## Local test account
 
@@ -35,7 +36,7 @@ See [hybrid TLS, ML-DSA backup verification and account upgrades](docs/developme
 
 ## Development
 
-Run `mise run package` to build the local Linux alpha archive in `.work/`.
+Run `mise run package` to build the local Linux archive in `.work/`.
 See [installation and recovery](deploy/README.md).
 
 See the [test commands](docs/development.md), [conformance report](CONFORMANCE.md),

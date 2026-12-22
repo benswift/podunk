@@ -193,3 +193,22 @@ in ELF apply stubs for indirect tail calls. Its shared-library path
 disables this optimisation. A compiler option for position-independent
 executable stubs would help deployments that restrict text relocations.
 We have not changed the compiler or relaxed host policy.
+
+## Lookups and server loops
+
+data/map is an unbalanced tree, so sorted keys degrade it to a list.
+data/hash-map balances on the digest and has String variants such as
+hash-map-lookup-str. src/blockset.cinch uses it to find blocks by CID.
+Scanning a list and rendering each CID took a 1,600-record read past five
+seconds. The indexed version takes about 0.13 seconds.
+
+text/http removes Host from the header map while parsing. Use `req-host`.
+`req-header-values request "Host"` is always empty for a parsed request.
+
+`http-serve-tls-listener-n` sets no socket timeouts, so one silent client
+blocks it. src/server.cinch accepts sockets itself, sets both timeouts and
+calls `http-serve-tls-with`. `net-read-timeout` restarts for each read.
+Use `net-read-deadline` to bound a whole message.
+
+A cold server build takes about four minutes on one core. `cinch check`
+finds type errors without generating code.

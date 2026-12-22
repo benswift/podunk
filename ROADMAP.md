@@ -9,7 +9,8 @@
 - [x] 2. Parse and render DIDs, handles and AT identifiers.
 - [x] 2. Parse repository paths and strict public AT URIs without fragments.
 - [x] 2. Run every syntax fixture, including CID candidates, URIs, timestamps and language tags.
-- [ ] 2. Resolve the NSID fixture conflict recorded in CONFORMANCE.md. Check normalisation and fragment support.
+- [x] 2. Pin the NSID fixture that exceeds the specified authority limit. The report still counts it as FAIL.
+- [ ] 2. Report the NSID fixture upstream. Check normalisation and fragment support.
 - [x] 3. Parse and generate canonical raw and DAG-CBOR content addresses from supplied bytes.
 - [x] 3. Check the upstream data-model cases and compare encoded CBOR and CIDs with TypeScript.
 - [x] 3. Decode canonical CBOR and test invalid lengths, map order and signed integer edges.
@@ -23,7 +24,8 @@
 - [x] 4. Create disposable P-256 and secp256k1 initial commits and verify the complete archives with TypeScript.
 - [x] 4. Compare every intermediate root of a 100-edit history with independently rebuilt trees.
 - [x] 4. Check all 100 roots against a single incremental Indigo tree across emptying and rebuilding.
-- [ ] 4. Resolve the incremental TypeScript MST discrepancy after emptying a tree.
+- [x] 4. Pin the @atproto/repo 0.13.0 discrepancy after emptying a tree to its exact edits.
+- [ ] 4. Report the empty-tree discrepancy upstream.
 - [x] 5. Persist one signed snapshot and test rollback, stale writes and restart.
 - [x] 5. Retain the last 64 signed snapshots in sequence and roll back failed history inserts.
 - [ ] 5. Add migrations, block storage, blob lifecycle and durable events.
@@ -64,9 +66,14 @@
 - [ ] 8. Verify identity resolution, subscriptions, relay sync, proxying and migration in isolation.
 - [x] 9. Verify detached ML-DSA-65 signatures and hybrid-only TLS with OpenSSL 3.5.
 - [x] 9. Verify independent recovery pins, linked blobs and credential revocation before restarting a restored account.
-- [ ] 9. Review key rotation, offline pinning, replay protection and Cinch crypto assurance.
+- [x] 9. Rotate a did:web signing key through an offline import and reject the retired key.
+- [ ] 9. Obtain an independent human review of the Cinch crypto and runtime.
 - [x] 9. Bound AppView requests and test independent login, OAuth and account limits across restarts and database failures.
-- [ ] 9. Review secrets, limits, backups, deployment, performance and security.
+- [x] 9. Review secrets, limits, backups, deployment, performance and security for isolated use.
+- [x] 9. Index blocks by CID so that verification scales linearly with record count.
+- [x] 9. Bound slow clients, control frames and silent TLS connections. Reject foreign hosts and browser WebSockets.
+- [ ] 9. Serve requests concurrently or cache the verified repository. Support several subscribers.
+- [ ] 9. Add blob quotas and keep event numbering across an import.
 
 ## Release criteria
 
@@ -77,4 +84,4 @@
 - [x] 0.1.0-alpha.3. Exercise login, posting and social interactions through an existing Bluesky client and isolated AppView.
 - [x] 0.1.0-alpha.4. Test operator-controlled account transitions, proof-bound loopback OAuth and read-only HTTPS federation in isolation.
 - [x] 0.1.0-alpha.5. Exercise browser consent and verify scoped writes through the extracted package with a disposable HTTPS client.
-- [ ] 0.1.0. Verify migration, recovery, deployment and security review. Resolve outstanding conformance failures and document remaining limitations.
+- [x] 0.1.0. Verify migration, recovery, deployment and security review for isolated Linux use. Pin both upstream conformance discrepancies and document [remaining limitations](docs/security.md#before-a-public-deployment).

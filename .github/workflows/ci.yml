@@ -60,6 +60,9 @@ jobs:
       - name: Import a signed export from the official PDS
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: mise run test:migration
+      - name: Slow clients, foreign origins and large repositories
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: mise run test:load
       - name: Exercise strict Indigo relay on loopback
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
