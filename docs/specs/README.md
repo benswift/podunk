@@ -32,6 +32,8 @@ For the reverse direction tools/reference/import.mjs calls Cinch with disposable
 
 ## Empty tree regression
 
+The same 100 edits also run against one [Indigo tree](https://github.com/bluesky-social/indigo/blob/1d18feb3822471dc3d2185a29e79d88bc8d4ae92/atproto/repo/mst/tree.go). Its Remove method resets the height to zero when the root becomes empty. All 100 roots agree with Cinch and the fresh TypeScript trees. Run `mise run setup` to build the Go helper before testing offline.
+
 Run `mise run test:differential`. The seeded history in tools/trees.py
 compares each edit with both a newly constructed TypeScript tree and
 a long-lived one. A minimal example uses the same CID for all writes.

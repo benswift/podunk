@@ -110,6 +110,13 @@ actual = json.loads(
     )
 )
 assert len(actual) == len(edits)
+indigo = json.loads(
+    subprocess.check_output(
+        [".work/indigo-history"], input=payload.encode(), timeout=30
+    )
+)
+assert actual == indigo
+print(len(indigo), "incremental Indigo root comparisons passed")
 states: list[dict[str, str]] = []
 state: dict[str, str] = {}
 for action, name, *values in edits:
