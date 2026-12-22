@@ -93,8 +93,8 @@ request on the current socket. Node fetch can open a second socket while
 the first is idle. The client then waits for a response on the second
 socket. Reproduce with the login and getSession calls in tools/pds/client.mjs
 using the standard library default HTTP configuration. Limiting each
-connection to one request lets the loop accept the next client. Concurrent
-connections and read deadlines remain open work.
+connection to one request lets the loop accept the next client. The local listener uses
+a bounded socket queue and per-operation read and write timeouts.
 
 ## Grapheme limits
 
@@ -108,8 +108,8 @@ application the socket for an upgrade. The lower-level `net/http/server`
 has upgrade handling. Its `net/http/web-socket/frame` module also works
 independently. See probes/websocket.cinch for the RFC 6455 handshake
 example and the 125/126 and 65535/65536 byte frame boundaries.
-This checks the handshake calculation and header sizes only. An open
-subscription still needs concurrent request handling and bounded writes.
+These probes check the handshake calculation and header sizes. The local
+server uses the socket API for upgrades and passes ordinary HTTP to the standard library.
 
 ## Shared listeners
 
@@ -118,3 +118,26 @@ The compiler requires `forall r. [Async r, Cancel r, IO]` on the entry
 point. With only `[IO]`, it reports an effect row mismatch at the scope.
 tools/probe_workers.py leaves the first connection idle until the second
 worker has replied. This exercises actual parallel acceptance on Linux.
+
+## Cancellation and ownership
+
+Two independent constraints matter when expanding the probe into the
+server. Passing an opaque callback to both workers requires a
+`Concurrent` effect row. Capturing the current PublicKey in a callback
+also fails task sharing because it contains mutable Bytes. Sharing the
+multikey string instead and parsing it inside the callback satisfies
+the ownership check.
+
+The compiler still rejects running the entire HTTP handler inside
+`spawn`. A cancellation checkpoint at the top of the loop does not cover
+nested calls to uncancellable `#[diverges]` functions. To reproduce,
+replace the worker body in probes/workers.cinch with a call to a
+diverging function that does not poll for cancellation.
+
+The socket-only worker in probes/workers.cinch builds in isolation.
+In the full server even spawning just a loop over net-accept and
+sender-send-or-cancel produced a diagnostic about uncancellable
+crypto/tls.hmac-sha384. The cause remains open. While a subscriber
+is connected, native/accept.c uses one pthread to wait for a socket
+through the pinned runtime's cinch_net_tcp_accept. Check this symbol
+and the positive handle convention when updating Cinch.

@@ -1,3 +1,4 @@
+import data/int (int-neg)
 import diff
 import repository
 import tree
@@ -17,7 +18,7 @@ import data/list
 import data/option
 import text/base64/encoding (base64-encode-text, base64-raw-standard-encoding)
 
-export commit-frame
+export commit-frame, sync-frame, cursor-notice
 
 payloads: Json -> List String -> List Block -> List String -> List Block -> Option (List Block)
 payloads index keys blocks seen acc = case keys of
@@ -77,3 +78,28 @@ commit-frame seq time before after archive =
             Some car -> frame seq time owner rev since cid previous (operations items) car
         _ -> None
     _ -> None
+
+message: Json -> Json -> Option Bytes
+message header body = case (encode header, encode body) of
+  (Some prefix, Some payload) -> Some (bytes-concat [prefix, payload])
+  _ -> None
+
+cursor-notice: Bool -> Option Bytes
+cursor-notice future =
+  if future then message (JObj "op" (JNum (int-neg 1)) JObjEnd) (JObj "error" (JStr "FutureCursor") JObjEnd)
+  else message (JObj "op" (JNum 1) (JObj "t" (JStr "#info") JObjEnd)) (JObj "name" (JStr "OutdatedCursor") JObjEnd)
+
+sync-frame: Int -> Datetime -> VerifiedRepo -> Bytes -> Option Bytes
+sync-frame seq time repo archive = case (field "rev" (repo-head repo), field "cid" (repo-head repo)) of
+  (Some rev, Some (JStr cid)) -> case repo-index repo of
+    None -> None
+    Some index -> case event-car index Nil cid archive of
+      None -> None
+      Some car -> if bytes-len car > 10000 then None else case base64-encode-text base64-raw-standard-encoding car of
+        None -> None
+        Some encoded ->
+          let metadata = JObj "seq" (JNum seq) (JObj "time" (JStr (render-datetime time)) JObjEnd) in
+          let who = JObj "did" (JStr (render-did (repo-owner repo))) (JObj "rev" rev metadata) in
+          let body = JObj "blocks" (JObj "$bytes" (JStr encoded) JObjEnd) who in
+          message (JObj "op" (JNum 1) (JObj "t" (JStr "#sync") JObjEnd)) body
+  _ -> None

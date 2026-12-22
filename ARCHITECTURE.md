@@ -90,17 +90,43 @@ reference in the current signed repository and recompute the CID. After
 the last reference disappears the server stops serving the blob. Physical
 garbage collection and complete image validation remain outstanding.
 
-## Offline replay
+## Commit replay
 
 The diff module compares two validated record indexes. The Change type
 requires the previous CID on updates and deletions. The encoder selects
 covering tree blocks for all changed paths and includes each new record
 block once, even if several paths share it. The signed commit is the CAR
 root. The encoder rejects more than 200 changes or a CAR over 2,000,000
-bytes. A streaming server will need to send a sync event in those cases.
+bytes. The subscriber receives a sync event in those cases.
 
 The caller supplies adjacent snapshots, sequence and commit time.
 Increasing revisions alone cannot establish adjacency. The integration
 harness checks contiguous SQLite sequence numbers. A SQLite trigger stores
 a UTC timestamp when each new revision enters history. Older snapshots have
-no timestamp. The server does not yet expose a subscription route.
+no timestamp.
+
+## Local subscriptions
+
+The plaintext loopback server uses a pthread to accept one pending
+connection during a subscription. The foreground
+owns all repository operations. It services one pending HTTP request
+between subscription events or idle polls. A second subscriber gets
+HTTP 503. A slow ordinary request can delay delivery. The five
+second socket timeouts apply to individual operations. They do not
+limit total request duration. The separate hybrid TLS server handles
+ordinary XRPC requests only.
+
+Before acknowledging an upgrade the server reads the current sequence.
+A subscriber without a cursor receives later revisions. With a cursor,
+the server resumes at the next sequence. A future cursor produces a
+FutureCursor error and close. For a cursor outside retained history,
+the server sends OutdatedCursor and starts with a sync event containing
+the earliest available signed commit. Subscribers can fetch the current
+full CAR via sync.getRepo.
+
+A caught-up worker checks for incoming control frames with a 150 ms read
+timeout, then polls SQLite again. Before sending historical data it
+checks the detached ML-DSA attestation, the commit signature, the DID
+and the repository contents. A verification failure stops delivery.
+The database contains the only replay buffer. The listener has no
+identity or account event feed yet.

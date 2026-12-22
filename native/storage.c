@@ -136,3 +136,50 @@ done:
     sqlite3_close(db);
     return result;
 }
+
+
+// Query the retained sequence bounds without copying any archives.
+int64_t pds_bound(int64_t latest) {
+    sqlite3 *db = open_store();
+    if (!db) return -1;
+    sqlite3_stmt *stmt = NULL;
+    int64_t result = -1;
+    const char *sql = latest ? "SELECT MAX(seq) FROM history_v1"
+                             : "SELECT MIN(seq) FROM history_time_v1";
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK &&
+        sqlite3_step(stmt) == SQLITE_ROW)
+        result = sqlite3_column_int64(stmt, 0);
+    sqlite3_finalize(stmt);
+    sqlite3_close(db);
+    return result;
+}
+
+// Each history row is immutable. Return zero if it aged out between reads.
+int64_t pds_history(int64_t seq, uintptr_t out, int64_t capacity) {
+    sqlite3 *db = open_store();
+    if (!db) return -1;
+    sqlite3_stmt *stmt = NULL;
+    int64_t result = -1;
+    const char *sql = "SELECT time,archive FROM history_v1 JOIN history_time_v1 USING(seq) WHERE seq=?1";
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK &&
+        sqlite3_bind_int64(stmt, 1, seq) == SQLITE_OK) {
+        int rc = sqlite3_step(stmt);
+        if (rc == SQLITE_DONE) result = 0;
+        if (rc == SQLITE_ROW) {
+            const unsigned char *time = sqlite3_column_text(stmt, 0);
+            const void *data = sqlite3_column_blob(stmt, 1);
+            int n = sqlite3_column_bytes(stmt, 1);
+            if (time && sqlite3_column_bytes(stmt, 0) == 24 && data &&
+                n > 0 && n <= 4194304 && (!capacity || (out && capacity == n + 24))) {
+                if (capacity) {
+                    memcpy((void *)out, time, 24);
+                    memcpy((unsigned char *)out + 24, data, n);
+                }
+                result = n + 24;
+            }
+        }
+    }
+    sqlite3_finalize(stmt);
+    sqlite3_close(db);
+    return result;
+}

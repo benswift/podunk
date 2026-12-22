@@ -29,7 +29,7 @@ head. Existing accounts start their history at the next changed snapshot.
 This retains up to 256 MiB of historical payloads, including deleted
 records. Treat the database and backups as private. A history entry is
 a local snapshot, not a signed network event. Consumers must verify each
-archive before using it. No history is served over HTTP yet.
+archive before using it. Subscribers can receive retained records via WebSocket replay.
 
 ## Commit times
 

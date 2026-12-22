@@ -43,7 +43,8 @@
 - [x] 8. Serve signed record proofs and selected repository blocks to the official client.
 - [x] 8. Replay stored revisions offline as commit messages and verify each diff with TypeScript.
 - [x] 8. Persist commit times and reproduce identical frames after shutdown.
-- [ ] 8. Handle cursor gaps and oversized commits, and deliver events over WebSockets.
+- [x] 8. Deliver events over WebSockets, resume after restart and signal future and expired cursors.
+- [ ] 8. Verify oversized commit fallback against external consumers.
 - [ ] 8. Verify partial tree updates in Cinch and publish sequenced events.
 - [ ] 8. Verify identity resolution, subscriptions, relay sync, proxying and migration in isolation.
 - [x] 9. Verify detached ML-DSA-65 signatures and hybrid-only TLS with OpenSSL 3.5.

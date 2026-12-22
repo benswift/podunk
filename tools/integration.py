@@ -618,6 +618,18 @@ def writes(expected: tuple[str, str]) -> None:
                 == rows
             )
             db.close()
+            subprocess.run(
+                [
+                    "node",
+                    "tools/pds/stream.mjs",
+                    url,
+                    account,
+                    "expired",
+                    str(previous + 2),
+                ],
+                check=True,
+                timeout=25,
+            )
         print("Retained the latest 64 snapshots across 65 HTTP updates")
         print(
             "Explicit upgrade preserved the original CAR and added a verified ML-DSA signature"
@@ -641,6 +653,25 @@ def client_workflow() -> None:
                 )
     print(
         "Official client login, upload, post, restart, refresh, blob retrieval, delete and logout passed"
+    )
+
+
+def stream_workflow(
+    server: Path = Path(".work/server"), init: Path = Path("tools/init-local.sh")
+) -> None:
+    with TemporaryDirectory() as tmp:
+        account = Path(tmp) / "stream"
+        subprocess.run(["sh", init, account, "repository.test"], check=True)
+        args = [str(server.resolve()), "local", "did:web:repository.test"]
+        for phase in ("first", "resume"):
+            with launch(args, account) as url:
+                subprocess.run(
+                    ["node", "tools/pds/stream.mjs", url, account, phase],
+                    check=True,
+                    timeout=20,
+                )
+    print(
+        "Verified live WebSocket commits, ping, cursor replay after restart and future cursor rejection"
     )
 
 
@@ -677,3 +708,4 @@ if __name__ == "__main__":
         writes(expected)
         client_workflow()
         identity_workflow()
+        stream_workflow()

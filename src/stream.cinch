@@ -1,0 +1,113 @@
+import replay
+import wire
+import event (cursor-notice)
+import syntax
+import signatures
+import data/bytes
+import data/bytes/build (bytes-concat)
+import data/list
+import data/string
+import data/option
+import data/result
+import effect/net
+import effect/http/server
+import text/http
+
+import data/machine
+
+export serve-local
+
+foreign import ccall "pds_accept" accept-socket: I64 -> I64 -> [IO] I64
+
+notice: Socket -> Bool -> [IO] Bool
+notice sock future = case cursor-notice future of
+  None -> False
+  Some payload -> send-event sock payload
+
+reject: Socket -> String -> [IO] Option (Bytes, Option Nat)
+reject sock code = do
+  _ <- ignore (net-write sock (string-to-bytes (string-concat-all ["HTTP/1.1 ",code,"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"])))
+  None
+
+#[diverges]
+dispatch-wire: Socket -> HttpHandler -> Bool -> Bytes -> HttpWireRequest -> [IO] Option (Bytes, Option Nat)
+dispatch-wire sock hdl busy buf request =
+  if req-path request /= "/xrpc/com.atproto.sync.subscribeRepos" then
+    case http-serve-bytes (HttpServerConfig 16384 1000000 False 1) buf hdl of
+      Err _ -> None
+      Ok (response, _) -> do { _ <- ignore (net-write sock response); None }
+  else case (upgrade request, cursor request) of
+    (Some handshake, Some start) -> if busy then reject sock "503 Service Unavailable" else Some (handshake, start)
+    _ -> reject sock "400 Bad Request"
+
+#[diverges]
+receive-request: Socket -> HttpHandler -> Bool -> Bytes -> [IO] Option (Bytes, Option Nat)
+receive-request sock hdl busy pending = case net-read sock 16384 of
+  Err _ -> None
+  Ok chunk -> if bytes-len chunk == 0 then None else
+    let buf = bytes-concat [pending, chunk] in
+    if bytes-len buf > 1081920 then reject sock "413 Content Too Large"
+    else case http-parse-request-limit 16384 1000000 buf of
+      Err HttpProtoIncomplete -> receive-request sock hdl busy buf
+      Err _ -> reject sock "400 Bad Request"
+      Ok (request, _) -> dispatch-wire sock hdl busy buf request
+
+#[diverges]
+request-once: Socket -> HttpHandler -> Bool -> [IO] Option (Bytes, Option Nat)
+request-once sock hdl busy = case (net-set-read-timeout sock 5000, net-set-write-timeout sock 5000) of
+  (Ok _, Ok _) -> receive-request sock hdl busy (bytes-new 0)
+  _ -> None
+
+#[diverges]
+serve-pending: Listener -> HttpHandler -> [IO] Bool
+serve-pending listener hdl = do
+  sid <- accept-socket (listener-handle listener) 0
+  if sid == 0 then True else if sid < 0 then False else do
+    let sock = Socket sid
+    _ <- request-once sock hdl True
+    _ <- ignore (net-close sock)
+    True
+
+#[diverges]
+follow: Listener -> HttpHandler -> Socket -> Did -> PublicKey -> Nat -> [IO] Bool
+follow listener hdl sock owner key last = case serve-pending listener hdl of
+  False -> finish sock
+  True -> case latest 0 of
+    None -> False
+    Some high ->
+      if last > high then do { _ <- notice sock True; finish sock }
+      else if last == high then do
+        live <- control sock (bytes-new 0)
+        if live then follow listener hdl sock owner key last else False
+      else case earliest 0 of
+        None -> False
+        Some first ->
+          if first == 0 then False
+          else if last + 1 < first then do
+            sent <- notice sock False
+            if sent then follow listener hdl sock owner key (first - 1) else False
+          else case replay-frame owner key first (last + 1) of
+            None -> False
+            Some payload -> do
+              sent <- send-event sock payload
+              if sent then follow listener hdl sock owner key (last + 1) else False
+
+#[diverges]
+serve-local: Listener -> HttpHandler -> Did -> PublicKey -> [IO] Int
+serve-local listener hdl owner key = do
+  sid <- accept-socket (listener-handle listener) 1
+  if sid <= 0 then 1 else do
+    let sock = Socket sid
+    _ <- case request-once sock hdl False of
+      None -> False
+      Some (handshake, start) -> case latest 0 of
+        None -> False
+        Some high -> case net-write sock handshake of
+          Err _ -> False
+          Ok _ -> case net-set-read-timeout sock 150 of
+            Err _ -> False
+            Ok _ -> case start of
+              None -> follow listener hdl sock owner key high
+              Some seq -> follow listener hdl sock owner key seq
+    _ <- ignore (net-close sock)
+    serve-local listener hdl owner key

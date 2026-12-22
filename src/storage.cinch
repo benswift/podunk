@@ -12,7 +12,7 @@ import data/list
 import data/option
 import syntax
 
-export generated-key, now-seconds, authorised, load-packed, load-head, save-head, revision-now
+export unpack-head, generated-key, now-seconds, authorised, load-packed, load-head, save-head, revision-now
 
 foreign import ccall "pds_store" store-raw: I64 -> I64 -> I64 -> I64 -> [IO] I64
 foreign import ccall "pds_read" read-raw: I64 -> I64 -> [IO] I64
@@ -51,7 +51,10 @@ load-packed ignored = do
 load-head: I64 -> [IO] Option (Bytes, Bytes, Bytes)
 load-head ignored = case load-packed ignored of
   None -> None
-  Some out ->
+  Some out -> unpack-head out
+
+unpack-head: Bytes -> [IO] Option (Bytes, Bytes, Bytes)
+unpack-head out =
     let n = bytes-len out in
     if n <= proof-size then None else
     case (slice out 0 proof-size, slice out proof-size (n - proof-size)) of

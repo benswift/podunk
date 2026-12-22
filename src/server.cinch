@@ -1,3 +1,4 @@
+import stream (serve-local)
 import car (read-car, write-blocks)
 import content
 import restore (extract)
@@ -262,6 +263,9 @@ serve state listener address =
       let hdl = http-handler-func (handle-request did state) in
       case state of
         Local _ _ True -> https listener address hdl
+        Local owner key False -> do
+          ioWrite (string-to-bytes (string-concat-all ["http://", address, "\n"]))
+          serve-local listener hdl owner key
         _ -> do
           ioWrite (string-to-bytes (string-concat-all ["http://", address, "\n"]))
           result <- http-serve-listener-n (HttpServerConfig 16384 1000000 False 1) listener 0 hdl

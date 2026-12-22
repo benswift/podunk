@@ -1,0 +1,107 @@
+import data/bytes
+import data/bytes/build (bytes-concat)
+import data/list
+import data/nat
+import data/machine
+import data/option
+import data/result
+import data/char
+import data/string
+import text/strconv (parse-uint)
+import text/binary
+import text/base64 (base64-decode, base64-encode)
+import text/http
+import text/url (url-values-get-all)
+import effect/net
+import net/http/web-socket/frame (ws-compute-accept)
+
+export upgrade, send-event, control, finish, cursor
+
+lower: String -> String
+lower text = pack (map to-lower-ascii (unpack text))
+
+#[diverges]
+connection: List Char -> Bool
+connection chars = case break (\c -> c == ',') chars of
+  (token, suffix) ->
+    let word = pack (filter (\c -> c /= ' ' && c /= '\t') token) in
+    if lower word == "upgrade" then True else case suffix of
+      Nil -> False
+      Cons _ rest -> connection rest
+
+cursor: HttpWireRequest -> Option (Option Nat)
+cursor request = case req-query request of
+  Err _ -> None
+  Ok params -> case url-values-get-all (string-to-bytes "cursor") params of
+    Nil -> Some None
+    Cons raw Nil -> case string-from-bytes raw of
+      None -> None
+      Some value -> case parse-uint value 10 53 of
+        Err _ -> None
+        Ok seq -> case checked-u64-to-i64 seq of
+          Some n -> case checked-nat-from-i64 n of Some value -> Some (Some value); None -> None
+          None -> None
+    _ -> None
+
+#[diverges]
+upgrade: HttpWireRequest -> Option Bytes
+upgrade request =
+  if req-method request /= "GET" || req-proto request /= "HTTP/1.1" || bytes-len (req-body request) /= 0 then None else
+  case (req-header-values request "Sec-WebSocket-Key", req-header-values request "Sec-WebSocket-Version", req-header request "Upgrade", req-header request "Connection") of
+    (Cons key Nil, Cons "13" Nil, Some protocol, Some tokens) ->
+      if lower protocol /= "websocket" || not (connection (unpack tokens)) then None else case base64-decode key of
+        Ok bytes -> if bytes-len bytes /= 16 || base64-encode bytes /= key then None else
+          Some (string-to-bytes (string-concat-all ["HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ", ws-compute-accept key, "\r\n\r\n"]))
+        Err _ -> None
+    _ -> None
+
+send: Socket -> Bytes -> [IO] Bool
+send sock bytes = case net-write sock bytes of
+  Ok n -> wrapping-u64-to-i64 n == bytes-len-i64 bytes
+  Err _ -> False
+
+send-event: Socket -> Bytes -> [IO] Bool
+send-event sock payload = if bytes-len payload > 9223372036854775807 then False else
+  let n = bytes-len payload in
+  let header = if n <= 125 then bytes-from-list [130, nat-rem n 256]
+        else if n <= 65535 then bytes-concat [bytes-from-list [130,126], binary-u16 BigEndian (wrapping-i64-to-u16 (nat-to-i64 n))]
+        else bytes-concat [bytes-from-list [130,127], binary-u64 BigEndian (wrapping-i64-to-u64 (nat-to-i64 n))] in
+  send sock (bytes-concat [header, payload])
+
+finish: Socket -> [IO] Bool
+finish sock = send sock (bytes-from-list [136,2,3,232])
+
+unmask: Bytes -> Bytes -> Nat -> Bytes
+unmask raw out i =
+  if i < bytes-len out && i + 6 < bytes-len raw && 2 + nat-rem i 4 < bytes-len raw then
+    let written = bytes-set-u8 out i (bit-xor-u8 (bytes-get-u8 raw (i + 6)) (bytes-get-u8 raw (2 + nat-rem i 4))) in
+    unmask raw out (i + 1)
+  else out
+
+-- Only masked control messages are valid from a subscriber.
+#[diverges]
+control: Socket -> Bytes -> [IO] Bool
+control sock buf =
+  if bytes-len buf < 2 then read-control sock buf (2 - bytes-len buf)
+  else
+    let code = bytes-get buf 0 in
+    let size = bytes-get buf 1 in
+    if size < 128 || size > 253 || (code /= 136 && code /= 137 && code /= 138) then protocol-error sock
+    else
+      let n = size - 128 in
+      if bytes-len buf < n + 6 then read-control sock buf (n + 6 - bytes-len buf)
+      else if code == 136 then do { _ <- finish sock; False }
+      else if code == 138 then True
+      else send sock (bytes-concat [bytes-from-list [138,nat-rem n 256], unmask buf (bytes-new n) 0])
+
+protocol-error: Socket -> [IO] Bool
+protocol-error sock = do
+  _ <- send sock (bytes-from-list [136,2,3,234])
+  False
+
+#[diverges]
+read-control: Socket -> Bytes -> Nat -> [IO] Bool
+read-control sock buf n = if n > 131 then False else case net-read-timeout sock (wrapping-i64-to-u64 (nat-to-i64 n)) of
+  Err NetTimedOut -> bytes-len buf == 0
+  Err _ -> False
+  Ok chunk -> if bytes-len chunk == 0 then False else control sock (bytes-concat [buf,chunk])
