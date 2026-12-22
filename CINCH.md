@@ -1,5 +1,105 @@
 # Cinch field notes
 
+## Style
+
+The source follows [design/coding-style.md](https://github.com/iand675/cinch/blob/65ea4eeaa34be0b5844f7129146261ee3b74182a/design/coding-style.md)
+in the pinned compiler repository. Its samples use an older spelling. The
+pinned compiler wants `:` for signatures and lower-case module paths such
+as `data/char`.
+
+- Parse input into a type once and pass that type on. `Value`, `RepoPath`,
+  `TreeKey`, `Cid`, `Did` and `Tid` never go back through JSON.
+- Use `<-?` for early exit from `Option`, `Result` and either of them under
+  `[IO]`. `ensure` and `expect` in src/check.cinch turn a condition into a step.
+- Define one error type per subsystem. Map it to an HTTP response or exit
+  code in one function in src/server.cinch.
+- Use a data type for a mode or an outcome. Status codes from C become
+  constructors in the module that declares the foreign import.
+- Import a module `as` a short name and qualify when its exports are
+  common words, as in `repo/head-cid`.
+
+## Enum results in mixed branches
+
+The pinned compiler miscompiles some `case` expressions on an `Option` when
+one branch runs an effect that returns an enum and the other gives a bare
+constructor. The callee returns an unboxed tag and the caller reads it as a
+pointer. This program passes `cinch check`, builds, and exits with SIGSEGV
+on x86_64 Linux.
+
+```cinch
+import data/machine
+import data/option
+
+foreign import ccall "llabs" absolute: I64 -> [IO] I64
+
+data Answer
+  | Yes
+  | No
+
+ask: I64 -> [IO] Answer
+ask n = do
+  r <- absolute n
+  if r == 1 then Yes else No
+
+find: [IO] Option I64
+find = do
+  n <- absolute 1
+  Some n
+
+answer: Option I64 -> [IO] Answer
+answer question = case question of
+  Some n -> ask n
+  None -> Yes
+
+code: Answer -> Int
+code result = case result of
+  Yes -> 0
+  No -> 3
+
+main: [IO] Int
+main = do
+  question <- find
+  result <- answer question
+  code result
+```
+
+Inlining changes the result. The crash went away when both branches ran the
+effect, or when `main` matched on the result directly. `None -> pure Yes`
+fixed this program, but the same change still crashed inside a larger
+function. We avoid the shape. `spend` in src/account.cinch takes a
+`Budget` with an `Unmetered` case, so the caller has nothing to branch on.
+The exact trigger inside the compiler is unknown. The type checker cannot
+report it, so run `mise run test:integration` after changing an effect that
+returns an enum.
+
+## Syntax that differs from the guides
+
+- `proof`, `handle`, `handler`, `resume` and `signature` are keywords. The
+  error usually names the next token.
+- `(..)` is valid in an export list only. An import list names each
+  constructor. A plain import brings in everything exported.
+- Build a record inside a constructor with its type name, as in
+  `Err (Failure { code = 1 })`. The contextual form `Err { code = 1 }` fails.
+- In a `do` block an `else` in the same column as its `if` starts a new
+  statement. Indent it further.
+- `x : xs` infers the element type before it checks a refinement. Use
+  `Cons x xs` for a list such as `List (InRange 0 255 Nat)`.
+- A local module named `text` hides the standard library's `text/...`
+  modules. The shared string helpers are in src/strings.cinch.
+- Matching on a borrowed value gives references to its fields. Use `copyOut` to read
+  a machine word through `Ref r a`.
+
+## Termination
+
+`#[diverges]` does not spread to callers. Only loops that run until a peer
+or the operator stops them need it. That is the accept loops, the
+subscription loop and the socket readers. Lexicon references can recurse, so src/lexicon.cinch
+passes a depth that decreases on every nested call.
+
+The checker does not see through `map` on a recursive type. `encode` in
+src/cbor.cinch and `to-json` in src/model.cinch recurse over lists with
+explicit helper functions for this reason.
+
 ## Compiler and native builds
 
 On Linux x86_64 the [nightly](https://github.com/iand675/cinch/releases/tag/nightly-20261219-2b438d11fc70-50551929362) and the [bootstrap CLI](https://github.com/iand675/cinch/tree/65ea4eeaa34be0b5844f7129146261ee3b74182a/seed) have different interfaces. Reproduce with a two-line file containing `main: Int` and `main = 42`. The nightly exits 1 without output for `cinch build a.cinch -o a` and `cinch --help`. Its installer probe `cinch --check a.cinch check` exits 0. Documenting these interfaces separately would help. This project builds the Rust seed with Cargo and Tree-sitter. Rust 1.100.1 emits warnings in upstream code.
@@ -157,8 +257,8 @@ main = if length (nub ["a","b","b"]) == 2 then 0 else 1
 
 In packages/stdlib/data/list.cinch, nub-skip keeps comparing each
 element with the original head after emitting a different value.
-Blob and collection listings use distinct-names in src/listing.cinch. It sorts the input, then
-compares each string with the last one emitted. The integration test
+Blob and collection listings use distinct in src/listing.cinch. It sorts the input, then
+keeps the first of each group of equal strings. The integration test
 uses two images, each linked from two records. The migration test checks for duplicate collection names after a new write.
 
 ## Browser consent and metadata
@@ -197,10 +297,14 @@ We have not changed the compiler or relaxed host policy.
 ## Lookups and server loops
 
 data/map is an unbalanced tree, so sorted keys degrade it to a list.
-data/hash-map balances on the digest and has String variants such as
-hash-map-lookup-str. src/blockset.cinch uses it to find blocks by CID.
-Scanning a list and rendering each CID took a 1,600-record read past five
-seconds. The indexed version takes about 0.13 seconds.
+data/hash-map balances on the digest. src/blockset.cinch uses it to find
+blocks by CID, through the Eq and Hash instances of `Cid`. Scanning a list
+and rendering each CID took a 1,600-record read past five seconds.
+
+Keeping the decoded repository in typed values also matters. An earlier
+version held records and tree indexes as JSON and parsed each path and CID
+again in every consumer. With 4,000 records that took 317 ms for a read and
+1.05 s for a write. The typed version takes 97 ms and 280 ms.
 
 text/http removes Host from the header map while parsing. Use `req-host`.
 `req-header-values request "Host"` is always empty for a parsed request.

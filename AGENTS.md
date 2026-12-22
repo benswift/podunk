@@ -5,7 +5,9 @@ Read [the roadmap](ROADMAP.md), [conformance report](CONFORMANCE.md) and
 and run the relevant tests before choosing the next increment.
 
 - Keep protocol logic in Cinch. Check idioms against `.work/cinch/packages/stdlib`
-  and compile examples with the pinned compiler. Use established crypto libraries.
+  and compile examples with the pinned compiler. Follow
+  `.work/cinch/design/coding-style.md` and the Style section of
+  [CINCH.md](CINCH.md). Use established crypto libraries.
 - Start with the specification and upstream tests. Preserve fixtures and
   assertions. Document discrepancies and keep failures visible.
 - Use `mise exec --` for project commands and `uv` for Python. Run
