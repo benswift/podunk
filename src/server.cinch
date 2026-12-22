@@ -1,4 +1,5 @@
-import oauth (oauth-route, oauth-request)
+import model (field)
+import oauth (oauth-route, oauth-request, write-proof)
 import migration (import-archive)
 import appview
 import stream (serve-local)
@@ -184,27 +185,35 @@ get-blob repo request = case (req-query-param request "did", req-query-param req
   _ -> problem 400 "InvalidRequest" "Expected did and cid"
 
 #[diverges]
-procedure: VerifiedRepo -> PublicKey -> Bytes -> HttpWireRequest -> [IO] HttpWireResponse
-procedure repo key packed request =
+procedure: String -> VerifiedRepo -> PublicKey -> Bytes -> HttpWireRequest -> [IO] HttpWireResponse
+procedure origin repo key packed request =
   let route = req-path request in
   let token = token-header request in
   if route /= "/xrpc/com.atproto.repo.uploadBlob" && (case write-action route of None -> True; Some _ -> False) then problem 400 "InvalidRequest" "Unknown method" else do
-    ok <- if authorised token then True else access-ok token
-    if not ok then problem 401 "AuthenticationRequired" "Expected access token" else
-      if route == "/xrpc/com.atproto.repo.uploadBlob" then (case req-header request "Content-Type" of
-        None -> problem 400 "InvalidRequest" "Expected media type"
-        Some mime -> case upload mime (req-body request) of
-          None -> problem 400 "InvalidRequest" "Expected a supported image up to 1000000 bytes"
-          Some obj -> reply 200 obj) else
-      case write-action route of
-        None -> problem 400 "InvalidRequest" "Unknown method"
-        Some action -> if not (json-input request) then problem 400 "InvalidRequest" "Expected JSON" else do
-          result <- write-request action (req-body request) repo key packed
-          case result of
-            Written value -> reply 200 value
-            Invalid -> problem 400 "InvalidRequest" "Invalid write"
-            Conflict -> problem 400 "InvalidSwap" "Repository or record changed"
-            Unavailable -> problem 500 "InternalServerError" "Cannot commit repository"
+    auth <- if pack (take 5 (unpack token)) == "DPoP " then
+      (if origin == "" then Err (problem 401 "InvalidToken" "Loopback OAuth only") else case write-proof origin (repo-owner repo) request of
+        Err response -> Err response
+        Ok collection -> if route == "/xrpc/com.atproto.repo.createRecord" && bytes-len (req-body request) <= 65536 && (case parse-json "write" (req-body request) of
+          Parsed input _ -> case field "collection" input of Some (JStr name) -> name == collection && (case field "validate" input of Some (JBool False) -> False; _ -> True); _ -> False
+          Failed _ -> False) then Ok True else Err (problem 403 "insufficient_scope" "Only post creation is allowed"))
+      else if authorised token || access-ok token then Ok True else Err (problem 401 "AuthenticationRequired" "Expected access token")
+    case auth of
+      Err response -> response
+      Ok _ ->
+        if route == "/xrpc/com.atproto.repo.uploadBlob" then (case req-header request "Content-Type" of
+          None -> problem 400 "InvalidRequest" "Expected media type"
+          Some mime -> case upload mime (req-body request) of
+            None -> problem 400 "InvalidRequest" "Expected a supported image up to 1000000 bytes"
+            Some obj -> reply 200 obj) else
+        case write-action route of
+          None -> problem 400 "InvalidRequest" "Unknown method"
+          Some action -> if not (json-input request) then problem 400 "InvalidRequest" "Expected JSON" else do
+            result <- write-request action (req-body request) repo key packed
+            case result of
+              Written value -> reply 200 value
+              Invalid -> problem 400 "InvalidRequest" "Invalid write"
+              Conflict -> problem 400 "InvalidSwap" "Repository or record changed"
+              Unavailable -> problem 500 "InternalServerError" "Cannot commit repository"
 
 identity-route: String -> Bool
 identity-route route = elem route ["/.well-known/atproto-did", "/.well-known/did.json", "/xrpc/com.atproto.identity.resolveHandle", "/xrpc/com.atproto.identity.resolveDid", "/xrpc/com.atproto.repo.describeRepo"]
@@ -234,8 +243,8 @@ identity-response repo key request =
         else problem 400 "InvalidRequest" "Unknown repository"
 
 #[diverges]
-active-request: Did -> State -> HttpWireRequest -> [IO] HttpWireResponse
-active-request service state request = case state of
+active-request: String -> Did -> State -> HttpWireRequest -> [IO] HttpWireResponse
+active-request origin service state request = case state of
   Local owner key _ -> case session-action request of
     Some action -> session-response service owner action request
     None -> case current owner key of
@@ -245,7 +254,7 @@ active-request service state request = case state of
         else if req-method request == "GET" && req-path request == "/xrpc/com.atproto.sync.getRepoStatus" then (if same-param request "did" (render-did owner) then reply 200 (JObj "did" (JStr (render-did owner)) (JObj "active" (JBool True) JObjEnd)) else problem 400 "RepoNotFound" "Unknown repository")
         else if req-method request == "GET" && req-path request == "/local/archive.mldsa65" then http-response-bytes 200 "application/octet-stream" sig
         else if req-method request == "GET" && req-path request == "/xrpc/com.atproto.sync.getBlob" then get-blob repo request
-        else if req-method request == "POST" then procedure repo key packed request
+        else if req-method request == "POST" then procedure origin repo key packed request
         else case view-method (req-path request) of
           None -> dispatch service (Loaded repo bytes) request
           Some method -> if req-method request /= "GET" then problem 400 "InvalidRequest" "Expected GET"
@@ -277,7 +286,7 @@ budget: HttpWireRequest -> [IO] I64
 budget request =
   let route = req-path request in
   if route == "/xrpc/com.atproto.server.createSession" && req-method request == "POST" then allow 1 12
-  else if oauth-route request then allow 2 180
+  else if oauth-route request || pack (take 5 (unpack (token-header request))) == "DPoP " then allow 2 180
   else if route == "/xrpc/com.atproto.server.activateAccount" || route == "/xrpc/com.atproto.server.deactivateAccount" then allow 3 20
   else 1
 
@@ -302,7 +311,7 @@ local-request origin service state request = case state of
         None -> problem 500 "InternalServerError" "Cannot verify stored repository"
         Some _ -> change-status True request)
     else case account-state 0 of
-      1 -> if oauth-route request then (case state of Local _ _ False -> oauth-request origin owner request; _ -> problem 400 "InvalidRequest" "Loopback OAuth only") else active-request service state request
+      1 -> if oauth-route request then (case state of Local _ _ False -> oauth-request origin owner request; _ -> problem 400 "InvalidRequest" "Loopback OAuth only") else active-request (case state of Local _ _ False -> origin; _ -> "") service state request
       0 -> if req-method request == "GET" && route == "/xrpc/com.atproto.sync.getRepoStatus" then
         (if same-param request "did" (render-did owner) then reply 200 (JObj "did" (JStr (render-did owner)) (JObj "active" (JBool False) (JObj "status" (JStr "deactivated") JObjEnd))) else problem 400 "RepoNotFound" "Unknown repository")
         else if route == "/xrpc/com.atproto.server.describeServer" then dispatch service Empty request

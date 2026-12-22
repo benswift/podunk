@@ -307,19 +307,59 @@ the local socket. The client and authorisation server run
 on the same host. Start the PDS in local mode on a fixed port to keep
 the issuer stable across restarts.
 
-This development flow accepts the public client ID `http://localhost`
-with an IPv4 loopback callback, explicit port and root path. The only
-scope is `atproto`. A token allows getSession. It grants no record
-writes, account management or AppView access.
+The default public client ID `http://localhost` accepts a callback on
+IPv4 loopback with an explicit port and root path. Its `atproto` scope
+allows getSession. A second, operator-pinned HTTPS client can also ask
+for `atproto repo:app.bsky.feed.post?action=create`. A DPoP proof with
+that scope permits createRecord for posts. Replacement, deletion, batch
+writes and blob uploads still require a separate session.
 
-The approval step is manual for a real client. GET /oauth/authorize
-returns the pending client, redirect URI and scope as JSON. After
-checking the client and callback, the operator posts the request URI,
-client ID and exact callback to that endpoint using the private operator
-token. The response redirects to the callback. The test automates this
-step with disposable credentials. Never give the operator token to an
-OAuth client. There is no browser consent page or remote client metadata
-fetch. The Caddy allowlist excludes these endpoints.
+### Browser consent
+
+Open the authorisation URL from the client. Check the account, client,
+callback and requested access. The operator runs the following command
+on the PDS host, with the decoded query parameters and callback URL.
+
+```sh
+tools/approve.sh "$account" 2583 "$client_id" "$redirect_uri" "$request_uri"
+```
+
+Review the JSON returned by the PDS. Type `yes` to obtain a single-use
+approval code for that request. Enter the code in the form within 60
+seconds and select Allow. Deny cancels the request without a code. The
+operator token stays on the server. The original PAR expires after 90
+seconds even if the code was issued later. The JSON approval API still
+supports direct operator approval of identity-only requests.
+
+Run `mise run test:consent-browser` with agent-browser and Chromium
+installed to exercise the loopback callback. The regular OAuth suite
+tests the form over HTTP and verifies the HTTPS client's callback
+location without following it. Both tests use disposable credentials.
+
+### Pinned public client
+
+Configure one trusted HTTPS upstream. Use a dedicated loopback port on
+an isolated test host. In the account directory, put its DNS hostname
+in `oauth.host` and the proxy port in `oauth.port`, without trailing
+newlines. Start a separate Caddy process with `CLIENT_HOST` set to that
+hostname, `CLIENT_UPSTREAM` set to the trusted address and TLS port,
+and `CLIENT_PROXY_PORT` matching `oauth.port`.
+
+```sh
+caddy run --config deploy/ClientCaddyfile --adapter caddyfile
+```
+
+The client ID must be `https://HOST/oauth-client-metadata.json` and the
+callback must be `https://HOST/callback`. Caddy verifies the server
+certificate for HOST. The PDS fetches metadata on PAR and checks the
+client ID, callback, web application type, public authentication method,
+grants, response type, requested scope and DPoP support. It rejects
+redirects. The local proxy is trusted. Other users who can bind that
+port could impersonate it. Keep OAuth on loopback. This setup supports
+a web client with a local backend, without cross-origin browser API
+requests or arbitrary remote client registration.
+
+### Sign out
 
 Use the advertised `/oauth/revoke` endpoint to sign out. POST the client
 ID and either current token as form fields `client_id` and `token`, with

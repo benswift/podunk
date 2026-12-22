@@ -1,0 +1,64 @@
+import syntax (parse-handle)
+import loopback (loopback-get)
+import model (field, parse-document, document-json)
+import data/bytes
+import data/json
+import data/list
+import data/string
+import data/option
+import data/result
+import data/path (path-from-string)
+import effect/fs (fs-read)
+import text/http
+import text/strconv (parse-uint)
+
+export post-scope, registered
+
+post-scope: String
+post-scope = "atproto repo:app.bsky.feed.post?action=create"
+
+setting: String -> [IO] Option String
+setting file = case fs-read (path-from-string file) of
+  Err _ -> None
+  Ok raw -> string-from-bytes raw
+
+includes: String -> Json -> Bool
+includes item values = case values of
+  JArr (JStr value) rest -> value == item || includes item rest
+  _ -> False
+
+matches: Json -> String -> String -> Bool
+matches obj name value = case field name obj of
+  Some (JStr text) -> text == value
+  _ -> False
+
+metadata-ok: Json -> String -> String -> String -> Bool
+metadata-ok obj client callback scope =
+  matches obj "client_id" client && matches obj "application_type" "web" &&
+  matches obj "token_endpoint_auth_method" "none" &&
+  (scope == "atproto" || scope == post-scope) &&
+  (matches obj "scope" post-scope || (scope == "atproto" && matches obj "scope" scope)) &&
+  (case (field "redirect_uris" obj, field "grant_types" obj, field "response_types" obj, field "dpop_bound_access_tokens" obj) of
+    (Some callbacks, Some grants, Some responses, Some (JBool True)) ->
+      includes callback callbacks && includes "authorization_code" grants && includes "refresh_token" grants && includes "code" responses
+    _ -> False)
+
+-- The configured proxy pins the HTTPS authority. No client-controlled
+-- address, request header or path is forwarded to it.
+#[diverges]
+registered: String -> String -> String -> [IO] Bool
+registered client callback scope = case (setting "oauth.host", setting "oauth.port") of
+  (Some host, Some port) -> case (parse-handle host, parse-uint port 10 16) of
+    (Some _, Ok n) ->
+      let base = string-concat "https://" host in
+      if n == 0 || not (all (\c -> elem c (unpack "0123456789")) (unpack port)) ||
+         client /= string-concat base "/oauth-client-metadata.json" || callback /= string-concat base "/callback" then False
+      else case loopback-get n "/oauth-client-metadata.json" "" of
+        None -> False
+        Some resp -> if resp-status resp /= 200 || bytes-len (resp-body resp) > 16384 then False else
+          (case (resp-header-values resp "Content-Type", string-from-bytes (resp-body resp)) of
+            (Cons mime Nil, Some text) -> if mime /= "application/json" && mime /= "application/json; charset=utf-8" then False else
+              (case parse-document text of None -> False; Some doc -> metadata-ok (document-json doc) client callback scope)
+            _ -> False)
+    _ -> False
+  _ -> False

@@ -160,3 +160,13 @@ function. The [boundary test](../../tools/reference/slice.mjs) builds
 signed TypeScript archives of 2,000,000 and 2,000,001 bytes. The diff
 from an empty tree includes all the new blocks. Both archives must
 verify, and only the first can form a commit event.
+
+## Consent and scoped writes
+
+[Client metadata and authorisation](https://atproto.com/specs/oauth)
+are exercised by [the consent workflow](../../tools/appview/consent.mjs).
+It validates client metadata with the official schema, serves it over
+test HTTPS, checks rejection of redirects and client mismatches, and
+exercises the `repo:app.bsky.feed.post?action=create` permission from
+[the reference scope tests](https://github.com/bluesky-social/atproto/blob/c359beb45a1565b88ccae524c5ba6215e45d2bff/packages/oauth/oauth-scopes/src/scopes/repo-permission.test.ts).
+The loopback Chromium check is separate from the form and XRPC tests.

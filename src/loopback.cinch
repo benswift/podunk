@@ -33,7 +33,8 @@ loopback-get port target token = do
   let deadline = saturating-add-i64 (saturating-u64-to-i64 now) 3000000000
   let host = string-concat "127.0.0.1:" (nat-to-string (u32-to-nat (wrapping-u64-to-u32 port)))
   let req = req-with-host (http-new-request "GET" target (bytes-new 0)) host
-  let headers = req-with-header (req-with-header req "Connection" "close") "Authorization" token
+  let closed = req-with-header req "Connection" "close"
+  let headers = if token == "" then closed else req-with-header closed "Authorization" token
   let wire = http-render-request headers
   case net-connect-deadline "127.0.0.1" port deadline of
     Err _ -> None

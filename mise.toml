@@ -143,4 +143,8 @@ run = ["cinch build src/proofcheck.cinch -o .work/proofcheck", "node tools/appvi
 
 [tasks."test:oauth"]
 depends = ["server-build"]
-run = "uv run --no-project python -B tools/check_oauth.py"
+run = ["uv run --no-project python -B tools/check_oauth.py", "uv run --no-project python -B tools/check_consent.py"]
+
+[tasks."test:consent-browser"]
+depends = ["server-build"]
+run = "uv run --no-project python -B tools/check_consent.py --browser"

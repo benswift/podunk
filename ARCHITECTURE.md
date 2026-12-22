@@ -194,3 +194,18 @@ digest even if the client reuses its proof key. Issuing replacement
 credentials takes separate statements. An interruption can require a
 fresh login. The v2 ticket prefixes invalidate pre-upgrade OAuth pairs
 because their rows lacked a shared grant.
+
+## Consent and repository permissions
+
+The [pinned metadata proxy](docs/decisions/004-client-metadata.md)
+separates HTTPS transport from client and callback validation. The
+request, authorisation code and token pair carry the same client ID and
+scope. The consent form checks Host and Origin. The operator prepares
+a single-use code bound to a particular PAR. The form never receives
+the operator's bearer credential.
+
+A DPoP write must bind its proof to the method, target, access token,
+issuer and proof key. The post-create scope permits only createRecord
+on app.bsky.feed.post with validation enabled. The regular repository
+writer checks the owner, key, record and existing state. The scope
+does not authorise batch, update, delete or blob operations.

@@ -1,0 +1,29 @@
+{
+	admin off
+	auto_https off
+}
+
+http://127.0.0.1:{$CLIENT_PROXY_PORT} {
+	bind 127.0.0.1
+	@metadata {
+		method GET
+		path /oauth-client-metadata.json
+	}
+	handle @metadata {
+		reverse_proxy https://{$CLIENT_UPSTREAM} {
+			header_up Host {$CLIENT_HOST}
+			header_up -Authorization
+			header_up -Cookie
+			header_up Accept-Encoding identity
+			transport http {
+				tls_server_name {$CLIENT_HOST}
+				dial_timeout 1s
+				response_header_timeout 2s
+				keepalive off
+			}
+		}
+	}
+	handle {
+		respond 404
+	}
+}

@@ -18,10 +18,10 @@
 | com.atproto.sync.getBlocks | rootless CAR, current snapshot only | official client and byte comparison with record proof |
 | com.atproto.sync.subscribeRepos | single local subscriber, commit and sync messages, cursor replay | Node ws client and isolated Indigo relay |
 | app.bsky.feed.getPosts, app.bsky.feed.getLikes, app.bsky.actor.getProfile, app.bsky.graph.getFollowers | authenticated GET to configured loopback AppView | SDK viewer state and independent service JWT verification |
-| com.atproto.repo.createRecord | local token, explicit or generated key, swapCommit | TypeScript CAR verification |
+| com.atproto.repo.createRecord | local token or post-create DPoP scope, explicit or generated key, swapCommit | TypeScript CAR verification and scoped XRPC checks |
 | com.atproto.repo.putRecord | local token, swapRecord and swapCommit | TypeScript CAR verification |
 | com.atproto.repo.deleteRecord | local token and CID preconditions | rollback, restart and TypeScript CAR verification |
-| OAuth metadata, PAR, authorisation, token, revocation, DPoP getSession | loopback public client, operator approval and identity scope | jose, @atproto/oauth-types and OAuthServerAgent |
+| OAuth metadata, PAR, authorisation, token, revocation, DPoP getSession | loopback and one pinned HTTPS client, browser consent and identity scope | Chromium, jose, @atproto/oauth-types and OAuthServerAgent |
 | com.atproto.server.createSession | local handle or DID and generated app password | @atproto/api login, HMAC checked with Node |
 | com.atproto.server.getSession | active access token | @atproto/api |
 | com.atproto.server.refreshSession | rotate both tokens | @atproto/api resume after restart |

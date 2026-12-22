@@ -1,8 +1,9 @@
-# cinch-pds 0.1.0-alpha.4
+# cinch-pds 0.1.0-alpha.5
 
 Local testing only. Use a disposable identity. The server binds to
 127.0.0.1. Anyone on the host can read published records and linked images.
-Use app passwords for writes. Loopback OAuth supports getSession with
+Use app passwords for general writes. Loopback OAuth supports identity
+access and post creation for a pinned HTTPS client with
 operator approval. Public-network operation has not been tested.
 
 ## Run
@@ -84,3 +85,33 @@ the account.
 The included Caddyfile is a read-only test configuration. It defaults
 to loopback and needs PDS_HOST, PDS_CERT and PDS_KEY. The private
 operator endpoints and OAuth routes stay on the native port.
+
+## Local consent
+
+For a client using `http://localhost` and a loopback callback, use
+`atproto` for identity access. Open the client's authorisation URL in
+a browser on the PDS host. Use the decoded values from the URL and
+the callback registered by the client.
+
+```sh
+bin/approve.sh "$HOME/.cinch-pds-test" 2583 "$client_id" "$redirect_uri" "$request_uri"
+```
+
+This command needs curl. Check the client ID, callback and scope before
+typing yes. Enter the returned approval code into the local consent form
+within one minute. Never enter the operator token into the browser.
+
+For one trusted web client, run a second Caddy process on a dedicated
+loopback port. Set CLIENT_HOST to its DNS name, CLIENT_UPSTREAM to its
+trusted HTTPS address and port, and CLIENT_PROXY_PORT to a free local
+port. Write CLIENT_HOST to `oauth.host` and CLIENT_PROXY_PORT to
+`oauth.port` in the account directory without trailing newlines.
+Start `caddy run --config ClientCaddyfile --adapter caddyfile`. The proxy
+must remain under operator control.
+
+The client ID and callback paths on that HTTPS host are
+`/oauth-client-metadata.json` and `/callback`. Use a public web client
+with DPoP, code and refresh grants, and the scope
+`atproto repo:app.bsky.feed.post?action=create` to allow new posts.
+Use a local backend for OAuth requests. Browser consent is the only
+interactive step. Public OAuth hosting remains unsupported.

@@ -40,7 +40,8 @@
 - [x] 7. Verify ES256 DPoP proofs in Cinch and compare key thumbprints with jose.
 - [x] 7. Exercise a loopback public client with PAR, operator approval, PKCE, DPoP getSession and rotating refresh tokens.
 - [x] 7. Revoke OAuth token pairs atomically and verify sign-out with the official OAuthServerAgent.
-- [ ] 7. Add browser consent, remote client metadata and scoped repository access.
+- [x] 7. Verify browser consent, pinned HTTPS client metadata and post creation with a scoped DPoP credential.
+- [ ] 7. Support additional repository permissions and client discovery beyond one pinned upstream.
 - [x] 7. Activate and deactivate accounts, revoke sessions and replay status changes across restarts.
 - [ ] 7. Exercise local account, session, OAuth and write workflows against both servers.
 - [x] 8. Resolve a matching local did:web and handle and verify the repository with the resulting key.
@@ -74,4 +75,5 @@
 - [x] 0.1.0-alpha.2. Resolve a test domain, synchronise with an isolated relay and recover a durable event stream after restart.
 - [x] 0.1.0-alpha.3. Exercise login, posting and social interactions through an existing Bluesky client and isolated AppView.
 - [x] 0.1.0-alpha.4. Test operator-controlled account transitions, proof-bound loopback OAuth and read-only HTTPS federation in isolation.
+- [x] 0.1.0-alpha.5. Exercise browser consent and verify scoped writes through the extracted package with a disposable HTTPS client.
 - [ ] 0.1.0. Verify migration, recovery, deployment and security review. Resolve outstanding conformance failures and document remaining limitations.

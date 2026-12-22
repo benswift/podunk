@@ -12,6 +12,7 @@ data Ticket
   | Challenge: Ticket
   | Replay: Ticket
   | Request: Ticket
+  | Consent: Ticket
   | Code: Ticket
   | Access: Ticket
   | Refresh: Ticket
@@ -21,6 +22,7 @@ prefix kind = case kind of
   Challenge -> "nonce:"
   Replay -> "jti:"
   Request -> "par:"
+  Consent -> "consent:"
   Code -> "code:"
   Access -> "access-v2:"
   Refresh -> "refresh-v2:"

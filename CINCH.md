@@ -160,3 +160,13 @@ element with the original head after emitting a different value.
 Blob and collection listings use distinct-names in src/listing.cinch. It sorts the input, then
 compares each string with the last one emitted. The integration test
 uses two images, each linked from two records. The migration test checks for duplicate collection names after a new write.
+
+## Browser consent and metadata
+
+The consent page uses `text/html.html-escape` on all interpolated
+values. The metadata client reuses the AppView socket deadlines and
+bounded response parser. Passing an empty token now omits the
+Authorization header. The HTTPS fixture checks the headers received
+by the client server. Caddy terminates upstream TLS for the configured
+client. This test does not establish the behaviour of a native Cinch
+TLS client.
