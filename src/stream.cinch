@@ -1,4 +1,5 @@
 import effect/clock (clock-monotonic-ns)
+import origin (trusted-host, browser-request)
 import replay
 import wire
 import event (cursor-notice)
@@ -37,6 +38,7 @@ dispatch-wire sock hdl busy buf request =
     case http-serve-bytes (HttpServerConfig 16384 1000000 False 1) buf hdl of
       Err _ -> None
       Ok (response, _) -> do { _ <- ignore (net-write sock response); None }
+  else if browser-request request || not (trusted-host request) then reject sock "403 Forbidden"
   else case (upgrade request, cursor request) of
     (Some handshake, Some start) -> if busy then reject sock "503 Service Unavailable" else Some (handshake, start)
     _ -> reject sock "400 Bad Request"
@@ -80,7 +82,7 @@ follow listener hdl sock owner key last = case serve-pending listener hdl of
     Some high ->
       if last > high then do { _ <- notice sock True; finish sock }
       else if last == high then do
-        live <- control sock (bytes-new 0)
+        live <- control sock
         if live then follow listener hdl sock owner key last else False
       else case earliest 0 of
         None -> False
@@ -107,7 +109,7 @@ serve-local listener hdl owner key = do
         None -> False
         Some high -> case net-write sock handshake of
           Err _ -> False
-          Ok _ -> case net-set-read-timeout sock 150 of
+          Ok _ -> case net-set-read-timeout sock 50 of
             Err _ -> False
             Ok _ -> case start of
               None -> follow listener hdl sock owner key high

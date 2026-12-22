@@ -1,5 +1,6 @@
 import recovery (recover-account)
 import model (field)
+import origin (trusted-host)
 import oauth (oauth-route, oauth-request, write-proof)
 import migration (import-archive)
 import appview
@@ -14,7 +15,7 @@ import text/strconv (parse-uint)
 import listing
 import session
 import blobs
-import crypto/tls (tls-load-x509-key-pair, tls-config-server-default, tls-config-with-curves, tls-config-with-certificate, CurveX25519MlKem768)
+import crypto/tls (TlsConfig, tls-load-x509-key-pair, tls-config-server-default, tls-config-with-curves, tls-config-with-certificate, CurveX25519MlKem768)
 import storage
 import writes
 import repository
@@ -286,7 +287,7 @@ foreign import ccall "pds_allow" allow: I64 -> I64 -> [IO] I64
 budget: HttpWireRequest -> [IO] I64
 budget request =
   let route = req-path request in
-  if route == "/xrpc/com.atproto.server.createSession" && req-method request == "POST" then allow 1 12
+  if route == "/xrpc/com.atproto.server.createSession" && req-method request == "POST" then (if json-input request then allow 1 12 else 1)
   else if oauth-route request || pack (take 5 (unpack (token-header request))) == "DPoP " then allow 2 180
   else if route == "/xrpc/com.atproto.server.activateAccount" || route == "/xrpc/com.atproto.server.deactivateAccount" then allow 3 20
   else 1
@@ -294,7 +295,7 @@ budget request =
 #[diverges]
 handle-request: String -> Did -> State -> HttpWireRequest -> [IO] HttpWireResponse
 handle-request origin service state request = case state of
-  Local _ _ _ -> case budget request of
+  Local _ _ _ -> if not (trusted-host request) then problem 400 "InvalidRequest" "Unrecognised host" else case budget request of
     1 -> local-request origin service state request
     0 -> resp-with-header (problem 429 "RateLimitExceeded" "Request budget exhausted") "Retry-After" "60"
     _ -> problem 503 "InternalServerError" "Rate limit unavailable"
@@ -320,6 +321,21 @@ local-request origin service state request = case state of
       _ -> problem 500 "InternalServerError" "Account state unavailable"
   _ -> dispatch service state request
 
+-- The standard TLS accept loop sets no socket timeouts, so one silent
+-- connection would stop the server.
+#[diverges]
+accept-tls: TlsConfig -> Listener -> HttpHandler -> [IO] Int
+accept-tls config listener hdl = case net-accept listener of
+  Err _ -> 1
+  Ok sock -> do
+    _ <- case (net-set-read-timeout sock 5000, net-set-write-timeout sock 5000) of
+      (Ok _, Ok _) -> case http-serve-tls-with (HttpServerConfig 16384 1000000 False 1) config sock hdl of
+        Ok _ -> True
+        Err _ -> False
+      _ -> False
+    _ <- ignore (net-close sock)
+    accept-tls config listener hdl
+
 #[diverges]
 https: Listener -> String -> HttpHandler -> [IO] Int
 https listener address hdl = do
@@ -331,10 +347,7 @@ https listener address hdl = do
       Ok pair -> do
         let tlsCfg = tls-config-with-curves [CurveX25519MlKem768] (tls-config-with-certificate pair tls-config-server-default)
         ioWrite (string-to-bytes (string-concat-all ["https://", address, "\n"]))
-        result <- http-serve-tls-listener-n (HttpServerConfig 16384 1000000 False 1) tlsCfg listener 0 hdl
-        case result of
-          Ok _ -> 0
-          Err _ -> 1
+        accept-tls tlsCfg listener hdl
     _ -> 5
 
 #[diverges]

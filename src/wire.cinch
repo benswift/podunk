@@ -12,10 +12,11 @@ import text/binary
 import text/base64 (base64-decode, base64-encode)
 import text/http
 import text/url (url-values-get-all)
+import effect/clock (clock-monotonic-ns)
 import effect/net
 import net/http/web-socket/frame (ws-compute-accept)
 
-export upgrade, send-event, control, finish, cursor
+export lower, upgrade, send-event, control, finish, cursor
 
 lower: String -> String
 lower text = pack (map to-lower-ascii (unpack text))
@@ -78,18 +79,29 @@ unmask raw out i =
     unmask raw out (i + 1)
   else out
 
--- Only masked control messages are valid from a subscriber.
+-- An idle poll uses the socket's read timeout. Once a frame starts, the
+-- rest must arrive by one deadline, so a trickled frame cannot hold the
+-- only thread. Only masked control messages are valid from a subscriber.
 #[diverges]
-control: Socket -> Bytes -> [IO] Bool
-control sock buf =
-  if bytes-len buf < 2 then read-control sock buf (2 - bytes-len buf)
+control: Socket -> [IO] Bool
+control sock = case net-read-timeout sock 2 of
+  Err NetTimedOut -> True
+  Err _ -> False
+  Ok chunk -> if bytes-len chunk == 0 then False else do
+    now <- clock-monotonic-ns
+    control-frame sock (wrapping-add-i64 (wrapping-u64-to-i64 now) 500000000) chunk
+
+#[diverges]
+control-frame: Socket -> I64 -> Bytes -> [IO] Bool
+control-frame sock deadline buf =
+  if bytes-len buf < 2 then read-control sock deadline buf (2 - bytes-len buf)
   else
     let code = bytes-get buf 0 in
     let size = bytes-get buf 1 in
     if size < 128 || size > 253 || (code /= 136 && code /= 137 && code /= 138) then protocol-error sock
     else
       let n = size - 128 in
-      if bytes-len buf < n + 6 then read-control sock buf (n + 6 - bytes-len buf)
+      if bytes-len buf < n + 6 then read-control sock deadline buf (n + 6 - bytes-len buf)
       else if code == 136 then do { _ <- finish sock; False }
       else if code == 138 then True
       else send sock (bytes-concat [bytes-from-list [138,nat-rem n 256], unmask buf (bytes-new n) 0])
@@ -100,8 +112,7 @@ protocol-error sock = do
   False
 
 #[diverges]
-read-control: Socket -> Bytes -> Nat -> [IO] Bool
-read-control sock buf n = if n > 131 then False else case net-read-timeout sock (wrapping-i64-to-u64 (nat-to-i64 n)) of
-  Err NetTimedOut -> bytes-len buf == 0
+read-control: Socket -> I64 -> Bytes -> Nat -> [IO] Bool
+read-control sock deadline buf n = if n > 131 then False else case net-read-deadline sock (wrapping-i64-to-u64 (nat-to-i64 n)) deadline of
   Err _ -> False
-  Ok chunk -> if bytes-len chunk == 0 then False else control sock (bytes-concat [buf,chunk])
+  Ok chunk -> if bytes-len chunk == 0 then False else control-frame sock deadline (bytes-concat [buf,chunk])

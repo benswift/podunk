@@ -138,6 +138,14 @@ int64_t pds_session(int64_t op, uintptr_t buf, int64_t len, int64_t now,
     sqlite3_stmt *stmt = NULL;
     int64_t result = -1;
     const unsigned char *bytes = (const unsigned char *)buf;
+    // Each login first drops the sessions nobody can refresh any more.
+    if (op == 2) {
+        if (sqlite3_prepare_v2(db, "DELETE FROM session_v1 WHERE refresh_exp<=?1", -1, &stmt, NULL) != SQLITE_OK ||
+            sqlite3_bind_int64(stmt, 1, now) != SQLITE_OK || sqlite3_step(stmt) != SQLITE_DONE)
+            goto done;
+        sqlite3_finalize(stmt);
+        stmt = NULL;
+    }
     if (sqlite3_prepare_v2(db, statements[op], -1, &stmt, NULL) != SQLITE_OK ||
         sqlite3_bind_blob(stmt, 1, bytes, 32, SQLITE_STATIC) != SQLITE_OK ||
         sqlite3_bind_int64(stmt, 2, now) != SQLITE_OK)

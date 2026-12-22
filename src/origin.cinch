@@ -1,0 +1,25 @@
+import data/list
+import data/option
+import data/string
+import session (local-handle)
+import syntax
+import text/http
+import wire (lower)
+
+export trusted-host, browser-request
+
+-- A page on another site can point its own hostname at 127.0.0.1. Only
+-- loopback names and the configured handle identify this server.
+trusted-host: HttpWireRequest -> [IO] Bool
+trusted-host request = case break (\c -> c == ':') (unpack (req-host request)) of
+  (chars, _) ->
+    let host = lower (pack chars) in
+    if host == "127.0.0.1" || host == "localhost" then True else case local-handle 0 of
+      Some name -> host == lower (render-handle name)
+      None -> False
+
+-- Browsers always send Origin on a WebSocket upgrade. Relays do not.
+browser-request: HttpWireRequest -> Bool
+browser-request request = case req-header-values request "Origin" of
+  Nil -> False
+  _ -> True
