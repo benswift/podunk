@@ -194,6 +194,14 @@ reads directly from the AppView. The logged-in clients also fetch the
 post, author, followers and likes through their own PDS. Viewer state
 identifies the records that Bob created.
 
+The AppView scenario also transfers Alice's repository to a fresh
+Cinch account. The harness owns the disposable PLC rotation key. After
+the destination imports the CAR and accepts a login, the harness stops
+the old process and updates the signing key and endpoint together in
+the local directory. It checks the original record CID, rejection of
+the old session and a new authenticated like through the AppView.
+The harness performs the directory update outside the PDS.
+
 The test writes the AppView service DID to `appview.did` and its decimal
 loopback port to `appview.port` in each account directory. Both files
 contain a single value without a trailing newline.

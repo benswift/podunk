@@ -58,10 +58,30 @@ const idResolver = app.dataplane.idResolver
 idResolver.handle.resolve = async (handle) => handles.get(handle)
 const reader = new AtpAgent({ service: app.url })
 
-async function provision(name) {
+async function transfer(source, dir) {
+  const { did, agent } = source
+  const identity = await idResolver.did.resolveAtprotoData(did, true)
+  assert.equal(identity.pds, source.service)
+  assert.equal(identity.signingKey, source.signingKey)
+  const sync = agent.com.atproto.sync
+  const { data: head } = await sync.getLatestCommit({ did })
+  const archive = dir + '/source.car'
+  writeFileSync(archive, (await sync.getRepo({ did })).data)
+  execFileSync(
+    resolve(process.env.PDS_BIN, 'server'),
+    ['import', did, identity.signingKey, head.cid, archive],
+    { cwd: dir },
+  )
+}
+
+async function provision(name, source) {
   const dir = process.env.PGHOST + '/' + name
-  const handle = name + '.test'
-  execFileSync('sh', [resolve(process.env.PDS_BIN, 'init-local.sh'), dir, handle])
+  const handle = source?.handle ?? name + '.test'
+  execFileSync('sh', [
+    resolve(process.env.PDS_BIN, 'init-local.sh'),
+    dir,
+    handle,
+  ])
   writeFileSync(dir + '/appview.did', app.serverDid)
   writeFileSync(dir + '/appview.port', String(app.port))
   const { x, y } = createPublicKey(readFileSync(dir + '/signing.pem')).export({
@@ -76,31 +96,41 @@ async function provision(name) {
     'ES256',
     ECDH.convertKey(point, 'prime256v1', undefined, undefined, 'compressed'),
   )
-  const signer = await Secp256k1Keypair.create()
+  const signer = source?.signer ?? (await Secp256k1Keypair.create())
   const probe = net.createServer().listen(0)
   await once(probe, 'listening')
   const { port } = probe.address()
   await new Promise((done) => probe.close(done))
   const service = 'http://127.0.0.1:' + port
-  const did = await plc.getClient().createDid({
-    signingKey,
-    rotationKeys: [signer.did()],
-    handle,
-    pds: service,
-    signer,
-  })
+  if (source) await transfer(source, dir)
+  const did =
+    source?.did ??
+    (await plc.getClient().createDid({
+      signingKey,
+      rotationKeys: [signer.did()],
+      handle,
+      pds: service,
+      signer,
+    }))
   handles.set(handle, did)
-  const server = spawn(resolve(process.env.PDS_BIN, 'server'), ['local', did, String(port)], {
-    cwd: dir,
-    stdio: ['ignore', 'pipe', 'inherit'],
-  })
+  const server = spawn(
+    resolve(process.env.PDS_BIN, 'server'),
+    ['local', did, String(port)],
+    {
+      cwd: dir,
+      stdio: ['ignore', 'pipe', 'inherit'],
+    },
+  )
   const sub = new RepoSubscription({
     service: service.replace('http:', 'ws:'),
     db: app.db,
     idResolver,
     backgroundConcurrency: 1,
   })
+  let closed = false
   const close = async () => {
+    if (closed) return
+    closed = true
     try {
       await sub.destroy()
     } finally {
@@ -118,9 +148,22 @@ async function provision(name) {
       password: readFileSync(dir + '/app-password', 'utf8').trim(),
     })
     assert.equal(agent.session.did, did)
+    if (source) {
+      await source[Symbol.asyncDispose]()
+      await plc.getClient().updateData(did, signer, (op) => {
+        op.verificationMethods.atproto = signingKey
+        op.services.atproto_pds.endpoint = service
+        return op
+      })
+      const current = await idResolver.did.resolveAtprotoData(did, true)
+      assert.equal(current.signingKey, signingKey)
+      assert.equal(current.pds, service)
+      assert.equal(current.handle, handle)
+    }
     await sub.start()
     return {
       agent,
+      signer,
       did,
       handle,
       service,
@@ -185,7 +228,35 @@ await eventually(
   'follow retained',
   async () => (await followers()).length === 0,
 )
-await alice.agent.deletePost(post.uri)
+await using moved = await provision('moved', alice)
+assert.equal(moved.did, alice.did)
+assert.notEqual(moved.signingKey, alice.signingKey)
+assert.notEqual(moved.service, alice.service)
+const restored = await moved.agent.com.atproto.repo.getRecord({
+  repo: moved.did,
+  collection: 'app.bsky.feed.post',
+  rkey: post.uri.split('/').at(-1),
+})
+assert.equal(restored.data.cid, post.cid)
+const oldAccess = await fetch(
+  moved.service + '/xrpc/com.atproto.server.getSession',
+  {
+    headers: { authorization: 'Bearer ' + alice.agent.session.accessJwt },
+  },
+)
+assert.equal(oldAccess.status, 401)
+const newLike = await moved.agent.like(post.uri, post.cid)
+await eventually(
+  'new signer like missing',
+  async () => (await getPost()).likeCount === 1,
+)
+const view = await moved.agent.app.bsky.feed.getPosts({ uris: [post.uri] })
+assert.equal(view.data.posts[0].viewer.like, newLike.uri)
+await moved.agent.deleteLike(newLike.uri)
+await moved.agent.deletePost(post.uri)
+console.log(
+  'Verified local PLC key and endpoint rotation, prior record and isolated sessions',
+)
 await eventually('post retained', async () => !(await getPost()))
 console.log('AppView indexed a post, a follow, a like and all three deletions')
 

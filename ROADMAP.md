@@ -50,6 +50,7 @@
 - [x] 8. Index posts, follows, likes and deletions from two local accounts in the official AppView.
 - [x] 8. Proxy authenticated AppView reads through the same PDS client session.
 - [x] 8. Import a pinned signed CAR and staged image offline, verify the MST with TypeScript and continue writing under a new key.
+- [x] 8. Move a disposable did:plc account between two Cinch instances using a test directory, then verify a new signed request through the AppView.
 - [ ] 8. Verify identity resolution, subscriptions, relay sync, proxying and migration in isolation.
 - [x] 9. Verify detached ML-DSA-65 signatures and hybrid-only TLS with OpenSSL 3.5.
 - [ ] 9. Review key rotation, offline pinning, replay protection and Cinch crypto assurance.
