@@ -145,9 +145,18 @@ from the incoming request. The HTTP client follows no redirects and
 limits the response to 2,000,000 bytes. The PDS returns the JSON body
 and status without upstream cookies or other headers.
 
-The standard library's execute-tcp-hop has no deadline. An unresponsive
-AppView can stall the single foreground server, including subscriptions.
-Keep the proxy in isolated development environments.
+The proxy sets one three-second monotonic deadline for the entire
+upstream exchange. It uses effect/net deadline operations, requests
+Connection: close and parses a single response with text/http. The
+server returns HTTP 502 on timeout or an invalid upstream response.
+
+## Request budgets
+
+The local account has three independent 60-second windows. It accepts
+12 login attempts, 180 OAuth requests and 20 account status changes per
+window. Successful requests count. SQLite stores the counters across
+restarts. Excess requests receive HTTP 429 and Retry-After. These limits
+apply across all clients and do not cover public reads or WebSockets.
 
 ## Account lifecycle
 

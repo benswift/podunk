@@ -28,6 +28,8 @@ def procedure(url: str, method: str, token: str, body: dict, expected: int) -> d
         )
         response = client.getresponse()
         assert response.status == expected, (method, response.status)
+        if expected == 429:
+            assert response.getheader("Retry-After") == "60"
         return json.loads(response.read())
 
 
@@ -98,8 +100,46 @@ def check() -> None:
             procedure(url, "createSession", "", login, 200)
         with launch(args, account) as url:
             assert json.loads(query(url, "sync.getRepoStatus", {"did": DID}))["active"]
+            # Establish a fresh window independently of the migration test.
+            with closing(sqlite3.connect(account / "repo.sqlite")) as db:
+                db.execute("DELETE FROM rate_v1")
+                db.commit()
+            for _ in range(20):
+                procedure(url, "deactivateAccount", access, {}, 401)
+            procedure(url, "activateAccount", admin, {}, 429)
+            target = urlsplit(url)
+            with closing(
+                HTTPConnection(target.hostname, target.port, timeout=5)
+            ) as client:
+                for expected in [200] * 180 + [429]:
+                    client.request("GET", "/.well-known/oauth-authorization-server")
+                    response = client.getresponse()
+                    assert response.status == expected, response.status
+                    response.read()
+            procedure(url, "createSession", "", {**login, "password": admin}, 401)
+            for _ in range(11):
+                procedure(url, "createSession", "", login, 200)
+            assert (
+                procedure(url, "createSession", "", login, 429)["error"]
+                == "RateLimitExceeded"
+            )
+        with launch(args, account) as url:
+            procedure(url, "createSession", "", login, 429)
+            with closing(sqlite3.connect(account / "repo.sqlite")) as db:
+                db.execute("UPDATE rate_v1 SET started=started-61")
+                db.commit()
+            procedure(url, "createSession", "", login, 200)
+            with closing(sqlite3.connect(account / "repo.sqlite")) as db:
+                db.execute(
+                    "CREATE TRIGGER fail_limit BEFORE UPDATE ON rate_v1 BEGIN SELECT RAISE(ABORT,'rollback'); END"
+                )
+                sessions = db.execute("SELECT count(*) FROM session_v1").fetchone()
+                procedure(url, "createSession", "", login, 503)
+                assert (
+                    db.execute("SELECT count(*) FROM session_v1").fetchone() == sessions
+                )
     print(
-        "Verified request deadline, account rollback, session revocation, replay and restart"
+        "Verified independent request limits and expiry, request deadline, account rollback, session revocation, replay and restart"
     )
 
 

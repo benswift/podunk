@@ -183,6 +183,8 @@ with TemporaryDirectory() as tmp:
                 assert doc == identity(url)
                 for method, path in [
                     ("GET", "/local/archive.mldsa65"),
+                    ("GET", "/.well-known/oauth-authorization-server"),
+                    ("POST", "/oauth/token"),
                     ("POST", "/xrpc/com.atproto.server.deactivateAccount"),
                     ("GET", "/xrpc/com.atproto.server.getSession"),
                     ("POST", "/xrpc/com.atproto.repo.putRecord"),
@@ -195,6 +197,37 @@ with TemporaryDirectory() as tmp:
                     (account / "access.token").read_text().strip(),
                     (port, cert),
                 )
+                did = doc["id"]
+                sync = "/xrpc/com.atproto.sync."
+                archive = sync + "getRepo?did=" + did
+                status = sync + "getRepoStatus?did=" + did
+                before = fetch("GET", archive, 200)
+                assert before
+                for active in (False, True):
+                    verb = "activateAccount" if active else "deactivateAccount"
+                    admin = (account / "access.token").read_text().strip()
+                    local = HTTPConnection("127.0.0.1", urlsplit(url).port, timeout=5)
+                    try:
+                        local.request(
+                            "POST",
+                            "/xrpc/com.atproto.server." + verb,
+                            None if active else b"{}",
+                            {
+                                "Authorization": "Bearer " + admin,
+                                "Content-Type": "application/json",
+                            },
+                        )
+                        assert local.getresponse().status == 200
+                    finally:
+                        local.close()
+                    assert json.loads(fetch("GET", status, 200))["active"] == active
+                    if active:
+                        assert fetch("GET", archive, 200) == before
+                    else:
+                        assert (
+                            json.loads(fetch("GET", archive, 400))["error"]
+                            == "RepoDeactivated"
+                        )
             finally:
                 edge.terminate()
         print(

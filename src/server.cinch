@@ -271,9 +271,28 @@ change-status activate request =
     result <- account-state (if activate then 1 else 2)
     if result < 0 then problem 500 "InternalServerError" "Account transition failed" else http-response-bytes 200 "application/octet-stream" (bytes-new 0)
 
+foreign import ccall "pds_allow" allow: I64 -> I64 -> [IO] I64
+
+budget: HttpWireRequest -> [IO] I64
+budget request =
+  let route = req-path request in
+  if route == "/xrpc/com.atproto.server.createSession" && req-method request == "POST" then allow 1 12
+  else if oauth-route request then allow 2 180
+  else if route == "/xrpc/com.atproto.server.activateAccount" || route == "/xrpc/com.atproto.server.deactivateAccount" then allow 3 20
+  else 1
+
 #[diverges]
 handle-request: String -> Did -> State -> HttpWireRequest -> [IO] HttpWireResponse
 handle-request origin service state request = case state of
+  Local _ _ _ -> case budget request of
+    1 -> local-request origin service state request
+    0 -> resp-with-header (problem 429 "RateLimitExceeded" "Request budget exhausted") "Retry-After" "60"
+    _ -> problem 503 "InternalServerError" "Rate limit unavailable"
+  _ -> dispatch service state request
+
+#[diverges]
+local-request: String -> Did -> State -> HttpWireRequest -> [IO] HttpWireResponse
+local-request origin service state request = case state of
   Local owner key _ ->
     let route = req-path request in
     let post = req-method request == "POST" in

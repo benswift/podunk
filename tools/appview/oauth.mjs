@@ -200,3 +200,26 @@ assert.equal(
 console.log(
   'Verified OAuth discovery, PAR, operator approval, PKCE, DPoP, replay rejection and refresh rotation',
 )
+
+// Neither member of the refreshed pair may survive an account transition.
+for (const action of ['deactivateAccount', 'activateAccount']) {
+  const res = await fetch(origin + '/xrpc/com.atproto.server.' + action, {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: action === 'deactivateAccount' ? '{}' : undefined,
+  })
+  assert.equal(res.status, 200)
+}
+const expired = await fetch(profile, {
+  headers: { Authorization: 'DPoP ' + renewed.access_token },
+})
+assert.equal(expired.status, 401)
+assert.equal((await expired.json()).error, 'InvalidToken')
+const invalid = await request(token, {
+  grant_type: 'refresh_token',
+  client_id,
+  refresh_token: renewed.refresh_token,
+})
+assert.equal(invalid.response.status, 400)
+assert.equal((await invalid.response.json()).error, 'invalid_grant')
+console.log('Verified deactivation invalidated both OAuth credentials')

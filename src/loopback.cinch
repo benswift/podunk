@@ -1,0 +1,45 @@
+import data/nat
+import data/bytes
+import data/bytes/build (bytes-concat)
+import data/list
+import data/machine
+import data/option
+import data/result
+import data/string
+import effect/net
+import effect/clock (clock-monotonic-ns)
+import text/http
+import text/show (nat-to-string)
+
+export loopback-get
+
+-- Request Connection: close, then parse exactly one bounded response.
+#[diverges]
+receive: Socket -> I64 -> Nat -> List Bytes -> [IO] Option HttpWireResponse
+receive sock deadline size parts = case net-read-deadline sock 16384 deadline of
+  Err _ -> None
+  Ok chunk ->
+    let total = size + bytes-len chunk in
+    if total > 2000000 then None
+    else if bytes-len chunk /= 0 then receive sock deadline total (Cons chunk parts)
+    else case http-parse-response-limit "GET" 16384 2000000 (bytes-concat (reverse parts)) of
+      Err _ -> None
+      Ok (resp, used) -> if used == size then Some resp else None
+
+#[diverges]
+loopback-get: U64 -> String -> String -> [IO] Option HttpWireResponse
+loopback-get port target token = do
+  now <- clock-monotonic-ns
+  let deadline = saturating-add-i64 (saturating-u64-to-i64 now) 3000000000
+  let host = string-concat "127.0.0.1:" (nat-to-string (u32-to-nat (wrapping-u64-to-u32 port)))
+  let req = req-with-host (http-new-request "GET" target (bytes-new 0)) host
+  let headers = req-with-header (req-with-header req "Connection" "close") "Authorization" token
+  let wire = http-render-request headers
+  case net-connect-deadline "127.0.0.1" port deadline of
+    Err _ -> None
+    Ok sock -> do
+      result <- case net-write-deadline sock wire deadline of
+        Err _ -> None
+        Ok n -> if wrapping-u64-to-i64 n == bytes-len-i64 wire then receive sock deadline 0 Nil else None
+      _ <- ignore (net-close sock)
+      result

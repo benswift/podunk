@@ -351,3 +351,17 @@ assert.equal(received.length, 2)
 console.log(
   'Verified method-scoped service tokens, cookie isolation and redirect rejection',
 )
+
+// A stalled upstream must not monopolise the single foreground listener.
+await using stalled = createServer((_request, response) => {
+  response.writeHead(200, { 'Content-Type': 'application/json' })
+  response.write('{')
+}).listen(0)
+await once(stalled, 'listening')
+writeFileSync(bob.dir + '/appview.port', String(stalled.address().port))
+const start = performance.now()
+const timedOut = await fetch(url, { headers, signal: AbortSignal.timeout(6000) })
+assert.equal(timedOut.status, 502)
+assert.ok(performance.now() - start > 2500)
+assert.equal((await bob.agent.com.atproto.server.getSession()).data.did, bob.did)
+console.log('AppView timeout released the listener and preserved the active session')

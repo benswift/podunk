@@ -31,6 +31,8 @@ static sqlite3 *open_store(void) {
                          "CREATE TABLE IF NOT EXISTS session_v1("
                          "access BLOB PRIMARY KEY,refresh BLOB UNIQUE NOT NULL,"
                          "access_exp INTEGER NOT NULL,refresh_exp INTEGER NOT NULL) WITHOUT ROWID;"
+                         "CREATE TABLE IF NOT EXISTS rate_v1("
+                         "bucket INTEGER PRIMARY KEY,started INTEGER NOT NULL,attempts INTEGER NOT NULL);"
                          "CREATE TABLE IF NOT EXISTS ticket_v1("
                          "id BLOB PRIMARY KEY,value BLOB NOT NULL,expires INTEGER NOT NULL) WITHOUT ROWID;"
                          "CREATE TRIGGER IF NOT EXISTS clear_grants AFTER UPDATE OF active ON account_v1"
@@ -286,4 +288,30 @@ done:
     if (sqlite3_finalize(stmt) != SQLITE_OK) result = -1;
     sqlite3_close(db);
     return result;
+}
+
+// One budget per operation for this single account. Never trust forwarded
+// client IPs. Reset on the first attempt after the window has elapsed.
+int64_t pds_allow(int64_t bucket, int64_t limit) {
+    time_t now = time(NULL);
+    if (now <= 0 || limit <= 0) return -1;
+    sqlite3 *db = open_store();
+    if (!db) return -1;
+    sqlite3_stmt *stmt = NULL;
+    int64_t allowed = -1;
+    const char *sql =
+        "INSERT INTO rate_v1(bucket,started,attempts) VALUES(?1,?2,1)"
+        " ON CONFLICT(bucket) DO UPDATE SET"
+        " attempts=CASE WHEN started<=?2-60 THEN 1 ELSE attempts+1 END,"
+        " started=CASE WHEN started<=?2-60 THEN ?2 ELSE started END"
+        " WHERE started<=?2-60 OR attempts<?3";
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK &&
+        sqlite3_bind_int64(stmt, 1, bucket) == SQLITE_OK &&
+        sqlite3_bind_int64(stmt, 2, now) == SQLITE_OK &&
+        sqlite3_bind_int64(stmt, 3, limit) == SQLITE_OK &&
+        sqlite3_step(stmt) == SQLITE_DONE)
+        allowed = sqlite3_changes(db);
+    if (sqlite3_finalize(stmt) != SQLITE_OK) allowed = -1;
+    sqlite3_close(db);
+    return allowed;
 }

@@ -12,7 +12,7 @@ import data/result
 import data/path (path-from-string)
 import effect/fs (fs-read)
 import effect/random (random-hex)
-import effect/http/server
+import loopback (loopback-get)
 import text/http
 import text/base64/encoding (base64-encode-text, base64-raw-url-encoding)
 import text/strconv (parse-uint)
@@ -60,12 +60,10 @@ view-query owner method query = case (setting "appview.did", setting "appview.po
       else case service-token owner audience method of
         None -> None
         Some token ->
-          let url = string-concat-all ["http://127.0.0.1:",port,"/xrpc/",method,"?",query] in
-          let req = req-with-header (http-new-request "GET" url (bytes-new 0)) "Authorization" token in
-          let client = http-client-with-max-redirects 0 (http-client-with-max-bytes 2000000 http-client-default) in
-          case http-client-do client req of
-            Err _ -> None
-            Ok (response, _) ->
+          let target = string-concat-all ["/xrpc/",method,"?",query] in
+          case loopback-get n target token of
+            None -> None
+            Some response ->
               let status = resp-status response in
               if status == 200 || (status >= 400 && status < 600) then Some (http-response-bytes status "application/json" (resp-body response)) else None
     _ -> None
