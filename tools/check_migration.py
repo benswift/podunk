@@ -1,6 +1,8 @@
 """Move records and image bytes from the official PDS to a new local signer."""
 
 import json
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from subprocess import run
 from tempfile import TemporaryDirectory
@@ -43,8 +45,22 @@ def check() -> None:
         expect(args, 8)
         assert not (dest / "repo.sqlite").exists()
         blob.write_bytes((root / "pixel").read_bytes())
-        expect(args, 0)
-        expect(args, 6)
+        # A mismatched local attestation key must fail before any head is stored.
+        trusted = dest / "mldsa.pub"
+        original = trusted.read_bytes()
+        trusted.write_bytes(original[:-1])
+        expect(args, 5)
+        assert not (dest / "repo.sqlite").exists()
+        trusted.write_bytes(original)
+        with closing(sqlite3.connect(dest / "repo.sqlite")) as db:
+            db.execute("BEGIN EXCLUSIVE")
+            expect(args, 5)
+            db.rollback()
+            expect(args, 0)
+            expect(args, 6)
+            assert db.execute("SELECT COUNT(*) FROM history_v1").fetchone() == (1,)
+            assert db.execute("SELECT COUNT(*) FROM history_time_v1").fetchone() == (1,)
+
         for phase in ("destination", "restart"):
             with launch([server, "local", did], dest) as url:
                 client(url, root, phase)
