@@ -298,9 +298,12 @@ has no per-client rate limiter. Keep this test deployment isolated.
 
 ## Loopback OAuth
 
-Run `mise run setup:appview`, then `mise run test:dpop` and
-`mise run test:oauth`. These tests use jose and the official
-@atproto/oauth-types schemas. The client and authorisation server run
+Run `mise run setup:integration` and `mise run setup:appview`, then
+`mise run test:dpop` and `mise run test:oauth`. The official
+OAuthServerAgent exercises discovery, PAR and unknown-token revocation
+against both servers. On Cinch it also exchanges a code, refreshes the
+session and signs out. The test pins the disposable did:web service to
+the local socket. The client and authorisation server run
 on the same host. Start the PDS in local mode on a fixed port to keep
 the issuer stable across restarts.
 
@@ -317,3 +320,9 @@ token. The response redirects to the callback. The test automates this
 step with disposable credentials. Never give the operator token to an
 OAuth client. There is no browser consent page or remote client metadata
 fetch. The Caddy allowlist excludes these endpoints.
+
+Use the advertised `/oauth/revoke` endpoint to sign out. POST the client
+ID and either current token as form fields `client_id` and `token`, with
+a fresh DPoP proof from the original key. Prefer the longer-lived refresh
+token. Revocation removes both credentials for that session. Upgrading
+from the original alpha.4 build requires a new OAuth login.

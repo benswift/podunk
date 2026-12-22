@@ -185,6 +185,7 @@ with TemporaryDirectory() as tmp:
                     ("GET", "/local/archive.mldsa65"),
                     ("GET", "/.well-known/oauth-authorization-server"),
                     ("POST", "/oauth/token"),
+                    ("POST", "/oauth/revoke"),
                     ("POST", "/xrpc/com.atproto.server.deactivateAccount"),
                     ("GET", "/xrpc/com.atproto.server.getSession"),
                     ("POST", "/xrpc/com.atproto.repo.putRecord"),

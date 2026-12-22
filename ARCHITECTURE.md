@@ -184,5 +184,13 @@ and associated grant data. DELETE RETURNING consumes single-use tickets.
 A nonce lasts 120 seconds, a pushed request 90 seconds, a code 60 seconds,
 an access token five minutes and a refresh token one hour. Issuance
 prunes expired entries and caps the store at 4096 rows. Account
-deactivation clears the table. Grant consumption and replacement use
-separate statements. An interruption can require a fresh login.
+deactivation clears the table.
+
+The access and refresh rows share a grant containing a unique access
+token digest. A single conditional DELETE removes the matching pair on
+refresh or revocation. It requires an unexpired presented credential and
+the exact grant bytes. A grant from another sign-in has a different
+digest even if the client reuses its proof key. Issuing replacement
+credentials takes separate statements. An interruption can require a
+fresh login. The v2 ticket prefixes invalidate pre-upgrade OAuth pairs
+because their rows lacked a shared grant.

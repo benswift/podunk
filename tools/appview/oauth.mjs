@@ -1,4 +1,6 @@
+import { client_id, redirect_uri, loopbackAgent } from './oauth-agent.mjs'
 import assert from 'node:assert/strict'
+import { DatabaseSync } from 'node:sqlite'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
@@ -15,8 +17,6 @@ assert.equal(new URL(origin).hostname, '127.0.0.1')
 const operator = readFileSync(join(dir, 'access.token'), 'utf8').trim()
 const random = () => randomBytes(32).toString('base64url')
 const hash = (value) => createHash('sha256').update(value).digest('base64url')
-const client_id = 'http://localhost'
-const redirect_uri = 'http://127.0.0.1:12345/'
 const did = 'did:web:repository.test'
 const code_verifier = random()
 const state = random()
@@ -38,6 +38,8 @@ const par = origin + '/oauth/par'
 const token = origin + '/oauth/token'
 const approve = origin + '/oauth/authorize'
 assert.equal(metadata.token_endpoint, token)
+const revoke = origin + '/oauth/revoke'
+assert.equal(metadata.revocation_endpoint, revoke)
 assert.equal(metadata.authorization_endpoint, approve)
 assert.equal(metadata.pushed_authorization_request_endpoint, par)
 const profile = origin + '/xrpc/com.atproto.server.getSession'
@@ -200,6 +202,155 @@ assert.equal(
 console.log(
   'Verified OAuth discovery, PAR, operator approval, PKCE, DPoP, replay rejection and refresh rotation',
 )
+
+async function newPair() {
+  const { response } = await request(par, { ...params, state: random() })
+  assert.equal(response.status, 201)
+  const { request_uri } = oauthParResponseSchema.parse(await response.json())
+  const result = await send(approve, { ...consent, request_uri }, headers)
+  assert.equal(result.status, 303)
+  const code = new URL(result.headers.get('Location')).searchParams.get('code')
+  return exchange({ ...grant, code })
+}
+
+// Force a failure on the second deletion of a pair. The nonce and
+// proof are still single-use, but both credentials must remain valid.
+const interrupted = await newPair()
+const store = new DatabaseSync(join(dir, 'repo.sqlite'))
+try {
+  store.exec(`
+    CREATE TRIGGER interrupt_pair BEFORE DELETE ON ticket_v1
+    WHEN instr(CAST(OLD.value AS TEXT), '"ref":') > 0
+      AND (SELECT count(*) FROM ticket_v1 WHERE value=OLD.value) = 1
+    BEGIN SELECT RAISE(ABORT, 'interrupted'); END
+  `)
+  const attempt = await request(revoke, {
+    client_id,
+    token: interrupted.refresh_token,
+  })
+  assert.equal(attempt.response.status, 503)
+  assert.equal((await attempt.replay()).status, 400)
+} finally {
+  store.exec('DROP TRIGGER IF EXISTS interrupt_pair')
+  store.close()
+}
+const intact = await request(profile, null, { access: interrupted.access_token })
+assert.equal(intact.response.status, 200)
+await exchange({
+  grant_type: 'refresh_token',
+  client_id,
+  refresh_token: interrupted.refresh_token,
+})
+
+for (const type of ['refresh_token', 'access_token']) {
+  const pair = await newPair()
+  const data = {
+    client_id,
+    token: pair[type],
+    // An incorrect hint must not prevent revocation.
+    token_type_hint: type === 'access_token' ? 'refresh_token' : 'access_token',
+  }
+  assert.equal((await request(revoke, { client_id })).response.status, 400)
+  const other = await request(revoke, data, { keys: unrelated })
+  assert.equal(other.response.status, 200)
+  assert.deepEqual(await other.response.json(), {})
+  const active = await request(profile, null, { access: pair.access_token })
+  assert.equal(active.response.status, 200)
+  for (const value of [data.token, data.token, random()]) {
+    const result = await request(revoke, { ...data, token: value })
+    assert.equal(result.response.status, 200)
+    assert.deepEqual(await result.response.json(), {})
+    assert.equal((await result.replay()).status, 400)
+  }
+  const denied = await fetch(profile, {
+    headers: { Authorization: 'DPoP ' + pair.access_token },
+  })
+  assert.equal(denied.status, 401)
+  assert.equal((await denied.json()).error, 'InvalidToken')
+  const retry = await request(token, {
+    grant_type: 'refresh_token',
+    client_id,
+    refresh_token: pair.refresh_token,
+  })
+  assert.equal(retry.response.status, 400)
+  assert.equal((await retry.response.json()).error, 'invalid_grant')
+}
+// A refresh token can outlive its access row. Expire just that row.
+const older = await newPair()
+const db = new DatabaseSync(join(dir, 'repo.sqlite'))
+try {
+  const result = db.prepare(`
+    UPDATE ticket_v1 SET expires=1
+    WHERE instr(CAST(value AS TEXT), ?) > 0 AND expires < unixepoch()+600
+  `).run(hash(older.access_token))
+  assert.equal(result.changes, 1)
+} finally {
+  db.close()
+}
+const signOut = await request(revoke, { client_id, token: older.refresh_token })
+assert.equal(signOut.response.status, 200)
+const afterSignOut = await request(token, {
+  grant_type: 'refresh_token',
+  client_id,
+  refresh_token: older.refresh_token,
+})
+assert.equal(afterSignOut.response.status, 400)
+assert.equal((await afterSignOut.response.json()).error, 'invalid_grant')
+
+const retained = await request(profile, null, { access: renewed.access_token })
+assert.equal(retained.response.status, 200)
+console.log('Verified proof-bound revocation of individual OAuth pairs')
+// Pin the disposable did:web service to this test's loopback socket.
+// Re-read both discovery documents on exchange and refresh.
+const resolver = {
+  async resolveFromIdentity(sub) {
+    assert.equal(sub, did)
+    const doc = await read('/.well-known/did.json')
+    assert.equal(doc.id, did)
+    const pds = doc.service.find((s) => s.type === 'AtprotoPersonalDataServer')
+    assert.equal(pds.serviceEndpoint, 'https://repository.test')
+    const info = oauthProtectedResourceMetadataSchema.parse(
+      await read('/.well-known/oauth-protected-resource'),
+    )
+    assert.equal(info.resource, origin)
+    assert.deepEqual(info.authorization_servers, [origin])
+    return {
+      pds: new URL(info.resource),
+      metadata: oauthAuthorizationServerMetadataSchema.parse(
+        await read('/.well-known/oauth-authorization-server'),
+      ),
+    }
+  },
+}
+const agent = await loopbackAgent(origin, metadata, resolver)
+const officialState = random()
+const pushedByAgent = await agent.request('pushed_authorization_request', {
+  ...params,
+  state: officialState,
+})
+const approved = await send(
+  approve,
+  { ...consent, request_uri: pushedByAgent.request_uri },
+  headers,
+)
+assert.equal(approved.status, 303)
+const returned = new URL(approved.headers.get('Location'))
+assert.equal(returned.origin + '/', redirect_uri)
+assert.equal(returned.searchParams.get('state'), officialState)
+assert.equal(returned.searchParams.get('iss'), origin)
+const first = await agent.exchangeCode(
+  returned.searchParams.get('code'),
+  code_verifier,
+  redirect_uri,
+)
+assert.equal(first.sub, did)
+assert.equal(first.aud, origin + '/')
+const next = await agent.refresh(first)
+assert.notEqual(first.access_token, next.access_token)
+await agent.revoke(next.refresh_token)
+await assert.rejects(agent.refresh(next), (err) => err.error === 'invalid_grant')
+console.log('Verified exchange, refresh and revocation with OAuthServerAgent')
+
 
 // Neither member of the refreshed pair may survive an account transition.
 for (const action of ['deactivateAccount', 'activateAccount']) {

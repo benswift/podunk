@@ -6,7 +6,7 @@ import data/nat
 import data/machine
 import decode (slice)
 
-export Ticket (..), issue-ticket, lookup-ticket, consume-ticket
+export Ticket (..), issue-ticket, lookup-ticket, consume-ticket, consume-grant, TicketRead (..), inspect-ticket
 
 data Ticket
   | Challenge: Ticket
@@ -22,8 +22,8 @@ prefix kind = case kind of
   Replay -> "jti:"
   Request -> "par:"
   Code -> "code:"
-  Access -> "access:"
-  Refresh -> "refresh:"
+  Access -> "access-v2:"
+  Refresh -> "refresh-v2:"
 
 foreign import ccall "pds_ticket" ticket-raw: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
 
@@ -43,17 +43,37 @@ issue-ticket kind name value now ttl = case ticket 2 kind name (string-to-bytes 
   1 -> True
   _ -> False
 
-read-ticket: I64 -> Ticket -> String -> Nat -> [IO] Option String
+data TicketRead
+  | Unavailable: TicketRead
+  | Missing: TicketRead
+  | Found: String -> TicketRead
+
+read-ticket: I64 -> Ticket -> String -> Nat -> [IO] TicketRead
 read-ticket op kind name now =
   let buf = bytes-new 4096 in
   case checked-nat-from-i64 (ticket op kind name buf now 0) of
-    None -> None
-    Some n -> if n == 0 then None else case slice buf 0 n of
-      None -> None
-      Some bytes -> string-from-bytes bytes
+    None -> Unavailable
+    Some n -> if n == 0 then Missing else case slice buf 0 n of
+      None -> Unavailable
+      Some bytes -> case string-from-bytes bytes of
+        None -> Unavailable
+        Some value -> Found value
+
+inspect-ticket: Ticket -> String -> Nat -> [IO] TicketRead
+inspect-ticket kind name now = read-ticket 0 kind name now
+
+value-of: TicketRead -> Option String
+value-of result = case result of Found value -> Some value; _ -> None
 
 lookup-ticket: Ticket -> String -> Nat -> [IO] Option String
-lookup-ticket kind name now = read-ticket 0 kind name now
+lookup-ticket kind name now = value-of (inspect-ticket kind name now)
 
 consume-ticket: Ticket -> String -> Nat -> [IO] Option String
-consume-ticket kind name now = read-ticket 1 kind name now
+consume-ticket kind name now = value-of (read-ticket 1 kind name now)
+
+-- Both members share the exact grant, including a unique access reference.
+consume-grant: Ticket -> String -> String -> Nat -> [IO] Bool
+consume-grant kind name value now = case ticket 3 kind name (string-to-bytes value) now 0 of
+  1 -> True
+  2 -> True
+  _ -> False

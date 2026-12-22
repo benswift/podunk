@@ -250,9 +250,11 @@ int64_t pds_ticket(int64_t op, uintptr_t digest, int64_t key_len, uintptr_t payl
         "SELECT value FROM ticket_v1 WHERE id=?1 AND expires>?2",
         "DELETE FROM ticket_v1 WHERE id=?1 AND expires>?2 RETURNING value",
         ("INSERT OR IGNORE INTO ticket_v1(id,value,expires) SELECT ?1,?3,?4"
-        " WHERE (SELECT active FROM account_v1)=1 AND (SELECT count(*) FROM ticket_v1)<4096")
+        " WHERE (SELECT active FROM account_v1)=1 AND (SELECT count(*) FROM ticket_v1)<4096"),
+        ("DELETE FROM ticket_v1 WHERE value=?3 AND EXISTS"
+         " (SELECT 1 FROM ticket_v1 WHERE id=?1 AND expires>?2 AND value=?3)")
     };
-    if (op < 0 || op > 2 || key_len != 32 || !digest || !payload ||
+    if (op < 0 || op > 3 || key_len != 32 || !digest || !payload ||
         size < 1 || size > 4096 || now <= 0 || (op == 2 && expires <= now)) return -1;
     sqlite3 *db = open_store();
     if (!db) return -1;
@@ -268,7 +270,11 @@ int64_t pds_ticket(int64_t op, uintptr_t digest, int64_t key_len, uintptr_t payl
     if (sqlite3_prepare_v2(db, sql[op], -1, &stmt, NULL) != SQLITE_OK ||
         sqlite3_bind_blob(stmt, 1, (void *)digest, 32, SQLITE_STATIC) != SQLITE_OK ||
         sqlite3_bind_int64(stmt, 2, now) != SQLITE_OK) goto done;
-    if (op == 2) {
+    if (op == 3) {
+        if (sqlite3_bind_blob(stmt, 3, (void *)payload, size, SQLITE_STATIC) == SQLITE_OK &&
+            sqlite3_step(stmt) == SQLITE_DONE)
+            result = sqlite3_changes(db);
+    } else if (op == 2) {
         if (sqlite3_bind_blob(stmt, 3, (void *)payload, size, SQLITE_STATIC) == SQLITE_OK &&
             sqlite3_bind_int64(stmt, 4, expires) == SQLITE_OK && sqlite3_step(stmt) == SQLITE_DONE)
             result = sqlite3_changes(db);

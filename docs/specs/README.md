@@ -140,3 +140,10 @@ must bind the verified key to the grant and reject repeated proof IDs.
 See [the AT Protocol OAuth profile](https://atproto.com/specs/oauth),
 [DPoP](https://www.rfc-editor.org/rfc/rfc9449) and
 [JWK thumbprints](https://www.rfc-editor.org/rfc/rfc7638).
+
+The [token revocation tests](../../tools/appview/oauth.mjs) use
+[RFC 7009](https://www.rfc-editor.org/rfc/rfc7009) and
+`@atproto/oauth-client` 0.11.1. Both servers receive the same discovery,
+PAR and unknown-token revocation checks. The Cinch tests also exercise
+each credential type, misleading hints, unrelated keys, repeated proofs,
+concurrent grants and rollback after a failed second deletion.

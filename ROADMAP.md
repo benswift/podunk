@@ -39,7 +39,8 @@
 - [x] 7. Upload a PNG, publish a post, resume a session after restart, fetch the image and log out.
 - [x] 7. Verify ES256 DPoP proofs in Cinch and compare key thumbprints with jose.
 - [x] 7. Exercise a loopback public client with PAR, operator approval, PKCE, DPoP getSession and rotating refresh tokens.
-- [ ] 7. Add browser consent, remote client metadata, revocation and scoped repository access.
+- [x] 7. Revoke OAuth token pairs atomically and verify sign-out with the official OAuthServerAgent.
+- [ ] 7. Add browser consent, remote client metadata and scoped repository access.
 - [x] 7. Activate and deactivate accounts, revoke sessions and replay status changes across restarts.
 - [ ] 7. Exercise local account, session, OAuth and write workflows against both servers.
 - [x] 8. Resolve a matching local did:web and handle and verify the repository with the resulting key.

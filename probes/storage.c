@@ -30,6 +30,14 @@ int main(void) {
     assert(pds_ticket(1, key, 32, (uintptr_t)buf, 3, 105, 0) == 3);
     assert(pds_ticket(1, key, 32, (uintptr_t)buf, 3, 105, 0) == 0);
     assert(pds_ticket(2, key, 32, next, 3, 105, 120) == 1);
+    unsigned char peer_digest[32] = {1};
+    uintptr_t peer = (uintptr_t)peer_digest;
+    assert(pds_ticket(2, peer, 32, next, 3, 105, 115) == 1);
+    assert(pds_ticket(3, key, 32, initial, 3, 105, 0) == 0);
+    assert(pds_ticket(3, peer, 32, next, 3, 115, 0) == 0);
+    assert(pds_ticket(3, key, 32, next, 3, 115, 0) == 2);
+    assert(pds_ticket(3, key, 32, next, 3, 115, 0) == 0);
+    assert(pds_ticket(2, key, 32, next, 3, 115, 120) == 1);
     assert(pds_active(2) == 0);
     assert(pds_ticket(2, key, 32, next, 3, 105, 120) == 0);
     assert(pds_active(1) == 1);

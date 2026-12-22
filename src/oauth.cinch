@@ -127,7 +127,7 @@ mint origin owner key now = do
     None -> respond 503 JObjEnd
     Some ref ->
       let grant = print-json (JObj "ref" (JStr ref) claims) in
-      if not (issue-ticket Access ref (print-json claims) now 300) then respond 503 JObjEnd
+      if not (issue-ticket Access ref grant now 300) then respond 503 JObjEnd
       else if not (issue-ticket Refresh refresh grant now 3600) then respond 503 JObjEnd
       else
         let fields = JObj "sub" (JStr (render-did owner)) (JObj "scope" (JStr "atproto") (JObj "expires_in" (JNum 300) JObjEnd)) in
@@ -152,11 +152,32 @@ exchange origin owner key form now =
       let verifier = one form "code_verifier" in
       let allowed = if refresh then get obj "sub" == render-did owner else valid-verifier obj form verifier in
       if not allowed || key /= get obj "key" then failure "invalid_grant" else
-      case consume-ticket kind name now of
+      if refresh then
+        if consume-grant Refresh name (print-json obj) now then mint origin owner key now else respond 503 JObjEnd
+      else case consume-ticket Code name now of
         None -> failure "invalid_grant"
-        Some _ -> do
-          _ <- if refresh then consume-ticket Access (get obj "ref") now else None
-          mint origin owner key now
+        Some _ -> mint origin owner key now
+
+revoke-entry: String -> String -> Ticket -> String -> String -> Nat -> [IO] HttpWireResponse
+revoke-entry origin key kind name raw now = case parse-json "grant" (string-to-bytes raw) of
+  Failed _ -> respond 503 JObjEnd
+  Parsed obj _ ->
+    if key /= get obj "key" || origin /= get obj "issuer" then respond 200 JObjEnd
+    else if consume-grant kind name raw now then respond 200 JObjEnd else respond 503 JObjEnd
+
+revoke: String -> String -> UrlValues -> Nat -> [IO] HttpWireResponse
+revoke origin key form now =
+  let token = one form "token" in
+  if one form "client_id" /= client || token == "" then failure "invalid_request" else
+  case inspect-ticket Refresh token now of
+    Unavailable -> respond 503 JObjEnd
+    Found raw -> revoke-entry origin key Refresh token raw now
+    Missing -> case url-hash token of
+      None -> respond 503 JObjEnd
+      Some ref -> case inspect-ticket Access ref now of
+        Unavailable -> respond 503 JObjEnd
+        Found raw -> revoke-entry origin key Access ref raw now
+        Missing -> respond 200 JObjEnd
 
 resource-response: String -> Did -> HttpWireRequest -> Nat -> [IO] HttpWireResponse
 resource-response origin owner req now =
@@ -185,13 +206,14 @@ metadata origin =
   let options = JObj "token_endpoint_auth_methods_supported" (singleton "none") (JObj "code_challenge_methods_supported" (singleton "S256") methods) in
   let dpop = JObj "dpop_signing_alg_values_supported" (singleton "ES256") (JObj "dpop_bound_access_tokens" (JBool True) options) in
   let par-info = JObj "require_pushed_authorization_requests" (JBool True) (JObj "pushed_authorization_request_endpoint" (JStr (string-concat origin "/oauth/par")) dpop) in
-  let endpoints = JObj "authorization_endpoint" (JStr (string-concat origin "/oauth/authorize")) (JObj "token_endpoint" (JStr (string-concat origin "/oauth/token")) par-info) in
+  let revocation = JObj "revocation_endpoint" (JStr (string-concat origin "/oauth/revoke")) par-info in
+  let endpoints = JObj "authorization_endpoint" (JStr (string-concat origin "/oauth/authorize")) (JObj "token_endpoint" (JStr (string-concat origin "/oauth/token")) revocation) in
   respond 200 (JObj "issuer" (JStr origin) (JObj "authorization_response_iss_parameter_supported" (JBool True) endpoints))
 
 oauth-route: HttpWireRequest -> Bool
 oauth-route req =
   let path = req-path req in
-  elem path ["/.well-known/oauth-authorization-server","/.well-known/oauth-protected-resource","/oauth/authorize","/oauth/par","/oauth/token"] ||
+  elem path ["/.well-known/oauth-authorization-server","/.well-known/oauth-protected-resource","/oauth/authorize","/oauth/par","/oauth/token","/oauth/revoke"] ||
     (path == "/xrpc/com.atproto.server.getSession" && pack (take 5 (unpack (single req "Authorization"))) == "DPoP ")
 
 oauth-request: String -> Did -> HttpWireRequest -> [IO] HttpWireResponse
@@ -213,7 +235,7 @@ oauth-request origin owner req = case now-seconds 0 of
     else case url-parse-query (req-body req) of
       (_, Some _) -> failure "invalid_request"
       (form, None) -> if path == "/oauth/authorize" then approve origin req form now
-        else if path /= "/oauth/par" && path /= "/oauth/token" then failure "invalid_request"
+        else if path /= "/oauth/par" && path /= "/oauth/token" && path /= "/oauth/revoke" then failure "invalid_request"
         else case bound-key origin req now None of
           None -> challenge origin now False
-          Some key -> if path == "/oauth/par" then par origin key form now else exchange origin owner key form now
+          Some key -> if path == "/oauth/par" then par origin key form now else if path == "/oauth/revoke" then revoke origin key form now else exchange origin owner key form now

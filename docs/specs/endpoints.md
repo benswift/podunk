@@ -21,7 +21,7 @@
 | com.atproto.repo.createRecord | local token, explicit or generated key, swapCommit | TypeScript CAR verification |
 | com.atproto.repo.putRecord | local token, swapRecord and swapCommit | TypeScript CAR verification |
 | com.atproto.repo.deleteRecord | local token and CID preconditions | rollback, restart and TypeScript CAR verification |
-| OAuth metadata, PAR, authorisation, token, DPoP getSession | loopback public client, operator approval and identity scope | jose and @atproto/oauth-types |
+| OAuth metadata, PAR, authorisation, token, revocation, DPoP getSession | loopback public client, operator approval and identity scope | jose, @atproto/oauth-types and OAuthServerAgent |
 | com.atproto.server.createSession | local handle or DID and generated app password | @atproto/api login, HMAC checked with Node |
 | com.atproto.server.getSession | active access token | @atproto/api |
 | com.atproto.server.refreshSession | rotate both tokens | @atproto/api resume after restart |
