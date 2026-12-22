@@ -1,3 +1,6 @@
+import effect/fs (fs-read)
+import data/path (path-from-string)
+import text/show (nat-to-string)
 import text/strconv (parse-int)
 import data/int (int-from-i64)
 import event
@@ -24,6 +27,17 @@ import text/base64 (base64-decode)
 #[diverges]
 main: [IO] Int
 main = case process-args of
+  Ok (Cons "slice" (Cons owner (Cons did (Cons previous (Cons current Nil))))) ->
+    case (parse-did owner, parse-did-key did, fs-read (path-from-string previous), fs-read (path-from-string current)) of
+      (Some expected, Some key, Ok old, Ok new) -> do
+        before <- verify-repo expected key old
+        after <- verify-repo expected key new
+        case (before, after) of
+          (Some a, Some b) -> case commit-slice a b new of
+            Some (_, bytes) -> do { ioWrite (string-to-bytes (nat-to-string (bytes-len bytes))); 0 }
+            None -> 1
+          _ -> 2
+      _ -> 2
   Ok (Cons "event" (Cons owner (Cons did (Cons sequence (Cons stamp (Cons previous (Cons current Nil))))))) ->
     case (parse-did owner, parse-did-key did, parse-int sequence 10 54, parse-datetime stamp, base64-decode previous, base64-decode current) of
       (Some expected, Some key, Ok number, Some time, Ok old, Ok new) -> do

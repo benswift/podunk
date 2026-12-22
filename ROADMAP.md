@@ -51,7 +51,7 @@
 - [x] 8. Persist commit times and reproduce identical frames after shutdown.
 - [x] 8. Deliver events over WebSockets, resume after restart and signal future and expired cursors.
 - [x] 8. Verify a 200-operation commit with TypeScript and reject oversized requests without changing the head or stream.
-- [ ] 8. Check the encoded CAR size before persistence for every mutation.
+- [x] 8. Check the encoded CAR size before persistence for record writes. Verify the exact byte limit against signed TypeScript archives.
 - [ ] 8. Verify partial tree updates in Cinch and publish sequenced events.
 - [x] 8. Check two writes through a strict Indigo relay and downstream subscriber on both servers.
 - [x] 8. Verify read-only DID discovery and a WSS relay subscription through Caddy using an isolated test certificate.

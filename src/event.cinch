@@ -18,7 +18,7 @@ import data/list
 import data/option
 import text/base64/encoding (base64-encode-text, base64-raw-standard-encoding)
 
-export commit-frame, sync-frame, cursor-notice, account-frame
+export commit-slice, commit-frame, sync-frame, cursor-notice, account-frame
 
 payloads: Json -> List String -> List Block -> List String -> List Block -> Option (List Block)
 payloads index keys blocks seen acc = case keys of
@@ -50,7 +50,7 @@ encode obj = case check-document obj of
 
 frame: Int -> Datetime -> String -> String -> String -> String -> Cid -> Json -> Bytes -> Option Bytes
 frame seq time owner rev since cid previous ops archive =
-  if seq < 1 || bytes-len archive > 2000000 then None else
+  if seq < 1 then None else
   case base64-encode-text base64-raw-standard-encoding archive of
     None -> None
     Some encoded ->
@@ -64,18 +64,27 @@ frame seq time owner rev since cid previous ops archive =
         (Some prefix, Some message) -> Some (bytes-concat [prefix, message])
         _ -> None
 
+-- Validate the exact CAR slice before persistence, using the same
+-- covering proof and deduplication as live delivery and replay.
+commit-slice: VerifiedRepo -> VerifiedRepo -> Bytes -> Option (List Change, Bytes)
+commit-slice before after archive =
+  case (repo-index before, repo-index after, field "cid" (repo-head after)) of
+    (Some old, Some new, Some (JStr cid)) -> case changes old new of
+      None -> None
+      Some items -> if length items > 200 then None else
+        (case event-car new (map (\item -> render-path (changed-path item)) items) cid archive of
+          None -> None
+          Some car -> if bytes-len car > 2000000 then None else Some (items, car))
+    _ -> None
+
 commit-frame: Int -> Datetime -> VerifiedRepo -> VerifiedRepo -> Bytes -> Option Bytes
 commit-frame seq time before after archive =
   let owner = render-did (repo-owner after) in
   if owner /= render-did (repo-owner before) then None else
-  case (repo-index before, repo-index after, field "rev" (repo-head before), field "rev" (repo-head after), field "cid" (repo-head after)) of
-    (Some old, Some new, Some (JStr since), Some (JStr rev), Some (JStr cid)) ->
-      if rev <= since then None else case (changes old new, tree-root old) of
-        (Some items, Some previous) ->
-          if length items > 200 then None else
-          case event-car new (map (\item -> render-path (changed-path item)) items) cid archive of
-            None -> None
-            Some car -> frame seq time owner rev since cid previous (operations items) car
+  case (repo-index before, field "rev" (repo-head before), field "rev" (repo-head after), field "cid" (repo-head after)) of
+    (Some old, Some (JStr since), Some (JStr rev), Some (JStr cid)) ->
+      if rev <= since then None else case (commit-slice before after archive, tree-root old) of
+        (Some (items, car), Some previous) -> frame seq time owner rev since cid previous (operations items) car
         _ -> None
     _ -> None
 

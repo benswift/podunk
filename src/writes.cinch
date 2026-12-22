@@ -1,3 +1,4 @@
+import event (commit-slice)
 import batch
 import blobs (blobs-valid)
 import data/machine (wrapping-neg-i64)
@@ -80,10 +81,11 @@ receipt-output repo receipt = case receipt of
   None -> Some (JObj "commit" (repo-head repo) JObjEnd)
   Some (path, deleting) -> output repo path deleting
 
-persist: Did -> PublicKey -> Bytes -> Tid -> Option (RepoPath, Bool) -> Json -> [IO] WriteResult
-persist owner key old rev receipt records = if not (blobs-valid records) then Invalid else case check-document records of
+persist: VerifiedRepo -> PublicKey -> Bytes -> Tid -> Option (RepoPath, Bool) -> Json -> [IO] WriteResult
+persist repo key old rev receipt records = if not (blobs-valid records) then Invalid else case check-document records of
   None -> Invalid
   Some doc -> do
+    let owner = repo-owner repo
     generated <- local-repo owner rev doc
     case generated of
       None -> Unavailable
@@ -93,27 +95,28 @@ persist owner key old rev receipt records = if not (blobs-valid records) then In
           None -> Unavailable
           Some next -> case receipt-output next receipt of
             None -> Unavailable
-            Some response -> do
-              status <- save-head old bytes
-              if status == 1 then Written response else if status == 0 then Conflict else Unavailable
+            Some response -> case commit-slice repo next bytes of
+              None -> Invalid
+              Some _ -> do
+                status <- save-head old bytes
+                if status == 1 then Written response else if status == 0 then Conflict else Unavailable
 
 #[diverges]
 change: String -> String -> String -> RepoPath -> Json -> VerifiedRepo -> PublicKey -> Bytes -> Tid -> [IO] WriteResult
 change rkey action collection path input repo key old rev =
   let name = render-path path in
-  let owner = repo-owner repo in
   if not (check-swap input repo path) then Conflict else
   case (field "records" (repo-json repo), field "rev" (repo-head repo)) of
     (Some records, Some (JStr previous)) ->
       let rest = drop-record name records in
       if render-tid rev <= previous then Unavailable
-      else if action == "delete" then persist owner key old rev (Some (path, True)) rest
+      else if action == "delete" then persist repo key old rev (Some (path, True)) rest
       else case (field "record" input, field "validate" input) of
         (Some record, validation) -> do
           allowed <- allowed-record validation collection rkey record
           let duplicate = case field name records of None -> False; Some _ -> True
           if not allowed || (action == "create" && duplicate) then Invalid else case field "$type" record of
-            Some (JStr tag) -> if tag /= collection then Invalid else persist owner key old rev (Some (path, False)) (JObj name record rest)
+            Some (JStr tag) -> if tag /= collection then Invalid else persist repo key old rev (Some (path, False)) (JObj name record rest)
             _ -> Invalid
         _ -> Invalid
     _ -> Unavailable
@@ -130,7 +133,7 @@ batch-request input repo key old =
         None -> Unavailable
         Some rev -> if render-tid rev <= previous then Unavailable else case apply-batch (field "validate" input) rev items records Nil 0 of
           None -> Invalid
-          Some next -> persist owner key old rev None next
+          Some next -> persist repo key old rev None next
     _ -> Invalid
 
 #[diverges]
