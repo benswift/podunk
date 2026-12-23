@@ -9,13 +9,14 @@ import data/list
 import data/option
 import data/result
 import data/string
-import json (object, field, text-field, parse)
+import json (object, field, from-text, text-field, parse)
 import jwt (url-hash)
 import relation/eq
 import strings (cut, decode-base64url)
 import text/json (print-json)
+import text/json/types (ToJSON, FromJSON, string-value)
 
-export Thumbprint (..), Expected (..), Proof (..), proof-nonce, verify-proof
+export Thumbprint, render-thumbprint, Expected (..), Proof (..), proof-nonce, verify-proof
 
 -- | What a proof must be bound to.
 data Expected = { method: String, url: String, nonce: String, now: Nat, access: Option String }
@@ -24,6 +25,15 @@ data Expected = { method: String, url: String, nonce: String, now: Nat, access: 
 data Thumbprint
   | Thumbprint String
   deriving (Eq)
+
+render-thumbprint: Thumbprint -> String
+render-thumbprint (Thumbprint text) = text
+
+instance ToJSON_Thumbprint: ToJSON Thumbprint
+  to-json name = string-value (render-thumbprint name)
+
+instance FromJSON_Thumbprint: FromJSON Thumbprint
+  parse-json value = from-text "thumbprint" (\text -> Some (Thumbprint text)) value
 
 -- | A verified proof. The caller must still match the key with the grant and
 -- consume the ID atomically before it authorises anything.

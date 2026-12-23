@@ -9,15 +9,17 @@ import data/list
 import data/nat
 import data/option
 import data/string
+import json (from-text)
 import relation/eq
 import relation/ord
 import strings (cut, split, strip-prefix)
+import text/json/types (ToJSON, FromJSON, string-value)
 
 export RecordKey, parse-key, render-key, key-char
 export Tid, parse-tid, render-tid, tid-key, tid-at, tid-beside
 export Did, parse-did, render-did
 export Handle, parse-handle, render-handle
-export AtIdentifier, parse-identifier, render-identifier
+export AtIdentifier (..), parse-identifier, render-identifier
 export Nsid, parse-nsid, render-nsid
 
 data RecordKey
@@ -50,6 +52,12 @@ instance Ord_Tid: Ord Tid
   (<=) (Tid a) (Tid b) = unrefine a <= unrefine b
   (>) (Tid a) (Tid b) = unrefine a > unrefine b
   (>=) (Tid a) (Tid b) = unrefine a >= unrefine b
+
+instance ToJSON_Did: ToJSON Did
+  to-json did = string-value (render-did did)
+
+instance FromJSON_Did: FromJSON Did
+  parse-json value = from-text "DID" parse-did value
 
 render-key: RecordKey -> String
 render-key (RecordKey text) = unrefine text

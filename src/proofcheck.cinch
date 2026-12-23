@@ -11,6 +11,6 @@ main = case process-args of
       access = if token == "" then None else Some token
       expected = Expected { method = "POST", url, nonce, now = 1700000000, access }
     in case verify-proof expected jwt of
-      Some (Proof { key = Thumbprint text, .. }) -> do { ioWrite (string-to-bytes text); 0 }
+      Some verified -> do { ioWrite (string-to-bytes (render-thumbprint verified.key)); 0 }
       None -> 1
   _ -> 2

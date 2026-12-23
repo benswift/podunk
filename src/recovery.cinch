@@ -8,6 +8,7 @@ import data/path (path-from-string)
 import data/result
 import data/string
 import effect/fs (fs-metadata)
+import function/combinators (const)
 import identity
 import relation/eq
 import repository (verify-repo)
@@ -24,13 +25,13 @@ data RecoveryError
   | GrantsNotCleared
   | BlobMissing
 
--- | Check a restored account against an independent pin and head, then drop
--- its old credentials. This never calls `startup`: a missing backup must
--- not create a new head.
+-- | Check a restored account against an independent head and a file that
+-- pins its ML-DSA key, then drop its old credentials. This never calls
+-- `startup`, because a missing backup must not create a new head.
 recover-account: Did -> Cid -> String -> [IO] Result RecoveryError Unit
-recover-account did expected pin = do
-  _ <-? map-err (\_ -> BackupMissing) (fs-metadata (path-from-string "repo.sqlite"))
-  pinned <-? option-to-result BackupMissing (read-file pin)
+recover-account did expected pin-file = do
+  _ <-? map-err (const BackupMissing) (fs-metadata (path-from-string "repo.sqlite"))
+  pinned <-? option-to-result BackupMissing (read-file pin-file)
   seed <-? option-to-result BackupMissing (read-file "mldsa.seed")
   public <-? option-to-result BackupInvalid (public-bytes seed)
   _ <-? expect (public == pinned) BackupInvalid

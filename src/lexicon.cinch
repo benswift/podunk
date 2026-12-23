@@ -8,9 +8,9 @@ import data/json
 import data/list
 import data/nat
 import data/option
-import data/result
 import data/string
 import formats
+import function/combinators (const, fst)
 import graphemes
 import json (field, items, members, optional, text-field, texts)
 import language
@@ -173,7 +173,7 @@ parse-text: Json -> Option TextRules
 parse-text json = do
   name <-? optional "format" string json
   format <-? case name of
-    None -> Some (\_ -> True)
+    None -> Some (const True)
     Some known -> parse-format known
   length <-? parse-range "minLength" "maxLength" json
   graphemes <-? parse-range "minGraphemes" "maxGraphemes" json
@@ -358,7 +358,7 @@ blob-ok rules value = case (field "mimeType" value, field "size" value, field "r
 
 mime-ok: String -> List String -> Bool
 mime-ok mime patterns =
-  let family = maybe mime (\(name, _) -> name) (cut "/" mime)
+  let family = maybe mime fst (cut "/" mime)
   in any (\pattern -> elem pattern patterns) [mime, string-concat family "/*", "*/*"]
 
 -- | An object that is not one of the data model's wrappers.

@@ -45,8 +45,8 @@ bound-key context role request access = do
   (nonce, verified) <-? option-to-result unproven (presented context request access)
   origin <-? map-err (ticket-failure unproven) (consume nonces nonce context.now)
   _ <-? expect (origin == context.origin) unproven
-  let (Thumbprint name) = verified.key
-  _ <-? map-err (ticket-failure unproven) (issue replays (string-concat-all [name, ":", verified.id]) "seen" context.now)
+  let name = string-concat-all [render-thumbprint verified.key, ":", verified.id]
+  _ <-? map-err (ticket-failure unproven) (issue replays name "seen" context.now)
   Ok verified.key
 
 -- | Ask for a proof with a new nonce.

@@ -7,11 +7,12 @@ import cbor (decode)
 import check
 import commit
 import content
+import data/bytes/build (bytes-clone)
 import data/hash-map
 import data/list
 import data/option
 import data/string
-import edits (Index)
+import diff (Index)
 import identity
 import model
 import path
@@ -47,7 +48,7 @@ data-root repo = repo.commit.root
 
 -- | The exact bytes that were verified.
 archive: VerifiedRepo -> Bytes
-archive repo = repo.archive
+archive repo = bytes-clone repo.archive
 
 records: VerifiedRepo -> List Record
 records repo = repo.records
@@ -66,12 +67,14 @@ lookup-block: Cid -> VerifiedRepo -> Option Block
 lookup-block cid repo = find-block cid repo.blocks
 
 record-uri: VerifiedRepo -> RepoPath -> String
-record-uri repo path = string-concat-all ["at://", render-did (owner repo), "/", render-path path]
+record-uri repo path = render-uri (RecordUri (ByDid (owner repo)) path)
 
 -- | Check a complete archive against an independently supplied identity.
 verify-repo: Identity -> Bytes -> [IO] Option VerifiedRepo
-verify-repo expected bytes = do
-  (head, sections) <-? read-car bytes
+verify-repo expected input = do
+  -- Bytes is mutable, so keep a copy of what this checks.
+  let archive = bytes-clone input
+  (head, sections) <-? read-car archive
   _ <-? ensure (cid-codec head == DagCbor)
   let blocks = block-set sections
   (top, others) <-? take-block head blocks
@@ -81,7 +84,7 @@ verify-repo expected bytes = do
   verdict <- verify expected.key (signed-bytes commit) sig
   _ <-? ensure (verdict == Valid)
   loaded <-? load-records commit.root others
-  Some (VerifiedRepo { commit, head, records = loaded, archive = bytes, blocks })
+  Some (VerifiedRepo { commit, head, records = loaded, archive, blocks })
 
 load-records: Cid -> BlockSet -> Option (List Record)
 load-records root blocks = do

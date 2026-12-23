@@ -12,25 +12,27 @@ import jwt
 import loopback (loopback-get, parse-port)
 import signatures (signature-bytes)
 import signer (sign-local)
-import strings (strip-prefix)
 import syntax
-import data/list
 import text/http
 
-export view-method, view-query
+export ViewMethod (..), view-query
 
--- | The AppView method behind a proxied route.
-view-method: String -> Option String
-view-method route = do
-  method <-? strip-prefix "/xrpc/" route
-  _ <-? ensure (elem method [
-    "app.bsky.feed.getPosts",
-    "app.bsky.feed.getLikes",
-    "app.bsky.graph.getFollowers",
-    "app.bsky.actor.getProfile"])
-  Some method
+-- | The AppView queries that this server forwards.
+data ViewMethod
+  | GetPosts
+  | GetLikes
+  | GetFollowers
+  | GetProfile
 
-service-token: Did -> Did -> String -> [IO] Option String
+method-name: ViewMethod -> String
+method-name method = case method of
+  GetPosts -> "app.bsky.feed.getPosts"
+  GetLikes -> "app.bsky.feed.getLikes"
+  GetFollowers -> "app.bsky.graph.getFollowers"
+  GetProfile -> "app.bsky.actor.getProfile"
+
+-- | A token that lets the AppView answer one method for one minute.
+service-token: Did -> Did -> ViewMethod -> [IO] Option String
 service-token owner audience method = do
   now <-? now-seconds
   nonce <- random-hex 16
@@ -38,7 +40,7 @@ service-token owner audience method = do
   let claims = object [
         ("iss", JStr (render-did owner)),
         ("aud", JStr (render-did audience)),
-        ("lxm", JStr method),
+        ("lxm", JStr (method-name method)),
         ("jti", JStr nonce),
         ("iat", JNum (nat-to-int now)),
         ("exp", JNum (nat-to-int (now + 60)))]
@@ -47,14 +49,14 @@ service-token owner audience method = do
   Some (attach input (signature-bytes signed.sig))
 
 -- | Forward a query to the configured AppView with a fresh service token.
-view-query: Did -> String -> String -> [IO] Option HttpWireResponse
+view-query: Did -> ViewMethod -> String -> [IO] Option HttpWireResponse
 view-query owner method query = do
   name <-? setting "appview.did"
   audience <-? parse-did name
   port-text <-? setting "appview.port"
   port <-? parse-port port-text
   token <-? service-token owner audience method
-  upstream <-? loopback-get port (string-concat-all ["/xrpc/", method, "?", query]) (Some (string-concat "Bearer " token))
+  upstream <-? loopback-get port (string-concat-all ["/xrpc/", method-name method, "?", query]) (Some (string-concat "Bearer " token))
   let status = resp-status upstream
   _ <-? ensure (status == 200 || (status >= 400 && status < 600))
   Some (http-response-bytes status "application/json" (resp-body upstream))

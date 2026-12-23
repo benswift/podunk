@@ -33,6 +33,7 @@ member key value = case value of
 -- repository.
 data Blob = { cid: Cid, mime: String, size: I64 }
 
+-- | Read a blob reference, which must link to raw bytes.
 as-blob: Value -> Option Blob
 as-blob value = case (member "$type" value, member "ref" value, member "mimeType" value, member "size" value) of
   (Some (Text "blob"), Some (Link cid), Some (Text mime), Some (Integer size)) | cid-codec cid == Raw && size >= 0 ->

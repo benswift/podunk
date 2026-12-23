@@ -14,7 +14,7 @@ from its own group or one above it.
 | --- | --- |
 | Helpers | check, strings, numbers, base58, buffer, json, jwt |
 | Protocol types | syntax, path, content, model, cbor, formats, language, signatures, identity |
-| Repository | mst, tree, blockset, car, restore, commit, edits, diff, repository |
+| Repository | mst, tree, blockset, car, restore, commit, diff, repository |
 | Lexicon | catalog (generated), graphemes, lexicon |
 | Account directory | config, clock, signer, attestation, assemble, storage, head, account, blobs, tickets, credentials, session |
 | Operations | event, replay, batch, listing, writes, migration, recovery |

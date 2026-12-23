@@ -12,6 +12,7 @@ import effect/fs (fs-read)
 import effect/http/server
 import effect/net
 import effect/process
+import function/combinators (const)
 import handlers
 import head
 import identity
@@ -88,14 +89,14 @@ service-did address = do
 
 serve: Site -> Listener -> [IO] Result Failure Unit
 serve site listener = do
-  address <-? map-err (\_ -> NetworkFailed) (net-listener-addr listener)
+  address <-? map-err (const NetworkFailed) (net-listener-addr listener)
   service <-? option-to-result BadArguments (service-did address)
   let server = Server { service, origin = string-concat "http://" address, site }
   let hdl = http-handler-func (respond server)
   case site of
     ReadOnly _ -> do
       announce "http" address
-      _ <-? map-err (\_ -> NetworkFailed) (http-serve-listener-n http-limits listener 0 hdl)
+      _ <-? map-err (const NetworkFailed) (http-serve-listener-n http-limits listener 0 hdl)
       Ok ()
     Local account -> case account.transport of
       Plain -> do
@@ -111,16 +112,16 @@ serve site listener = do
 -- | Serve a site on a loopback port. Port zero takes any free one.
 listen: Site -> U64 -> [IO] Result Failure Unit
 listen site port = do
-  listener <-? map-err (\_ -> NetworkFailed) (net-listen "127.0.0.1" port)
+  listener <-? map-err (const NetworkFailed) (net-listen "127.0.0.1" port)
   served <- serve site listener
-  _ <-? map-err (\_ -> NetworkFailed) (net-listener-close listener)
+  _ <-? map-err (const NetworkFailed) (net-listener-close listener)
   served
 
 parse-owner: String -> Result Failure Did
 parse-owner text = option-to-result BadArguments (parse-did text)
 
 parse-listen-port: String -> Result Failure U64
-parse-listen-port text = map-err (\_ -> BadArguments) (parse-uint text 10 16)
+parse-listen-port text = map-err (const BadArguments) (parse-uint text 10 16)
 
 run-local: Transport -> String -> U64 -> [IO] Result Failure Unit
 run-local transport did port = do
@@ -137,13 +138,13 @@ run-upgrade did = do
   Ok ()
 
 run-recover: String -> String -> String -> [IO] Result Failure Unit
-run-recover did head pin = do
+run-recover did head pin-file = do
   owner <-? parse-owner did
   expected <-? option-to-result BadArguments (parse-cid head)
-  map-err NotRecovered (recover-account owner expected pin)
+  map-err NotRecovered (recover-account owner expected pin-file)
 
 read-archive: String -> [IO] Result Failure Bytes
-read-archive file = map-err (\_ -> FileMissing) (fs-read (path-from-string file))
+read-archive file = map-err (const FileMissing) (fs-read (path-from-string file))
 
 run-import: String -> String -> String -> String -> [IO] Result Failure Unit
 run-import did did-key head file = do
@@ -162,7 +163,7 @@ run-fixture did did-key file = do
 run: List String -> [IO] Result Failure Unit
 run args = case args of
   [] -> listen (ReadOnly None) 0
-  ["recover", did, head, pin] -> run-recover did head pin
+  ["recover", did, head, pin-file] -> run-recover did head pin-file
   ["import", did, key, head, file] -> run-import did key head file
   ["upgrade", did] -> run-upgrade did
   ["local", did] -> run-local Plain did 0

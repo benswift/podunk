@@ -34,7 +34,7 @@ with-cursor: Option String -> List (String, Json) -> Json
 with-cursor cursor members = object (append-list members (maybe [] (\key -> [("cursor", JStr key)]) cursor))
 
 distinct: List String -> List String
-distinct names = filter-map head (group-by (\a b -> a == b) (sort names))
+distinct names = filter-map head (group-by (==) (sort names))
 
 after: Order -> Option String -> String -> Bool
 after order cursor name = case cursor of

@@ -1,5 +1,6 @@
 -- The Merkle search tree over a repository's records.
 import buffer
+import category/functor ((<$>))
 import cbor (encode)
 import check
 import content
@@ -87,10 +88,14 @@ entry previous item right =
     ("v", Link item.cid),
     ("t", right)]
 
+-- | What goes into a node: its leftmost child, its entries and the blocks
+-- below it that a caller wants.
+data Contents = { left: Value, entries: List Value, below: List Block }
+
 node: Coverage -> Nat -> List Leaf -> Option (Block, List Block)
 node coverage height leaves = do
-  (left, entries, descendants) <-? assemble coverage height None (partition-level height [] leaves)
-  Some (seal DagCbor (encode (Fields [("l", left), ("e", Items entries)])), descendants)
+  found <-? contents coverage height None (partition-level height [] leaves)
+  Some (seal DagCbor (encode (Fields [("l", found.left), ("e", Items found.entries)])), found.below)
 
 child: Coverage -> Nat -> List Leaf -> Option (Value, List Block)
 child coverage height leaves = case leaves of
@@ -99,15 +104,18 @@ child coverage height leaves = case leaves of
     (root, children) <-? node coverage (height - 1) leaves
     Some (Link (block-cid root), if covers coverage then root : children else [])
 
-assemble: Coverage -> Nat -> Option String -> Layer -> Option (Value, List Value, List Block)
-assemble coverage height previous layer = case layer of
+-- | What a node holds after the entry named `previous`, or all of it. The
+-- leftmost child here is that entry's right child.
+contents: Coverage -> Nat -> Option String -> Layer -> Option Contents
+contents coverage height previous layer = case layer of
   Final lower -> do
-    (left, blocks) <-? child (within previous None coverage) height lower
-    Some (left, [], blocks)
+    (left, below) <-? child (within previous None coverage) height lower
+    Some (Contents { left, entries = [], below })
   Pivot lower item rest -> do
-    (left, before) <-? child (within previous (Some item.name) coverage) height lower
-    (right, entries, after) <-? assemble coverage height (Some item.name) rest
-    Some (left, entry (from-option "" previous) item right : entries, append-list before after)
+    (left, below) <-? child (within previous (Some item.name) coverage) height lower
+    after <-? contents coverage height (Some item.name) rest
+    let first = entry (from-option "" previous) item after.left
+    Some (Contents { left, entries = first : after.entries, below = append-list below after.below })
 
 build: Coverage -> List (TreeKey, Cid) -> Option (Block, List Block)
 build coverage index =
@@ -121,7 +129,7 @@ tree-blocks: List (TreeKey, Cid) -> Option (Block, List Block)
 tree-blocks index = build Entire index
 
 tree-root: List (TreeKey, Cid) -> Option Cid
-tree-root index = map-option (\(root, _) -> block-cid root) (tree-blocks index)
+tree-root index = (\(root, _) -> block-cid root) <$> tree-blocks index
 
 -- | Build only the nodes needed to prove the given keys.
 covering-proof: List (TreeKey, Cid) -> List TreeKey -> Option (Block, List Block)

@@ -47,9 +47,10 @@ create-first did = do
   result <- create-head built.archive
   ensure (result /= SaveFailed)
 
+-- | An archive from before attestations is stored on its own.
 upgrade: Identity -> [IO] Option Unit
 upgrade identity = do
-  archive <-? load-packed
+  archive <-? load-stored
   _ <-? verify-repo identity archive
   result <- replace-head archive archive
   ensure (result == Saved)

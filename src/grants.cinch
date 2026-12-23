@@ -1,13 +1,13 @@
 -- What OAuth remembers between requests, and the ways a request can fail.
 import check
 import clients
-import data/option
 import data/result
 import data/string
 import dpop (Thumbprint)
+import function/combinators (const)
 import relation/eq
 import syntax
-import text/json/types (Parser, ToJSON, FromJSON, parser-fail, parser-pure, string-value, with-text)
+import text/json/types (ToJSON, FromJSON)
 import tickets
 
 export Context (..), Failure (..), Role (..)
@@ -46,35 +46,6 @@ data Grant deriving (ToJSON, FromJSON) = {
   ref: String, client: Client, scope: Scope,
   issuer: String, key: Thumbprint, sub: Did }
 
--- Identifiers go back through their parsers when a ticket is read.
-
-parsed: forall a. (String -> Option a) -> String -> Parser a
-parsed read text = maybe (parser-fail "invalid text") parser-pure (read text)
-
-instance ToJSON_Client: ToJSON Client
-  to-json client = string-value (render-client client)
-
-instance FromJSON_Client: FromJSON Client
-  parse-json value = with-text "client" (parsed parse-client) value
-
-instance ToJSON_Scope: ToJSON Scope
-  to-json scope = string-value (render-scope scope)
-
-instance FromJSON_Scope: FromJSON Scope
-  parse-json value = with-text "scope" (parsed parse-scope) value
-
-instance ToJSON_Thumbprint: ToJSON Thumbprint
-  to-json (Thumbprint text) = string-value text
-
-instance FromJSON_Thumbprint: FromJSON Thumbprint
-  parse-json value = with-text "thumbprint" (\text -> parser-pure (Thumbprint text)) value
-
-instance ToJSON_Did: ToJSON Did
-  to-json did = string-value (render-did did)
-
-instance FromJSON_Did: FromJSON Did
-  parse-json value = with-text "DID" (parsed parse-did) value
-
 -- | Pushed requests, by request URI.
 requests: Table Pending
 requests = Table { prefix = "par:", lifetime = 90 }
@@ -103,7 +74,7 @@ ticket-failure rejected error = case error of
   StoreFailed -> Unavailable
 
 store: forall a. (ToJSON a) => Context -> Table a -> String -> a -> [IO] Result Failure Unit
-store context table name value = map-err (\_ -> Unavailable) (issue table name value context.now)
+store context table name value = map-err (const Unavailable) (issue table name value context.now)
 
 -- | Read a ticket and check that it was issued under this origin.
 find-issued: forall a. (FromJSON a) => Context -> (a -> String) -> Failure -> Table a -> String -> [IO] Result Failure a

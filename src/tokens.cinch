@@ -10,6 +10,7 @@ import data/string
 import dpop (Thumbprint)
 import effect/random (random-hex)
 import forms
+import function/combinators (const)
 import grants
 import json (object)
 import jwt (url-hash)
@@ -91,7 +92,7 @@ revoke-access context key client name = case peek accesses name context.now of
 revoke-grant: Context -> Thumbprint -> Client -> Table Grant -> String -> Grant -> [IO] Result Failure Unit
 revoke-grant context key client table name grant =
   if grant.client == client && grant.key == key && grant.issuer == context.origin
-    then map-err (\_ -> Unavailable) (consume-pair table name grant context.now)
+    then map-err (const Unavailable) (consume-pair table name grant context.now)
     else Ok ()
 
 -- | The scope of the access token that a request presents, with proof that

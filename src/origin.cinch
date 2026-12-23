@@ -2,6 +2,7 @@
 import config (local-handle)
 import data/list
 import data/option
+import function/combinators (fst)
 import strings (cut)
 import syntax
 import text/http
@@ -15,7 +16,7 @@ trusted-host: HttpWireRequest -> [IO] Bool
 trusted-host request =
   let
     authority = req-host request
-    host = string-downcase-ascii (maybe authority (\(name, _) -> name) (cut ":" authority))
+    host = string-downcase-ascii (maybe authority fst (cut ":" authority))
   in if elem host ["127.0.0.1", "localhost"] then True else case local-handle of
     Some name -> host == string-downcase-ascii (render-handle name)
     None -> False

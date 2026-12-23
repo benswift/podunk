@@ -11,6 +11,7 @@ import data/string
 import dpop (Thumbprint)
 import effect/random (random-hex)
 import forms
+import function/combinators (const)
 import grants
 import json (object)
 import relation/eq
@@ -60,7 +61,7 @@ is-same-site context request = string-concat "http://" (req-host request) == con
 -- | Describe a request, as a page for browsers and as JSON otherwise.
 show: Context -> HttpWireRequest -> [IO] Result Failure HttpWireResponse
 show context request = do
-  params <-? map-err (\_ -> InvalidRequest) (req-query request)
+  params <-? map-err (const InvalidRequest) (req-query request)
   (uri, item) <-? named-request context params
   _ <-? expect (client-param params == Some item.client) InvalidClient
   let html = is-some (strip-prefix "text/html" (from-option "" (single-header request "Accept")))

@@ -1,12 +1,11 @@
 -- Every endpoint that the server answers. `stream` takes subscriptions to
 -- com.atproto.sync.subscribeRepos before they get here.
 import account
-import appview (view-method)
+import appview (ViewMethod, GetPosts, GetLikes, GetFollowers, GetProfile)
 import batch
 import credentials
 import data/option
 import data/result
-import data/string
 import oauth
 import queries
 import reply
@@ -24,8 +23,8 @@ data Route
   -- | A question that the repository alone can answer.
   | Read RepoQuery
   | Resolve Lookup
-  -- | Forward a read to the AppView method with this name.
-  | View String
+  -- | Forward a read to the AppView.
+  | View ViewMethod
   | Session SessionAction
   | OAuth Endpoint
   | UploadBlob
@@ -52,6 +51,11 @@ parse-route request = case (req-method request, req-path request) of
   ("GET", "/xrpc/com.atproto.identity.resolveHandle") -> Ok (Resolve ResolveHandle)
   ("GET", "/xrpc/com.atproto.identity.resolveDid") -> Ok (Resolve ResolveDid)
 
+  ("GET", "/xrpc/app.bsky.feed.getPosts") -> Ok (View GetPosts)
+  ("GET", "/xrpc/app.bsky.feed.getLikes") -> Ok (View GetLikes)
+  ("GET", "/xrpc/app.bsky.graph.getFollowers") -> Ok (View GetFollowers)
+  ("GET", "/xrpc/app.bsky.actor.getProfile") -> Ok (View GetProfile)
+
   ("POST", "/xrpc/com.atproto.repo.uploadBlob") -> Ok UploadBlob
   ("POST", "/xrpc/com.atproto.repo.createRecord") -> Ok (WriteRecords CreateRecord)
   ("POST", "/xrpc/com.atproto.repo.putRecord") -> Ok (WriteRecords PutRecord)
@@ -75,7 +79,7 @@ parse-route request = case (req-method request, req-path request) of
   (_, "/oauth/token") -> Ok (OAuth Token)
   (_, "/oauth/revoke") -> Ok (OAuth Revoke)
 
-  ("GET", path) -> maybe (Err unknown-method) (\method -> Ok (View method)) (view-method path)
+  ("GET", _) -> Err unknown-method
   ("POST", _) -> Err unknown-method
   _ -> Err (invalid "Expected GET or POST")
 
@@ -85,14 +89,14 @@ has-dpop request = case credential request of
   Bearer _ -> False
   Anonymous -> False
 
--- | The request budget that a route draws on.
-budget: Route -> HttpWireRequest -> Budget
+-- | The request budget that a route draws on, if any.
+budget: Route -> HttpWireRequest -> Option Budget
 budget route request = case route of
-  OAuth _ -> OAuthRequests
-  ChangeStatus _ -> StatusChanges
+  OAuth _ -> Some OAuthRequests
+  ChangeStatus _ -> Some StatusChanges
   -- A login that is not JSON fails before any credential check.
-  Session Login | json-input request -> Logins
-  _ -> if has-dpop request then OAuthRequests else Unmetered
+  Session Login | json-input request -> Some Logins
+  _ -> if has-dpop request then Some OAuthRequests else None
 
 -- | Whether a route still answers while the account is deactivated.
 stays-open: Route -> Bool

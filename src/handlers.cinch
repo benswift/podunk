@@ -1,6 +1,6 @@
 -- What the server does for each route.
 import account
-import appview (view-query)
+import appview (ViewMethod, view-query)
 import batch
 import blobs
 import check
@@ -12,6 +12,7 @@ import data/option
 import data/result
 import data/string
 import formats (parse-datetime)
+import function/combinators (const)
 import head
 import identity
 import json (object, parse)
@@ -103,11 +104,13 @@ account-response server account status route request =
 stored: Identity -> [IO] Result HttpWireResponse Head
 stored identity = option-to-result (internal "Cannot verify stored repository") (current identity)
 
-charge: Budget -> [IO] Result HttpWireResponse Unit
-charge budget = case spend budget of
-  Allowed -> Ok ()
-  Exhausted -> Err (resp-with-header (problem 429 "RateLimitExceeded" "Request budget exhausted") "Retry-After" "60")
-  BudgetUnavailable -> Err (problem 503 "InternalServerError" "Rate limit unavailable")
+charge: Option Budget -> [IO] Result HttpWireResponse Unit
+charge drawn = case drawn of
+  None -> Ok ()
+  Some budget -> case spend budget of
+    Allowed -> Ok ()
+    Exhausted -> Err (resp-with-header (problem 429 "RateLimitExceeded" "Request budget exhausted") "Retry-After" "60")
+    BudgetUnavailable -> Err (problem 503 "InternalServerError" "Rate limit unavailable")
 
 describe-server: Did -> HttpWireResponse
 describe-server service = reply 200 (object [("did", JStr (render-did service)), ("availableUserDomains", JArrEnd)])
@@ -119,7 +122,7 @@ empty = http-response-bytes 200 "application/octet-stream" (bytes-new 0)
 unauthenticated: String -> HttpWireResponse
 unauthenticated message = problem 401 "AuthenticationRequired" message
 
-view-response: Did -> String -> HttpWireRequest -> [IO] Answer
+view-response: Did -> ViewMethod -> HttpWireRequest -> [IO] Answer
 view-response owner method request = do
   _ <-? live-session request "Session required"
   option-to-result (problem 502 "UpstreamFailure" "AppView unavailable") (view-query owner method (req-raw-query request))
@@ -205,10 +208,9 @@ change-status identity wanted request = do
         Deactivated -> json-input request && valid-advice body
   _ <-? expect valid (invalid "Invalid account request")
   _ <-? case wanted of
-    Active -> map-result (\_ -> ()) (stored identity)
+    Active -> map-result (const ()) (stored identity)
     Deactivated -> Ok ()
-  changed <- set-status wanted
-  _ <-? expect changed (internal "Account transition failed")
+  _ <-? option-to-result (internal "Account transition failed") (set-status wanted)
   Ok empty
 
 -- | The optional `deleteAfter` advice. It is checked and not acted on.

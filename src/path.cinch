@@ -8,7 +8,7 @@ import strings (cut, strip-prefix)
 import syntax
 
 export RepoPath (..), repo-path, parse-path, render-path
-export AtUri, parse-uri, render-uri
+export AtUri (..), parse-uri, render-uri
 
 data RepoPath = { collection: Nsid, key: RecordKey } deriving (Eq)
 

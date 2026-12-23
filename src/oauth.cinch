@@ -116,7 +116,7 @@ server-metadata origin = object [
   ("code_challenge_methods_supported", strings ["S256"]),
   ("grant_types_supported", strings ["authorization_code", "refresh_token"]),
   ("response_types_supported", strings ["code"]),
-  ("scopes_supported", strings ["atproto", "repo:app.bsky.feed.post?action=create"])]
+  ("scopes_supported", strings (permissions CreatePosts))]
 
 resource-metadata: String -> Json
 resource-metadata origin = object [("resource", JStr origin), ("authorization_servers", strings [origin])]

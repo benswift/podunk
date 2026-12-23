@@ -8,7 +8,7 @@ import data/bytes/build (bytes-concat)
 import data/nat
 import data/option
 
-export Snapshot (..), load-snapshot, load-packed, open-snapshot
+export Snapshot (..), load-snapshot, load-stored, open-snapshot
 export SaveResult (..), create-head, replace-head, clear-restored-grants
 
 -- | A stored head: the signed CAR and its detached ML-DSA signature.
@@ -25,14 +25,17 @@ foreign import ccall "pds_store" store-raw: I64 -> I64 -> I64 -> I64 -> [IO] I64
 foreign import ccall "pds_read" read-raw: I64 -> I64 -> [IO] I64
 foreign import ccall "pds_clear_grants" clear-grants-raw: I64 -> I64 -> [IO] I64
 
--- An empty previous value inserts a head only if none exists.
-save: Bytes -> Bytes -> [IO] SaveResult
+-- | Attest an archive and store it in place of the given bytes, or as the
+-- first head if there are none.
+save: Option Bytes -> Bytes -> [IO] SaveResult
 save previous archive = case attest archive of
   None -> SaveFailed
   Some sig -> do
+    -- An empty buffer tells the C code that there should be no head.
+    let expected = from-option (bytes-new 0) previous
     let next = bytes-concat [sig, archive]
-    status <- hold previous (hold next (store-raw
-      (bytes-data previous) (bytes-len-i64 previous)
+    status <- hold expected (hold next (store-raw
+      (bytes-data expected) (bytes-len-i64 expected)
       (bytes-data next) (bytes-len-i64 next)))
     case status of
       1 -> Saved
@@ -41,14 +44,15 @@ save previous archive = case attest archive of
 
 -- | Store the first head. `Stale` means the account already has one.
 create-head: Bytes -> [IO] SaveResult
-create-head archive = save (bytes-new 0) archive
+create-head archive = save None archive
 
 -- | Replace a head if its stored bytes are still those the caller verified.
 replace-head: Bytes -> Bytes -> [IO] SaveResult
-replace-head previous archive = save previous archive
+replace-head previous archive = save (Some previous) archive
 
-load-packed: [IO] Option Bytes
-load-packed = do
+-- | The stored bytes, before any check.
+load-stored: [IO] Option Bytes
+load-stored = do
   size <- read-raw 0 0
   n <-? checked-nat-from-i64 size
   let out = bytes-new n
@@ -68,7 +72,7 @@ open-snapshot packed =
 
 load-snapshot: [IO] Option Snapshot
 load-snapshot = do
-  packed <-? load-packed
+  packed <-? load-stored
   open-snapshot packed
 
 -- | Drop every credential if the head is still the one just verified.

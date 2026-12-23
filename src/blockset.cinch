@@ -4,6 +4,7 @@ import content
 import data/hash-map
 import data/list
 import data/option
+import function/combinators (fst, snd)
 
 export BlockSet, block-set, take-block, find-block, block-cids
 
@@ -20,11 +21,11 @@ add: HashMap Cid (Block, Nat) -> Block -> HashMap Cid (Block, Nat)
 add found block =
   let
     cid = block-cid block
-    count = maybe 0 (\(_, n) -> n) (hash-map-lookup cid found)
+    count = maybe 0 snd (hash-map-lookup cid found)
   in hash-map-insert cid (block, count + 1) found
 
 find-block: Cid -> BlockSet -> Option Block
-find-block cid (BlockSet found) = (\(block, _) -> block) <$> hash-map-lookup cid found
+find-block cid (BlockSet found) = fst <$> hash-map-lookup cid found
 
 take-block: Cid -> BlockSet -> Option (Block, BlockSet)
 take-block cid (BlockSet found) = do

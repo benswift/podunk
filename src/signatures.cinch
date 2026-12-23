@@ -1,9 +1,9 @@
 -- Public keys, their `did:key` spelling and ECDSA verification.
 import base58
-import buffer (hold, try-slice)
+import buffer (hold, slice, try-slice)
 import check
 import data/bytes
-import data/bytes/build (bytes-concat)
+import data/bytes/build (bytes-clone, bytes-concat)
 import data/list
 import data/option
 import data/string
@@ -23,6 +23,7 @@ data Curve
 -- | A compressed curve point.
 type Point = { bytes: Bytes | bytes-len bytes == 33 }
 
+-- | A key and a signature keep copies, because Bytes is mutable.
 data PublicKey = { curve: Curve, point: Point } deriving (Eq)
 
 -- | The two halves of an ECDSA signature, 32 bytes each.
@@ -37,23 +38,24 @@ data Verdict
   | VerifierFailed
   deriving (Eq)
 
-public-key: Curve -> Point -> PublicKey
-public-key curve point = PublicKey { curve, point }
+public-key: Curve -> Point -> Option PublicKey
+public-key curve point =
+  if compressed point then Some (PublicKey { curve, point = slice point 0 33 }) else None
 
 key-curve: PublicKey -> Curve
 key-curve key = key.curve
 
 key-point: PublicKey -> Bytes
-key-point key = key.point
+key-point key = bytes-clone key.point
 
 compact-signature: Compact -> Signature
-compact-signature bytes = Signature bytes
+compact-signature bytes = Signature (slice bytes 0 64)
 
 parse-signature: Bytes -> Option Signature
-parse-signature bytes = if bytes-len bytes == 64 then Some (Signature bytes) else None
+parse-signature bytes = if bytes-len bytes == 64 then Some (compact-signature bytes) else None
 
 signature-bytes: Signature -> Bytes
-signature-bytes (Signature bytes) = bytes
+signature-bytes (Signature bytes) = bytes-clone bytes
 
 -- | The JOSE name of the only algorithm used with each curve.
 parse-algorithm: String -> Option Curve
@@ -81,7 +83,7 @@ parse-did-key did = do
   tag <-? try-slice full 0 2
   curve <-? find (\curve -> multicodec curve == tag) [P256, K256]
   point <-? try-slice full 2 33
-  if bytes-len point == 33 && compressed point then Some (PublicKey { curve, point }) else None
+  if bytes-len point == 33 then public-key curve point else None
 
 -- | A `did:key` whose algorithm and multibase spelling must both agree.
 parse-public-key: String -> String -> String -> Option PublicKey

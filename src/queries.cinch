@@ -10,9 +10,11 @@ import data/list
 import data/option
 import data/result
 import data/string
+import function/combinators (const)
 import identity
 import json (object)
 import listing
+import model (Fields, Text, to-json)
 import path
 import reply
 import repository (VerifiedRepo)
@@ -40,8 +42,10 @@ get-record source request = do
   _ <-? expect (maybe True (_ == render-cid item.cid) (req-query-param request "cid")) missing
   Ok (reply 200 (record-json source item))
 
-parse-order: String -> Option Order
-parse-order text = case text of
+-- | The order that the `reverse` parameter asks for. The greatest key comes
+-- first unless it is true.
+parse-reverse: String -> Option Order
+parse-reverse text = case text of
   "true" -> Some Ascending
   "false" -> Some Descending
   _ -> None
@@ -52,7 +56,7 @@ get-records source request = do
   name <-? require request "collection" "Expected repo and collection"
   _ <-? expect-repo source actor
   let bad = invalid "Invalid listing parameters"
-  order <-? option-to-result bad (parse-order (from-option "false" (req-query-param request "reverse")))
+  order <-? option-to-result bad (parse-reverse (from-option "false" (req-query-param request "reverse")))
   collection <-? option-to-result bad (parse-nsid name)
   limit <-? option-to-result bad (parse-limit 100 (from-option "50" (req-query-param request "limit")))
   Ok (reply 200 (list-records source collection limit order (req-query-param request "cursor")))
@@ -72,7 +76,7 @@ collect source seen names = case names of
 get-blocks: VerifiedRepo -> HttpWireRequest -> Answer
 get-blocks source request = do
   _ <-? expect-did source request
-  params <-? map-err (\_ -> invalid "Invalid query") (req-query request)
+  params <-? map-err (const (invalid "Invalid query")) (req-query request)
   let names = url-values-get-all (string-to-bytes "cids") params
   _ <-? expect (not (is-empty names)) (invalid "Expected cids")
   found <-? collect source [] names
@@ -136,23 +140,18 @@ repository-query query source request = case query of
 
 blob-query: VerifiedRepo -> HttpWireRequest -> [IO] Answer
 blob-query source request = do
-  actor <-? require request "did" "Expected did and cid"
-  text <-? require request "cid" "Expected did and cid"
-  _ <-? expect (actor == render-did (repo/owner source)) not-found
+  _ <-? expect-did source request
+  text <-? require request "cid" "Expected cid"
   let missing = problem 400 "BlobNotFound" "No linked blob"
   cid <-? option-to-result missing (parse-cid text)
-  found <- retrieve source cid
-  (mime, body) <-? option-to-result missing found
+  (mime, body) <-? option-to-result missing (retrieve source cid)
   Ok (resp-with-header (http-response-bytes 200 mime body) "X-Content-Type-Options" "nosniff")
 
 status-query: Did -> Status -> HttpWireRequest -> Answer
 status-query owner status request = do
   let did = render-did owner
   _ <-? expect (req-query-param request "did" == Some did) not-found
-  let state = case status of
-        Active -> [("active", JBool True)]
-        Deactivated -> [("active", JBool False), ("status", JStr "deactivated")]
-  Ok (reply 200 (object (("did", JStr did) : state)))
+  Ok (reply 200 (to-json (Fields (("did", Text did) : status-fields status))))
 
 -- | The account's handle and DID document, if the two agree.
 published: Identity -> [IO] Result HttpWireResponse (Handle, Json)
@@ -186,6 +185,6 @@ identity-query lookup identity request = do
 description-query: Identity -> VerifiedRepo -> HttpWireRequest -> [IO] Answer
 description-query identity source request = do
   (name, document) <-? published identity
-  let actor = from-option "" (req-query-param request "repo")
-  _ <-? expect (elem actor [render-did identity.did, render-handle name]) (invalid "Unknown repository")
+  let names = [render-did identity.did, render-handle name]
+  _ <-? expect (maybe False (\actor -> elem actor names) (req-query-param request "repo")) (invalid "Unknown repository")
   Ok (reply 200 (describe-repo source name document))

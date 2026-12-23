@@ -36,9 +36,9 @@ sign curve lease message = do
   status <- hold message (hold output (sign-raw (address lease)
     (bytes-data message) (bytes-len-i64 message)
     (bytes-data output) (bytes-len-i64 output)))
-  if status == 1
-    then Some (Signed { public = public-key curve (slice output 0 33), sig = compact-signature (slice output 33 64) })
-    else None
+  if status /= 1 then None else do
+    public <-? public-key curve (slice output 0 33)
+    Some (Signed { public, sig = compact-signature (slice output 33 64) })
 
 -- | Take ownership of a key returned by C. Null means it could not be loaded.
 sign-and-release: Curve -> I64 -> Bytes -> [IO] Option Signed

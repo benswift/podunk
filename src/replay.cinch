@@ -34,7 +34,8 @@ data Next
   | Future
   -- | The subscriber missed rows that are gone, up to this number.
   | Pruned Nat
-  | Event Bytes
+  -- | The next message and its number.
+  | Event Nat Bytes
 
 -- | The last retained sequence number.
 latest: [IO] Option Nat
@@ -81,9 +82,10 @@ next-event identity last = do
     _ | last == high -> Some CaughtUp
     _ -> do
       first <-? earliest
-      if last + 1 < first then Some (Pruned (first - 1)) else do
-        frame <-? replay-frame identity first (last + 1)
-        Some (Event frame)
+      let position = last + 1
+      if position < first then Some (Pruned (first - 1)) else do
+        frame <-? replay-frame identity first position
+        Some (Event position frame)
 
 -- The first retained row has no predecessor to compare with, so it becomes
 -- a sync event. So does a commit too large for one message.

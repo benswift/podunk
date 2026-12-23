@@ -4,11 +4,13 @@ import data/hash-map
 import data/list
 import data/option
 import data/string
-import edits (Index)
 import model
 import path
 
-export Change, changes, changed-path, operations
+export Index, Change, changes, changed-path, operations
+
+-- | Record CIDs by repository path.
+type Index = List (RepoPath, Cid)
 
 data Change
   | Created RepoPath Cid

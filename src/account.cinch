@@ -1,13 +1,23 @@
 -- The account status and the request budgets, both kept in SQLite.
+import check
+import data/list
 import data/option
+import data/string
+import model
 
-export Status (..), account-status, set-status
+export Status (..), account-status, set-status, status-fields
 export Budget (..), Allowance (..), spend
 
 data Status
   | Active
   | Deactivated
   deriving (Eq)
+
+-- | How events and queries describe a status.
+status-fields: Status -> List (String, Value)
+status-fields status = case status of
+  Active -> [("active", Boolean True)]
+  Deactivated -> [("active", Boolean False), ("status", Text "deactivated")]
 
 foreign import ccall "pds_active" active-raw: I64 -> [IO] I64
 
@@ -17,15 +27,14 @@ account-status = case active-raw 0 of
   0 -> Some Deactivated
   _ -> None
 
--- | Record a transition and its event. False means storage failed.
-set-status: Status -> [IO] Bool
+-- | Record a transition and its event. None means that storage failed.
+set-status: Status -> [IO] Option Unit
 set-status status = do
   result <- active-raw (case status of Active -> 1; Deactivated -> 2)
-  result >= 0
+  ensure (result >= 0)
 
 -- | Independent 60-second request windows.
 data Budget
-  | Unmetered
   | Logins
   | OAuthRequests
   | StatusChanges
@@ -37,14 +46,17 @@ data Allowance
 
 foreign import ccall "pds_allow" allow-raw: I64 -> I64 -> [IO] I64
 
+-- | A window's number in SQLite and how many requests it allows.
+window: Budget -> (I64, I64)
+window budget = case budget of
+  Logins -> (1, 12)
+  OAuthRequests -> (2, 180)
+  StatusChanges -> (3, 20)
+
 spend: Budget -> [IO] Allowance
 spend budget = do
-  result <- case budget of
-    Unmetered -> 1
-    Logins -> allow-raw 1 12
-    OAuthRequests -> allow-raw 2 180
-    StatusChanges -> allow-raw 3 20
-  case result of
+  let (number, limit) = window budget
+  case allow-raw number limit of
     1 -> Allowed
     0 -> Exhausted
     _ -> BudgetUnavailable

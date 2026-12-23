@@ -56,6 +56,8 @@ data Slot
   | Free
   | Taken
 
+-- | A connection that stays open. Requests come back as None, whether they
+-- were answered, rejected or broken.
 data Subscription = { handshake: Bytes, start: Start }
 
 reject: Socket -> String -> [IO] Option Subscription
@@ -73,7 +75,7 @@ subscribe sock slot request = do
     (Some _, Some _, Taken) -> reject sock "503 Service Unavailable"
     _ -> reject sock "400 Bad Request"
 
--- Ordinary requests are answered here. Only a subscription is returned.
+-- | Answer an ordinary request, or accept a subscription.
 dispatch: Service -> Socket -> Slot -> Bytes -> HttpWireRequest -> [IO] Option Subscription
 dispatch service sock slot raw request =
   if req-path request == "/xrpc/com.atproto.sync.subscribeRepos" then subscribe sock slot request
@@ -121,9 +123,9 @@ advance identity sock last = do
     CaughtUp -> do
       _ <-? poll-control sock
       Some last
-    Event payload -> do
+    Event position payload -> do
       _ <-? send-event sock payload
-      Some (last + 1)
+      Some position
     Pruned gone -> do
       _ <-? send-event sock (notice-frame OutdatedCursor)
       Some gone

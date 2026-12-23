@@ -84,9 +84,7 @@ sync-frame stamp source = do
     ("blocks", Binary car)])
 
 account-frame: Stamp -> Did -> Status -> Bytes
-account-frame stamp did status = event "#account" stamp (("did", Text (render-did did)) : (case status of
-  Active -> [("active", Boolean True)]
-  Deactivated -> [("active", Boolean False), ("status", Text "deactivated")]))
+account-frame stamp did status = event "#account" stamp (("did", Text (render-did did)) : status-fields status)
 
 notice-frame: Notice -> Bytes
 notice-frame notice = case notice of

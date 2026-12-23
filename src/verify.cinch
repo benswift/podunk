@@ -15,6 +15,7 @@ import data/string
 import effect/process
 import event
 import formats (parse-datetime)
+import function/combinators (const)
 import identity
 import json (object, parse)
 import model
@@ -41,10 +42,10 @@ invalid: forall a. Option a -> Result Failure a
 invalid value = option-to-result BadData value
 
 base64: String -> Result Failure Bytes
-base64 text = map-err (\_ -> Usage) (base64-decode text)
+base64 text = map-err (const Usage) (base64-decode text)
 
 raw-base64: String -> Result Failure Bytes
-raw-base64 text = map-err (\_ -> Usage) (base64-decode-bytes base64-raw-standard-encoding (string-to-bytes text))
+raw-base64 text = map-err (const Usage) (base64-decode-bytes base64-raw-standard-encoding (string-to-bytes text))
 
 repo-json: VerifiedRepo -> Json
 repo-json source = object [
@@ -82,7 +83,7 @@ slice did did-key previous current = do
 event: String -> String -> String -> String -> String -> String -> [IO] Result Failure Bytes
 event did did-key sequence stamp previous current = do
   identity <-? usage (parse-identity did did-key)
-  seq <-? map-err (\_ -> Usage) (parse-int sequence 10 54)
+  seq <-? map-err (const Usage) (parse-int sequence 10 54)
   time <-? usage (parse-datetime stamp)
   old <-? base64 previous
   new <-? base64 current
@@ -94,7 +95,7 @@ did-key: String -> String -> String -> Result Failure Bytes
 did-key name did encoded = do
   key <-? invalid (parse-did-key did)
   curve <-? invalid (parse-curve name)
-  point <-? map-err (\_ -> BadData) (base64-decode encoded)
+  point <-? map-err (const BadData) (base64-decode encoded)
   _ <-? expect (key-curve key == curve && key-point key == point) BadData
   _ <-? expect (string-concat "did:key:" (render-multikey key) == did) BadData
   Ok (bytes-new 0)

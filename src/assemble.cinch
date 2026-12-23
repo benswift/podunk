@@ -5,6 +5,7 @@ import commit
 import content
 import data/list
 import data/option
+import function/combinators (snd)
 import model
 import path
 import signatures
@@ -23,7 +24,7 @@ assemble sign owner rev records = do
   (root, nodes) <-? tree-blocks (map (\(path, block) -> (record-key path, block-cid block)) blocks)
   let commit = Commit { owner, rev, root = block-cid root }
   signed <-? sign (signed-bytes commit)
-  let payloads = map (\(_, block) -> block) blocks
+  let payloads = map snd blocks
   let archive = write-car (seal-commit commit signed.sig) (root : append-list nodes payloads)
   Some (Assembled { public = signed.public, archive })
 

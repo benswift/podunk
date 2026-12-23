@@ -9,10 +9,10 @@ import data/list
 import data/option
 import data/result
 import data/string
-import diff (changes, operations)
-import edits
+import diff (Index, changes, operations)
 import effect/process
 import formats
+import function/combinators (const)
 import json (object, strings, field, items, members, texts, parse)
 import language
 import model
@@ -97,6 +97,25 @@ car-root text = do
   (root, _) <-? read-car bytes
   Some (render-cid root)
 
+-- Edit histories, which the tree tests compare with other implementations.
+
+data Edit
+  | Insert RepoPath Cid
+  | Replace RepoPath Cid
+  | Remove RepoPath
+
+-- | Apply an edit, or fail if its path is unexpectedly present or absent.
+apply-edit: Edit -> Index -> Option Index
+apply-edit edit index = case edit of
+  Insert path cid -> if is-some (lookup path index) then None else Some ((path, cid) : index)
+  Replace path cid -> (\rest -> (path, cid) : rest) <$> without path index
+  Remove path -> without path index
+
+without: RepoPath -> Index -> Option Index
+without path index = do
+  _ <-? lookup path index
+  Some (filter (\(name, _) -> name /= path) index)
+
 parse-edit: Json -> Option Edit
 parse-edit json = case json of
   JArr (JStr "delete") (JArr (JStr name) JArrEnd) -> Remove <$> parse-path name
@@ -144,7 +163,7 @@ validate kind text = case kind of
   "path" -> answer render-path (parse-path text)
   "atidentifier" -> answer render-identifier (parse-identifier text)
   "link" -> answer render-cid (parse-cid text)
-  "model" -> or-invalid ((\_ -> "valid") <$> parse-value text)
+  "model" -> or-invalid (const "valid" <$> parse-value text)
   "decode" -> or-invalid (do
     bytes <-? input-bytes text
     value <-? decode bytes
