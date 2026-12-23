@@ -91,6 +91,7 @@ def query(
     status: int = 200,
     media: str = "application/json",
 ) -> bytes:
+    """GET an XRPC query without credentials."""
     url = urlsplit(address)
     assert url.hostname == "127.0.0.1" and url.port
     conn = HTTPConnection(url.hostname, url.port, timeout=5)
@@ -210,6 +211,7 @@ def snapshots() -> None:
 def post(
     address: str, operation: str, token: str, data: dict[str, object], status: int = 200
 ) -> dict:
+    """Call a com.atproto.repo procedure."""
     url = urlsplit(address)
     assert url.hostname == "127.0.0.1" and url.port
     conn = HTTPConnection(url.hostname, url.port, timeout=5)

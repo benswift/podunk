@@ -124,10 +124,11 @@ its format, upgrade path and trust boundaries.
 
 ## Writes
 
-`write-records` checks what the caller may do, parses the body into a
-`Request` and compares the client's swap conditions with the stored head. It
-applies the writes to the list of records, signs the result and verifies the
-new archive with the verifier that readers use. A
+The handler first rejects a procedure that the caller may never use.
+`write-records` parses the body into a `Request`, checks that the caller may
+make it and compares its swap conditions with the stored head. It applies
+the writes to the list of records, signs the result and verifies the new
+archive with the verifier that readers use. A
 [conditional SQLite update](docs/decisions/002-local-snapshots.md) then
 replaces the stored head if its bytes have not changed. The response follows
 the update.

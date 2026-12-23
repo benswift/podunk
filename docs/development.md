@@ -47,8 +47,10 @@ Run `mise run setup:integration` once, then `mise run test:integration` to launc
    constructor that src/handlers.cinch does not cover yet.
 4. Write the handler. It returns an `Answer`, so an error response can stop it
    at any step.
-5. Add a test to tools/integration.py and a row to the
-   [endpoint matrix](specs/endpoints.md).
+5. Add a test beside the closest existing one. Repository reads and writes
+   are in tools/integration.py, sessions and account status in
+   tools/check_account.py, and images in tools/check_blobs.py.
+6. Add a row to the [endpoint matrix](specs/endpoints.md).
 
 ## Signed repository experiment
 
