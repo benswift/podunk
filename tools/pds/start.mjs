@@ -17,7 +17,8 @@ const pds = await PDS.fromEnv({
   crawlers: [],
   jwtSecret: randomBytes(32).toString('hex'),
   adminPassword: randomBytes(32).toString('hex'),
-  plcRotationKeyK256PrivateKeyHex: rotation.getPrivateKey('hex'),
+  // Node drops leading zero bytes, and the PDS wants all 32.
+  plcRotationKeyK256PrivateKeyHex: rotation.getPrivateKey('hex').padStart(64, '0'),
   blobstoreDiskLocation: join(dataDirectory, 'blobs'),
 })
 // Provision the test actor directly. The public creation route registers
