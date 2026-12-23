@@ -117,16 +117,19 @@ without path index = do
   Some (filter (\(name, _) -> name /= path) index)
 
 parse-edit: Json -> Option Edit
-parse-edit json = case json of
-  JArr (JStr "delete") (JArr (JStr name) JArrEnd) -> Remove <$> parse-path name
-  JArr (JStr action) (JArr (JStr name) (JArr (JStr text) JArrEnd)) -> do
-    path <-? parse-path name
-    cid <-? parse-cid text
-    case action of
-      "add" -> Some (Insert path cid)
-      "update" -> Some (Replace path cid)
-      _ -> None
-  _ -> None
+parse-edit json = do
+  parts <-? texts json
+  case parts of
+    ["add", name, text] -> placed Insert name text
+    ["update", name, text] -> placed Replace name text
+    ["delete", name] -> Remove <$> parse-path name
+    _ -> None
+
+placed: (RepoPath -> Cid -> Edit) -> String -> String -> Option Edit
+placed edit name text = do
+  path <-? parse-path name
+  cid <-? parse-cid text
+  Some (edit path cid)
 
 -- | The tree root after each edit to an index.
 roots: Index -> List Edit -> Option (List String)
@@ -147,9 +150,9 @@ history text = do
   found <-? roots [] edits
   Some (print-json (strings found))
 
--- | The outer Option is None for a usage error.
-validate: String -> String -> Option String
-validate kind text = case kind of
+-- | The output of an operation on one argument. None means bad usage.
+run: String -> String -> Option String
+run operation text = case operation of
   "recordkey" -> answer render-key (parse-key text)
   "tid" -> answer render-tid (parse-tid text)
   "uri" -> answer render-absolute (parse-absolute text)
@@ -197,7 +200,7 @@ main = do
   args <- process-args
   let output = case args of
         Ok ["prefix", left, right] -> prefix-length left right
-        Ok [kind, text] -> validate kind text
+        Ok [operation, text] -> run operation text
         _ -> None
   case output of
     Some text -> do { ioWrite (string-to-bytes text); 0 }
