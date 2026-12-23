@@ -10,6 +10,7 @@ import data/string
 import strings (encode-base64, decode-base64)
 
 export Value (..), fields, member, record-from-json, to-json
+export Blob (..), as-blob, blob-value
 
 -- | The AT Protocol data model. Links, bytes and integers are already
 -- validated, so encoding a value cannot fail.
@@ -28,10 +29,22 @@ member key value = case value of
   Fields members -> lookup key members
   _ -> None
 
-blob-ok: Value -> Bool
-blob-ok value = case (member "ref" value, member "mimeType" value, member "size" value) of
-  (Some (Link cid), Some (Text _), Some (Integer size)) -> cid-codec cid == Raw && size >= 0
-  _ -> False
+-- | A reference from a record to a file, which is stored outside the
+-- repository.
+data Blob = { cid: Cid, mime: String, size: I64 }
+
+as-blob: Value -> Option Blob
+as-blob value = case (member "$type" value, member "ref" value, member "mimeType" value, member "size" value) of
+  (Some (Text "blob"), Some (Link cid), Some (Text mime), Some (Integer size)) | cid-codec cid == Raw && size >= 0 ->
+    Some (Blob { cid, mime, size })
+  _ -> None
+
+blob-value: Blob -> Value
+blob-value blob = Fields [
+  ("$type", Text "blob"),
+  ("ref", Link blob.cid),
+  ("mimeType", Text blob.mime),
+  ("size", Integer blob.size)]
 
 -- | Build a map, enforcing the reserved `$` keys.
 fields: List (String, Value) -> Option Value
@@ -40,7 +53,7 @@ fields members =
     value = Fields members
     typed = case member "$type" value of
       None -> True
-      Some (Text "blob") -> blob-ok value
+      Some (Text "blob") -> is-some (as-blob value)
       Some (Text name) -> name /= ""
       Some _ -> False
   in if typed && all (\(key, _) -> key /= "$link" && key /= "$bytes") members then Some value else None

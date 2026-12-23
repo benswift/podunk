@@ -17,11 +17,8 @@ import relation/eq
 import repository (VerifiedRepo)
 import repository as repo
 
-export Blob (..), blobs-in, linked-blobs, blob-value
+export blobs-in, linked-blobs
 export UploadError (..), upload, retrieve, blobs-valid
-
--- | A reference from a record to a stored image.
-data Blob = { cid: Cid, mime: String, size: I64 }
 
 data UploadError
   | UnsupportedImage
@@ -43,13 +40,6 @@ media-type body = (\(_, mime) -> mime) <$> (find (\(magic, _) -> has-prefix body
 filename: Cid -> String
 filename cid = string-concat "blobs/" (render-cid cid)
 
-blob-value: Blob -> Value
-blob-value blob = Fields [
-  ("$type", Text "blob"),
-  ("ref", Link blob.cid),
-  ("mimeType", Text blob.mime),
-  ("size", Integer blob.size)]
-
 -- | Store an image under its CID. The rename publishes it whole.
 upload: String -> Bytes -> [IO] Result UploadError Blob
 upload declared body = do
@@ -62,11 +52,6 @@ upload declared body = do
   _ <-? map-err (\_ -> StorageFailed) (fs-write pending body)
   _ <-? map-err (\_ -> StorageFailed) (fs-rename pending (path-from-string (filename cid)))
   Ok (Blob { cid, mime, size = bytes-len-i64 body })
-
-as-blob: Value -> Option Blob
-as-blob value = case (member "$type" value, member "ref" value, member "mimeType" value, member "size" value) of
-  (Some (Text "blob"), Some (Link cid), Some (Text mime), Some (Integer size)) -> Some (Blob { cid, mime, size })
-  _ -> None
 
 -- | Every blob a record refers to.
 blobs-in: Value -> List Blob

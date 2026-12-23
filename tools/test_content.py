@@ -51,6 +51,22 @@ class Content(unittest.TestCase):
                     )
                     self.assertEqual(invoke("link", cid), b"valid:" + cid.encode())
 
+    def test_base64_spellings(self) -> None:
+        # The data model makes padding optional. A valid Lexicon fixture uses
+        # "123", whose last bits are not zero.
+        plain = invoke("cbor", '{"b":{"$bytes":"aGk"}}')
+        for text in ["aGk=", "aGl", "aGl="]:
+            with self.subTest(text=text):
+                self.assertEqual(
+                    invoke("cbor", json.dumps({"b": {"$bytes": text}})), plain
+                )
+        self.assertEqual(invoke("model", '{"b":{"$bytes":"123"}}'), b"valid")
+        for text in ["a", "=", "aGk==", "aGk=aGk=", "aG-_", "aG k", "aGk\n", "\raGk"]:
+            with self.subTest(text=text):
+                self.assertEqual(
+                    invoke("model", json.dumps({"b": {"$bytes": text}})), b"invalid"
+                )
+
     def test_reject_invalid_links(self) -> None:
         cid = expected(bytes([1, 85, 18, 32]), b"")
         for invalid in [

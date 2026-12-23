@@ -16,9 +16,8 @@ import json (field, items, members, optional, text-field, texts)
 import language
 import path
 import relation/eq
-import strings (cut)
+import strings (cut, decode-base64)
 import syntax
-import text/base64/encoding (base64-raw-standard-encoding, base64-standard-encoding, base64-decode-bytes)
 
 export Document, parse-document
 export Catalog, parse-catalog, describes, record-ok
@@ -307,7 +306,7 @@ check catalog depth schema value = if depth == 0 then None else case (schema, va
     _ <-? ensure (within rules.length (string-byte-length text) && rules.format text && chosen rules.choices text)
     Some (if limited rules.graphemes then [Count { text, limits = rules.graphemes }] else [])
   (Binary range, JObj "$bytes" (JStr text) JObjEnd) -> do
-    bytes <-? decode-bytes text
+    bytes <-? decode-base64 text
     settled (within range (bytes-len bytes))
   (Link, JObj "$link" (JStr text) JObjEnd) -> settled (accepts parse-candidate text)
   (Blob rules, _) -> settled (blob-ok rules value)
@@ -342,14 +341,8 @@ check-reference catalog depth name value = do
     (Data schema, _) -> check catalog depth schema value
     _ -> None
 
--- | Padded or unpadded Base64.
-decode-bytes: String -> Option Bytes
-decode-bytes text =
-  let raw = string-to-bytes text
-  in or-else
-    (result-to-option (base64-decode-bytes base64-raw-standard-encoding raw))
-    (result-to-option (base64-decode-bytes base64-standard-encoding raw))
-
+-- | Any CID can stand for the file here, as in the valid fixtures. The data
+-- model is stricter, and `record-from-json` applies it before a write.
 blob-ok: BlobRules -> Json -> Bool
 blob-ok rules value = case (field "mimeType" value, field "size" value, field "ref" value) of
   (Some (JStr mime), Some (JNum size), Some (JObj "$link" (JStr cid) JObjEnd)) ->

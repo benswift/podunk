@@ -7,8 +7,8 @@ import data/result
 import data/string
 import relation/eq
 import text/base64 (base64-encode, base64-url-encode)
-import text/base64/encoding (Base64Encoding, base64-decode-bytes, base64-raw-standard-encoding, base64-raw-url-encoding)
-import text/scan (string-take-while)
+import text/base64/encoding (base64-decode-bytes, base64-standard-encoding, base64-raw-standard-encoding, base64-raw-url-encoding)
+import text/scan (string-contains, string-take-while)
 
 export cut, split, strip-prefix
 export encode-base64, decode-base64, encode-base64url, decode-base64url
@@ -39,26 +39,28 @@ strip-prefix prefix text = do
   rest <-? bytes-cut-prefix (string-to-bytes text) (string-to-bytes prefix)
   string-from-bytes (byte-view-snapshot rest)
 
--- Every Base64 value in the protocol is unpadded.
-
--- | Standard Base64, as used by `$bytes`.
+-- | Standard Base64 without padding, as used by `$bytes`.
 encode-base64: Bytes -> String
 encode-base64 bytes = string-take-while (_ /= '=') (base64-encode bytes)
 
--- | URL-safe Base64, as used by JWTs.
+-- | Read `$bytes`. The data model makes padding optional, and the spare bits
+-- at the end can have any value. The library's decoder also skips newlines,
+-- which RFC 4648 does not allow.
+decode-base64: String -> Option Bytes
+decode-base64 text = do
+  _ <-? ensure (not (string-contains "\n" text || string-contains "\r" text))
+  let raw = string-to-bytes text
+  or-else
+    (result-to-option (base64-decode-bytes base64-raw-standard-encoding raw))
+    (result-to-option (base64-decode-bytes base64-standard-encoding raw))
+
+-- | URL-safe Base64 without padding, as used by JWTs.
 encode-base64url: Bytes -> String
 encode-base64url bytes = string-take-while (_ /= '=') (base64-url-encode bytes)
 
-decode-base64: String -> Option Bytes
-decode-base64 = canonical base64-raw-standard-encoding encode-base64
-
+-- | Read part of a JWT, which has only one spelling.
 decode-base64url: String -> Option Bytes
-decode-base64url = canonical base64-raw-url-encoding encode-base64url
-
--- The decoder skips newlines and ignores unused bits, so accept only the
--- spelling that `encode` produces.
-canonical: Base64Encoding -> (Bytes -> String) -> String -> Option Bytes
-canonical encoding encode text = do
-  bytes <-? result-to-option (base64-decode-bytes encoding (string-to-bytes text))
-  _ <-? ensure (encode bytes == text)
+decode-base64url text = do
+  bytes <-? result-to-option (base64-decode-bytes base64-raw-url-encoding (string-to-bytes text))
+  _ <-? ensure (encode-base64url bytes == text)
   Some bytes

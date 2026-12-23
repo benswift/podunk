@@ -251,8 +251,11 @@ SQLITE_INCLUDE and SQLITE_ARCHIVE for a local unpacked development package.
   as 1e0. `text/json` holds a fraction as F64.
 - `parse-uint` in base 10 accepts digits only. It rejects signs, underscores,
   spaces and empty text, and allows leading zeros.
-- The Base64 decoders skip newlines and ignore unused bits. src/strings.cinch
-  encodes the result again and compares it.
+- `string-contains` and the other searches in `text/scan` take the needle
+  first. The searches in `data/bytes/view` take it second. The compiler cannot
+  catch a swap.
+- The Base64 decoders skip newlines and ignore unused bits. JWT parts need one
+  exact spelling, so src/strings.cinch encodes the result again and compares.
 - `text/time/iso` caps fractions at nine digits and accepts extra offset
   forms. src/formats.cinch checks the zone and the fraction itself.
 - `text/uri` parses relative references too, so check for a scheme.

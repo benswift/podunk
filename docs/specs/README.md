@@ -14,6 +14,10 @@ NSID valid line 4 has a 283-character authority. The specification caps it at 25
 
 The data-model-valid and data-model-invalid arrays exercise JSON input validation through Text.Json and the conversion to `Value` in src/model.cinch. The top level must be a map, so a bare link or bytes object is rejected. These cases cover numeric forms, nested lists, typed objects, links, binary fields and blobs. Duplicate keys and extreme number spellings need direct string tests because a Python JSON round trip can alter them.
 
+The data model makes `=` padding in `$bytes` optional and does not say how strict a decoder should be. src/strings.cinch accepts nonzero spare bits at the end, because the valid Lexicon record fixture holds `123`. It rejects line breaks, as [RFC 4648](https://www.rfc-editor.org/rfc/rfc4648#section-3.3) requires, although the published @atproto/lex-json skips whitespace. tools/test_content.py checks each spelling.
+
+A blob reference must link to a raw CID. The same Lexicon fixture links one to a DAG-CBOR CID, so src/lexicon.cinch checks only that the text could be a CID. The conversion to `Value` applies the stricter rule to every record before a write.
+
 For data-model-fixtures.json the harness encodes each JSON document, compares the decoded bytes against cbor_base64 and compares its derived CID. Generated comparisons also call the published @atproto/lex-cbor 0.1.13 encode and cidForLex functions with permuted object keys. These are separate from the official case counts.
 
 [MST](https://atproto.com/specs/repository) utility cases use mst/common_prefix.json, key_heights.json and example_keys.txt. The second character of each generated example is the expected height, as in [Indigo](https://github.com/bluesky-social/indigo/blob/1d18feb3822471dc3d2185a29e79d88bc8d4ae92/atproto/repo/mst/util_interop_test.go). Base64 transports arbitrary byte prefixes, including NUL. These inputs do not test tree construction.
