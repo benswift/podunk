@@ -1,15 +1,15 @@
+-- Importing a repository that another server signed.
+import assemble
 import blobs
 import check
 import clock
 import content
 import data/bytes
-import data/list
 import data/option
 import data/result
-import initial
-import repository
+import identity
+import repository (verify-repo)
 import repository as repo
-import signatures (PublicKey, local-public)
 import storage
 import syntax
 
@@ -22,20 +22,23 @@ data ImportError
   | ClockBehind
   | MissingBlob
 
--- | Re-sign a verified archive with this account's key as its first head.
-import-archive: Did -> PublicKey -> Cid -> Bytes -> [IO] Result ImportError Unit
-import-archive owner key expected archive = do
-  _ <-? expect (bytes-len archive <= 4194304) BadArchive
-  source <-? option-to-result BadArchive (verify-repo owner key archive)
+-- | The largest archive that storage accepts.
+max-archive-bytes: Nat
+max-archive-bytes = 4194304
+
+-- | Verify an archive against the identity that signed it, then sign its
+-- records again with this account's key as the first head.
+import-archive: Identity -> Cid -> Bytes -> [IO] Result ImportError Unit
+import-archive signer expected archive = do
+  _ <-? expect (bytes-len archive <= max-archive-bytes) BadArchive
+  source <-? option-to-result BadArchive (verify-repo signer archive)
   _ <-? expect (repo/head-cid source == expected) BadArchive
   rev <-? option-to-result ImportFailed revision-now
   _ <-? expect (rev > repo/rev source) ClockBehind
-  stored <- blobs-valid (concat-map (\item -> blobs-in item.value) (repo/records source))
+  stored <- blobs-valid (linked-blobs source)
   _ <-? expect stored MissingBlob
-  let records = map (\item -> (item.path, item.value)) (repo/records source)
-  built <-? option-to-result ImportFailed (local-repo owner rev records)
-  local-key <-? option-to-result ImportFailed (local-public built.public)
-  target <-? option-to-result ImportFailed (verify-repo owner local-key built.archive)
+  built <-? option-to-result ImportFailed (local-repo signer.did rev (repo/contents source))
+  target <-? option-to-result ImportFailed (verify-repo (Identity { ..signer, key = built.public }) built.archive)
   -- The same record tree proves that every path and record CID survived.
   _ <-? expect (repo/data-root target == repo/data-root source) ImportFailed
   result <- create-head built.archive

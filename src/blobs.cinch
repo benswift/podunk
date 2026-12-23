@@ -1,6 +1,8 @@
-import config (read-file)
+-- Images, stored in the account directory under their CIDs.
 import buffer (try-slice)
+import category/functor ((<$>))
 import check
+import config (read-file)
 import content
 import data/bytes
 import data/list
@@ -12,17 +14,28 @@ import data/string
 import effect/fs (fs-write, fs-rename)
 import effect/random (random-hex)
 import model
+import relation/eq
+import repository (VerifiedRepo)
+import repository as repo
 
-export Blob (..), blobs-in, blob-value, upload, retrieve, blobs-valid
+export Blob (..), blobs-in, linked-blobs, blob-value
+export UploadError (..), upload, retrieve, blobs-valid
 
 -- | A reference from a record to a stored image.
 data Blob = { cid: Cid, mime: String, size: I64 }
 
+data UploadError
+  | UnsupportedImage
+  | StorageFailed
+
+max-image-bytes: Nat
+max-image-bytes = 1000000
+
 has-prefix: Bytes -> Bytes -> Bool
-has-prefix body magic = maybe False (bytes-content-eq magic) (try-slice body 0 (bytes-len magic))
+has-prefix body magic = try-slice body 0 (bytes-len magic) == Some magic
 
 media-type: Bytes -> Option String
-media-type body = map-option (\(_, mime) -> mime) (find (\(magic, _) -> has-prefix body magic) [
+media-type body = (\(_, mime) -> mime) <$> (find (\(magic, _) -> has-prefix body magic) [
   (bytes-from-list [137, 80, 78, 71, 13, 10, 26, 10], "image/png"),
   (bytes-from-list [255, 216, 255], "image/jpeg"),
   (string-to-bytes "GIF89a", "image/gif"),
@@ -39,17 +52,17 @@ blob-value blob = Fields [
   ("size", Integer blob.size)]
 
 -- | Store an image under its CID. The rename publishes it whole.
-upload: String -> Bytes -> [IO] Option Blob
+upload: String -> Bytes -> [IO] Result UploadError Blob
 upload declared body = do
-  _ <-? ensure (bytes-len body <= 1000000)
-  mime <-? media-type body
-  _ <-? ensure (declared == mime || declared == "application/octet-stream")
+  _ <-? expect (bytes-len body <= max-image-bytes) UnsupportedImage
+  mime <-? option-to-result UnsupportedImage (media-type body)
+  _ <-? expect (declared == mime || declared == "application/octet-stream") UnsupportedImage
   let cid = identify Raw body
   nonce <- random-hex 16
   let pending = path-from-string (string-concat "blobs/.pending-" nonce)
-  _ <-? result-to-option (fs-write pending body)
-  _ <-? result-to-option (fs-rename pending (path-from-string (filename cid)))
-  Some (Blob { cid, mime, size = bytes-len-i64 body })
+  _ <-? map-err (\_ -> StorageFailed) (fs-write pending body)
+  _ <-? map-err (\_ -> StorageFailed) (fs-rename pending (path-from-string (filename cid)))
+  Ok (Blob { cid, mime, size = bytes-len-i64 body })
 
 as-blob: Value -> Option Blob
 as-blob value = case (member "$type" value, member "ref" value, member "mimeType" value, member "size" value) of
@@ -73,10 +86,14 @@ read-blob cid = do
   _ <-? ensure (identify Raw body == cid)
   Some (mime, body)
 
--- | The stored bytes of an image that one of the records links to.
-retrieve: List Value -> Cid -> [IO] Option (String, Bytes)
-retrieve records cid = do
-  _ <-? ensure (any (\blob -> blob.cid == cid) (concat-map blobs-in records))
+-- | Every blob in a repository, once for each reference to it.
+linked-blobs: VerifiedRepo -> List Blob
+linked-blobs source = concat-map (\item -> blobs-in item.value) (repo/records source)
+
+-- | The type and bytes of an image that a record links to.
+retrieve: VerifiedRepo -> Cid -> [IO] Option (String, Bytes)
+retrieve source cid = do
+  _ <-? ensure (any (\blob -> blob.cid == cid) (linked-blobs source))
   read-blob cid
 
 blob-valid: Blob -> [IO] Bool

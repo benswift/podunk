@@ -1,3 +1,4 @@
+-- Read queries that are forwarded to an AppView with a service token.
 import check
 import clock
 import config
@@ -11,6 +12,7 @@ import effect/random (random-hex)
 import json (object)
 import jwt
 import loopback (loopback-get)
+import signatures (signature-bytes)
 import signer (sign-local)
 import strings (strip-prefix)
 import syntax
@@ -44,7 +46,7 @@ service-token owner audience method = do
         ("exp", JNum (nat-to-int (now + 60)))]
   let input = signing-input header claims
   signed <-? sign-local (string-to-bytes input)
-  Some (attach input signed.sig)
+  Some (attach input (signature-bytes signed.sig))
 
 -- | Forward a query to the configured AppView with a fresh service token.
 view-query: Did -> String -> String -> [IO] Option HttpWireResponse

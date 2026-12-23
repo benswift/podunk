@@ -1,19 +1,19 @@
+-- The accept loop, which serves one event subscriber between requests.
 import data/bytes
 import data/bytes/build (bytes-concat)
 import data/list
 import data/machine
+import data/nat
 import data/option
 import data/result
 import data/string
-import data/nat
 import effect/http/server
 import effect/net
 import event
+import identity (Identity)
 import loopback (monotonic-deadline)
 import origin (trusted-host, browser-request)
 import replay
-import signatures (PublicKey)
-import syntax
 import text/http
 import wire
 
@@ -103,52 +103,43 @@ serve-pending listener hdl = case accept listener Poll of
 -- | Send every event after `last`, answering other requests in between.
 -- Returns when the subscriber has gone.
 #[diverges]
-follow: Listener -> HttpHandler -> Socket -> Did -> PublicKey -> Nat -> [IO] Peer
-follow listener hdl sock owner key last = do
+follow: Listener -> HttpHandler -> Identity -> Socket -> Nat -> [IO] Peer
+follow listener hdl identity sock last = do
   accepting <- serve-pending listener hdl
-  if accepting then advance listener hdl sock owner key last else finish sock
-
-#[diverges]
-advance: Listener -> HttpHandler -> Socket -> Did -> PublicKey -> Nat -> [IO] Peer
-advance listener hdl sock owner key last = case latest of
-  None -> Gone
-  Some high | last > high -> do
-    _ <- send-event sock (notice-frame FutureCursor)
-    finish sock
-  Some high | last == high -> proceed listener hdl sock owner key last (poll-control sock)
-  Some _ -> case earliest of
+  if not accepting then finish sock else case next-event identity last of
     None -> Gone
-    Some 0 -> Gone
-    Some first | last + 1 < first -> proceed listener hdl sock owner key (first - 1) (send-event sock (notice-frame OutdatedCursor))
-    Some first -> case replay-frame owner key first (last + 1) of
-      Some payload -> proceed listener hdl sock owner key (last + 1) (send-event sock payload)
-      None -> Gone
+    Some Future -> do
+      _ <- send-event sock (notice-frame FutureCursor)
+      finish sock
+    Some CaughtUp -> proceed listener hdl identity sock last (poll-control sock)
+    Some (Pruned gone) -> proceed listener hdl identity sock gone (send-event sock (notice-frame OutdatedCursor))
+    Some (Event payload) -> proceed listener hdl identity sock (last + 1) (send-event sock payload)
 
 #[diverges]
-proceed: Listener -> HttpHandler -> Socket -> Did -> PublicKey -> Nat -> Peer -> [IO] Peer
-proceed listener hdl sock owner key last peer = case peer of
-  Connected -> follow listener hdl sock owner key last
+proceed: Listener -> HttpHandler -> Identity -> Socket -> Nat -> Peer -> [IO] Peer
+proceed listener hdl identity sock last peer = case peer of
+  Connected -> follow listener hdl identity sock last
   Gone -> Gone
 
-stream-events: Listener -> HttpHandler -> Socket -> Did -> PublicKey -> Subscription -> [IO] Option Peer
-stream-events listener hdl sock owner key subscription = do
+stream-events: Listener -> HttpHandler -> Identity -> Socket -> Subscription -> [IO] Option Peer
+stream-events listener hdl identity sock subscription = do
   high <-? latest
   _ <-? result-to-option (net-write sock subscription.handshake)
   _ <-? result-to-option (net-set-read-timeout sock 50)
   let last = case subscription.start of
         Live -> high
         After seq -> seq
-  Some (follow listener hdl sock owner key last)
+  Some (follow listener hdl identity sock last)
 
 -- | Serve requests and at most one event subscriber on a single thread.
 #[diverges]
-serve-local: Listener -> HttpHandler -> Did -> PublicKey -> [IO] Int
-serve-local listener hdl owner key = case accept listener Block of
+serve-local: Listener -> HttpHandler -> Identity -> [IO] Int
+serve-local listener hdl identity = case accept listener Block of
   Client sock -> do
     _ <- (do
       subscription <-? request-once sock hdl Free
-      stream-events listener hdl sock owner key subscription)
+      stream-events listener hdl identity sock subscription)
     _ <- ignore (net-close sock)
-    serve-local listener hdl owner key
+    serve-local listener hdl identity
   Idle -> 1
   AcceptFailed -> 1

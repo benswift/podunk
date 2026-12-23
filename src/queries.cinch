@@ -1,6 +1,6 @@
+-- Read-only XRPC queries over one verified repository.
 import blobs (retrieve)
-import blockset
-import car (read-car, write-blocks)
+import car (write-blocks)
 import check
 import config (local-handle)
 import content
@@ -15,20 +15,14 @@ import json (object)
 import listing
 import path
 import reply
-import repository
+import repository (VerifiedRepo)
 import repository as repo
-import signatures (PublicKey)
 import syntax
 import text/http
 import text/url (url-values-get-all)
 
 export repository-query, blob-query, status-query
 export Lookup, parse-lookup, identity-query
-
--- Read-only XRPC queries over one verified repository.
-
-find-path: String -> HttpWireResponse -> String -> Result HttpWireResponse RepoPath
-find-path collection otherwise key = option-to-result otherwise (parse-path (string-concat-all [collection, "/", key]))
 
 expect-repo: VerifiedRepo -> String -> Result HttpWireResponse Unit
 expect-repo source actor = expect (actor == render-did (repo/owner source)) (invalid "Unknown repository")
@@ -40,7 +34,7 @@ get-record source request = do
   collection <-? require request "collection" message
   key <-? require request "rkey" message
   _ <-? expect-repo source actor
-  path <-? find-path collection (invalid "Invalid collection or record key") key
+  path <-? option-to-result (invalid "Invalid collection or record key") (repo-path collection key)
   let missing = problem 400 "RecordNotFound" "No matching record"
   item <-? option-to-result missing (repo/lookup-record path source)
   _ <-? expect (maybe True (_ == render-cid item.cid) (req-query-param request "cid")) missing
@@ -64,32 +58,31 @@ get-records source request = do
   Ok (reply 200 (list-records source collection limit order (req-query-param request "cursor")))
 
 -- | Collect the requested blocks once each, in request order.
-collect: BlockSet -> List Cid -> List Bytes -> Result HttpWireResponse (List Block)
-collect blocks seen names = case names of
+collect: VerifiedRepo -> List Cid -> List Bytes -> Result HttpWireResponse (List Block)
+collect source seen names = case names of
   [] -> Ok []
   raw : rest -> do
     text <-? option-to-result (invalid "Invalid CID encoding") (string-from-bytes raw)
     cid <-? option-to-result (invalid "Invalid CID") (parse-cid text)
-    if elem cid seen then collect blocks seen rest else do
-      (block, others) <-? option-to-result (problem 400 "BlockNotFound" "Unknown block") (take-block cid blocks)
-      found <-? collect others (cid : seen) rest
+    if elem cid seen then collect source seen rest else do
+      block <-? option-to-result (problem 400 "BlockNotFound" "Unknown block") (repo/lookup-block cid source)
+      found <-? collect source (cid : seen) rest
       Ok (block : found)
 
-get-blocks: Bytes -> HttpWireRequest -> Result HttpWireResponse HttpWireResponse
-get-blocks archive request = do
+get-blocks: VerifiedRepo -> HttpWireRequest -> Result HttpWireResponse HttpWireResponse
+get-blocks source request = do
   params <-? map-err (\_ -> invalid "Invalid query") (req-query request)
   let names = url-values-get-all (string-to-bytes "cids") params
   _ <-? expect (not (is-empty names)) (invalid "Expected cids")
-  (_, blocks) <-? option-to-result (problem 500 "InternalServerError" "Cannot read repository") (read-car archive)
-  found <-? collect (block-set blocks) [] names
+  found <-? collect source [] names
   Ok (car (write-blocks found))
 
-get-proof: VerifiedRepo -> Bytes -> HttpWireRequest -> Result HttpWireResponse HttpWireResponse
-get-proof source archive request = do
+get-proof: VerifiedRepo -> HttpWireRequest -> Result HttpWireResponse HttpWireResponse
+get-proof source request = do
   collection <-? require request "collection" "Expected collection and rkey"
   key <-? require request "rkey" "Expected collection and rkey"
-  path <-? find-path collection (invalid "Invalid record path") key
-  bytes <-? option-to-result (problem 500 "InternalServerError" "Cannot build proof") (record-proof source archive [path])
+  path <-? option-to-result (invalid "Invalid record path") (repo-path collection key)
+  bytes <-? option-to-result (problem 500 "InternalServerError" "Cannot build proof") (repo/record-proof source [path])
   Ok (car bytes)
 
 expect-did: VerifiedRepo -> HttpWireRequest -> Result HttpWireResponse Unit
@@ -113,17 +106,17 @@ sync-query source request response = do
   response
 
 -- | Answer a query from the repository alone.
-repository-query: VerifiedRepo -> Bytes -> HttpWireRequest -> HttpWireResponse
-repository-query source archive request = settle (case req-path request of
+repository-query: VerifiedRepo -> HttpWireRequest -> HttpWireResponse
+repository-query source request = settle (case req-path request of
   "/xrpc/com.atproto.repo.getRecord" -> get-record source request
   "/xrpc/com.atproto.repo.listRecords" -> get-records source request
-  "/xrpc/com.atproto.sync.getBlocks" -> sync-query source request (get-blocks archive request)
-  "/xrpc/com.atproto.sync.getRecord" -> sync-query source request (get-proof source archive request)
+  "/xrpc/com.atproto.sync.getBlocks" -> sync-query source request (get-blocks source request)
+  "/xrpc/com.atproto.sync.getRecord" -> sync-query source request (get-proof source request)
   "/xrpc/com.atproto.sync.getLatestCommit" -> sync-query source request (Ok (reply 200 (commit-json source)))
   "/xrpc/com.atproto.sync.listBlobs" -> sync-query source request (get-blobs source request)
   "/xrpc/com.atproto.sync.getRepo" -> sync-query source request (do
     _ <-? whole-only request "Incremental sync unavailable"
-    Ok (car archive))
+    Ok (car (repo/archive source)))
   _ -> Err (invalid "Unknown method"))
 
 blob-query: VerifiedRepo -> HttpWireRequest -> [IO] HttpWireResponse
@@ -133,7 +126,7 @@ blob-query source request = settle (do
   _ <-? expect (actor == render-did (repo/owner source)) not-found
   let missing = problem 400 "BlobNotFound" "No linked blob"
   cid <-? option-to-result missing (parse-cid text)
-  found <- retrieve (map (\item -> item.value) (repo/records source)) cid
+  found <- retrieve source cid
   (mime, body) <-? option-to-result missing found
   Ok (resp-with-header (http-response-bytes 200 mime body) "X-Content-Type-Options" "nosniff"))
 
@@ -154,12 +147,11 @@ parse-lookup route = case route of
   "/xrpc/com.atproto.repo.describeRepo" -> Some DescribeRepo
   _ -> None
 
-identity-query: Lookup -> VerifiedRepo -> PublicKey -> HttpWireRequest -> [IO] HttpWireResponse
-identity-query lookup source key request = settle (do
-  let owner = repo/owner source
-  let did = render-did owner
+identity-query: Lookup -> Identity -> VerifiedRepo -> HttpWireRequest -> [IO] HttpWireResponse
+identity-query lookup identity source request = settle (do
+  let did = render-did identity.did
   name <-? option-to-result (invalid "No configured handle") local-handle
-  doc <-? option-to-result (invalid "Local DID and handle do not match") (web-document owner name key)
+  doc <-? option-to-result (invalid "Local DID and handle do not match") (web-document identity name)
   let asks = \param expected -> req-query-param request param == Some expected
   case lookup of
     HandleDid -> Ok (http-response-bytes 200 "text/plain" (string-to-bytes did))
@@ -171,7 +163,7 @@ identity-query lookup source key request = settle (do
       if asks "did" did then Ok (reply 200 (object [("didDoc", doc)]))
       else Err (problem 400 "DidNotFound" "Unknown DID")
     DescribeRepo ->
-      if asks "repo" did || asks "repo" (render-handle name) then Ok (reply 200 (repo-description source name doc))
+      if asks "repo" did || asks "repo" (render-handle name) then Ok (reply 200 (describe-repo source name doc))
       else Err (invalid "Unknown repository"))
 
 status-query: Did -> List (String, Json) -> HttpWireRequest -> HttpWireResponse

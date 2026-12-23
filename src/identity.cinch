@@ -1,27 +1,34 @@
+-- An account's identity and its did:web document.
 import data/json
-import data/list
 import data/option
 import data/string
 import json (object, array, strings)
-import listing (collections)
-import repository
-import repository as repo
 import signatures
 import syntax
 
-export web-document, repo-description
+export Identity (..), parse-identity, web-document
+
+-- | A DID and the signing key its repository must verify against.
+data Identity = { did: Did, key: PublicKey }
+
+-- | A DID with its signing key as a `did:key`.
+parse-identity: String -> String -> Option Identity
+parse-identity owner did-key = do
+  did <-? parse-did owner
+  key <-? parse-did-key did-key
+  Some (Identity { did, key })
 
 -- | The DID document for a did:web identifier that matches the handle.
-web-document: Did -> Handle -> PublicKey -> Option Json
-web-document owner name key =
+web-document: Identity -> Handle -> Option Json
+web-document identity name =
   let
-    did = render-did owner
+    did = render-did identity.did
     host = render-handle name
     method = object [
       ("id", JStr (string-concat did "#atproto")),
       ("type", JStr "Multikey"),
       ("controller", JStr did),
-      ("publicKeyMultibase", JStr (render-multikey key))]
+      ("publicKeyMultibase", JStr (render-multikey identity.key))]
     service = object [
       ("id", JStr "#atproto_pds"),
       ("type", JStr "AtprotoPersonalDataServer"),
@@ -31,11 +38,3 @@ web-document owner name key =
     ("alsoKnownAs", strings [string-concat "at://" host]),
     ("verificationMethod", array [method]),
     ("service", array [service])])
-
-repo-description: VerifiedRepo -> Handle -> Json -> Json
-repo-description source name doc = object [
-  ("did", JStr (render-did (repo/owner source))),
-  ("handle", JStr (render-handle name)),
-  ("didDoc", doc),
-  ("collections", strings (collections source)),
-  ("handleIsCorrect", JBool True)]

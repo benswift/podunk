@@ -1,16 +1,16 @@
+-- Signing keys. OpenSSL owns the private key and only the public key and
+-- signature cross back into Cinch.
 import buffer (hold, slice)
 import data/bytes
 import data/machine
 import data/option
+import data/string
+import signatures
 
-export Algorithm (..), Signed (..), sign-once, sign-local
+export Signed (..), sign-once, sign-local, local-public
 
--- | A compressed public key and the compact signature it verifies.
-data Signed = { public: Bytes, sig: Bytes }
-
-data Algorithm
-  | ES256
-  | ES256K
+-- | A signature and the public key that verifies it.
+data Signed = { public: PublicKey, sig: Signature }
 
 foreign import ccall "pds_ephemeral_key" ephemeral-key: I64 -> [IO] I64
 foreign import ccall "pds_local_key" local-key: [IO] I64
@@ -30,28 +30,38 @@ address: forall (r: Region). Ref r Lease -> I64
 address lease = case lease of
   Lease key -> copyOut key
 
-sign: forall (r: Region). Ref r Lease -> Bytes -> [IO] Option Signed
-sign lease message = do
+-- The shim writes a 33-byte compressed point, then a 64-byte signature.
+sign: forall (r: Region). Curve -> Ref r Lease -> Bytes -> [IO] Option Signed
+sign curve lease message = do
   let output = bytes-new 97
   status <- hold message (hold output (sign-raw (address lease)
     (bytes-data message) (bytes-len-i64 message)
     (bytes-data output) (bytes-len-i64 output)))
-  if status == 1 then Some (Signed { public = slice output 0 33, sig = slice output 33 64 }) else None
+  if status == 1
+    then Some (Signed { public = public-key curve (slice output 0 33), sig = compact-signature (slice output 33 64) })
+    else None
 
 -- | Take ownership of a key returned by C. Null means it could not be loaded.
-sign-and-release: I64 -> Bytes -> [IO] Option Signed
-sign-and-release key message = if key == 0 then None else do
+sign-and-release: Curve -> I64 -> Bytes -> [IO] Option Signed
+sign-and-release curve key message = if key == 0 then None else do
   using lease <- Lease key with release
-  sign (borrow lease) message
+  sign curve (borrow lease) message
 
 -- | Sign with a fresh key and discard it.
-sign-once: Algorithm -> Bytes -> [IO] Option Signed
-sign-once algorithm message = do
-  key <- ephemeral-key (case algorithm of ES256 -> 1; ES256K -> 2)
-  sign-and-release key message
+sign-once: Curve -> Bytes -> [IO] Option Signed
+sign-once curve message = do
+  key <- ephemeral-key (curve-code curve)
+  sign-and-release curve key message
 
--- | Sign with the account's own key.
+-- | Sign with the account's own key, which is always P-256.
 sign-local: Bytes -> [IO] Option Signed
 sign-local message = do
   key <- local-key
-  sign-and-release key message
+  sign-and-release P256 key message
+
+-- | The account's public key, learnt by signing a fixed message that no
+-- protocol uses.
+local-public: [IO] Option PublicKey
+local-public = do
+  signed <-? sign-local (string-to-bytes "cinch-pds/offline-recovery-v1")
+  Some signed.public

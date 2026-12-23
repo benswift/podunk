@@ -1,0 +1,42 @@
+-- Base58 with the Bitcoin alphabet, as used by `did:key` and multikeys.
+import buffer (try-slice)
+import check
+import data/bytes
+import data/list
+import data/nat
+import data/option
+import data/string
+import numbers
+import relation/eq
+
+export encode-base58, decode-base58
+
+alphabet: List Char
+alphabet = unpack "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+-- Two digits for each byte are always enough, which bounds the recursion.
+digits: Nat -> Nat -> List Char -> List Char
+digits fuel n acc =
+  if n == 0 || fuel == 0 then acc
+  else digits (fuel - 1) (nat-div n 58) (append-list (take 1 (drop (nat-rem n 58) alphabet)) acc)
+
+from-digits: List Char -> Nat -> Option Nat
+from-digits chars acc = case chars of
+  [] -> Some acc
+  c : rest -> do
+    digit <-? elem-index c alphabet
+    from-digits rest (acc * 58 + digit)
+
+-- | Encode bytes that do not start with a zero.
+encode-base58: Bytes -> String
+encode-base58 bytes = pack (digits (2 * bytes-len bytes) (from-big-endian bytes) [])
+
+-- | Decode exactly `size` bytes. Every payload here starts with a multicodec
+-- or a compressed point, so a leading zero is an error.
+decode-base58: Nat -> String -> Option Bytes
+decode-base58 size text = do
+  n <-? from-digits (unpack text) 0
+  let bytes = big-endian size n
+  first <-? try-slice bytes 0 1
+  _ <-? ensure (from-big-endian first /= 0 && encode-base58 bytes == text)
+  Some bytes

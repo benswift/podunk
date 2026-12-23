@@ -1,7 +1,8 @@
-import config (read-file)
+-- The stored head: one signed archive with its ML-DSA attestation.
 import attestation
 import buffer
 import check
+import config (read-file)
 import data/bytes
 import data/bytes/build (bytes-concat)
 import data/machine
@@ -9,9 +10,9 @@ import data/nat
 import data/option
 import data/string
 
+export authorised
 export Snapshot (..), load-snapshot, load-packed, open-snapshot
 export SaveResult (..), create-head, replace-head, clear-restored-grants
-export authorised
 
 -- | A stored head: the signed CAR and its detached ML-DSA signature.
 -- `packed` holds the exact stored bytes, which guard the next write.
@@ -23,9 +24,9 @@ data SaveResult
   | SaveFailed
   deriving (Eq)
 
+foreign import ccall "pds_authorised" authorised-raw: I64 -> I64 -> [IO] I64
 foreign import ccall "pds_store" store-raw: I64 -> I64 -> I64 -> I64 -> [IO] I64
 foreign import ccall "pds_read" read-raw: I64 -> I64 -> [IO] I64
-foreign import ccall "pds_authorised" authorised-raw: I64 -> I64 -> [IO] I64
 foreign import ccall "pds_clear_grants" clear-grants-raw: I64 -> I64 -> [IO] I64
 
 -- | Whether an Authorization header carries the operator token.

@@ -19,6 +19,7 @@ import effect/http/server
 import effect/net
 import effect/process
 import formats (parse-datetime)
+import identity
 import json (object, field, text-field, parse)
 import migration
 import model
@@ -27,10 +28,9 @@ import origin (trusted-host)
 import queries
 import recovery
 import reply
-import repository
+import repository (VerifiedRepo, verify-repo)
 import repository as repo
 import session
-import signatures (PublicKey, parse-did-key)
 import storage (authorised)
 import stream (serve-local, http-limits)
 import strings (strip-prefix)
@@ -44,14 +44,14 @@ data Transport
   | Hybrid
   deriving (Eq)
 
-data Account = { owner: Did, key: PublicKey, transport: Transport }
+data Account = { identity: Identity, transport: Transport }
 
 -- | What this process serves.
 data Site
   -- | No repository, for the unauthenticated probes.
   | Bare
   -- | One read-only archive from a file.
-  | Fixture VerifiedRepo Bytes
+  | Fixture VerifiedRepo
   -- | The writable account in the working directory.
   | Local Account
 
@@ -141,7 +141,7 @@ expect-oauth: Server -> Account -> Procedure -> HttpWireRequest -> [IO] Result H
 expect-oauth server account procedure request = case account.transport of
   Hybrid -> Err (problem 401 "InvalidToken" "Loopback OAuth only")
   Plain -> do
-    collection <-? write-proof server.origin account.owner request
+    collection <-? write-proof server.origin account.identity.did request
     expect (within-grant collection procedure (req-body request)) (problem 403 "insufficient_scope" "Only post creation is allowed")
 
 expect-session: HttpWireRequest -> [IO] Result HttpWireResponse Unit
@@ -149,6 +149,11 @@ expect-session request = do
   let token = authorization request
   allowed <- (if authorised token then True else access-ok token)
   expect allowed (problem 401 "AuthenticationRequired" "Expected access token")
+
+upload-problem: UploadError -> HttpWireResponse
+upload-problem error = case error of
+  UnsupportedImage -> invalid "Expected a supported image up to 1000000 bytes"
+  StorageFailed -> internal "Cannot store image"
 
 write-problem: WriteError -> HttpWireResponse
 write-problem error = case error of
@@ -161,11 +166,11 @@ run-procedure head account procedure request = case procedure of
   UploadBlob -> do
     mime <-? option-to-result (invalid "Expected media type") (req-header request "Content-Type")
     stored <- upload mime (req-body request)
-    blob <-? option-to-result (invalid "Expected a supported image up to 1000000 bytes") stored
+    blob <-? map-err upload-problem stored
     Ok (reply 200 (object [("blob", to-json (blob-value blob))]))
   WriteRecords action -> do
     _ <-? expect (json-input request) (invalid "Expected JSON")
-    result <- write-request action (req-body request) head account.key
+    result <- write-request account.identity head action (req-body request)
     written <-? map-err write-problem result
     Ok (reply 200 written)
 
@@ -185,29 +190,29 @@ view-response owner method request = settle (do
 
 -- | Requests against the stored repository, which is verified first.
 repository-request: Server -> Account -> HttpWireRequest -> [IO] HttpWireResponse
-repository-request server account request = case current account.owner account.key of
+repository-request server account request = case current account.identity of
   None -> internal "Cannot verify stored repository"
   Some head -> case (req-method request, req-path request) of
     ("POST", _) -> procedure-response server head account request
-    ("GET", "/xrpc/com.atproto.sync.getRepoStatus") -> status-query account.owner [("active", JBool True)] request
+    ("GET", "/xrpc/com.atproto.sync.getRepoStatus") -> status-query account.identity.did [("active", JBool True)] request
     ("GET", "/xrpc/com.atproto.sync.getBlob") -> blob-query head.repo request
     ("GET", "/local/archive.mldsa65") -> http-response-bytes 200 "application/octet-stream" head.snapshot.attestation
     (method, route) -> case (method, parse-lookup route, view-method route) of
-      ("GET", Some lookup, _) -> identity-query lookup head.repo account.key request
-      (_, _, Some view) -> view-response account.owner view request
-      _ -> public-request server.service (repository-query head.repo head.snapshot.archive) request
+      ("GET", Some lookup, _) -> identity-query lookup account.identity head.repo request
+      (_, _, Some view) -> view-response account.identity.did view request
+      _ -> public-request server.service (repository-query head.repo) request
 
 active-request: Server -> Account -> HttpWireRequest -> [IO] HttpWireResponse
 active-request server account request = case (parse-route request, account.transport, parse-session request) of
-  (Some route, Plain, _) -> oauth-request server.origin account.owner route request
+  (Some route, Plain, _) -> oauth-request server.origin account.identity.did route request
   (Some _, Hybrid, _) -> invalid "Loopback OAuth only"
-  (None, _, Some action) -> session-response server.service account.owner action request
+  (None, _, Some action) -> session-response server.service account.identity.did action request
   (None, _, None) -> repository-request server account request
 
 deactivated-request: Server -> Account -> HttpWireRequest -> HttpWireResponse
 deactivated-request server account request = case (req-method request, req-path request) of
   ("GET", "/xrpc/com.atproto.sync.getRepoStatus") ->
-    status-query account.owner [("active", JBool False), ("status", JStr "deactivated")] request
+    status-query account.identity.did [("active", JBool False), ("status", JStr "deactivated")] request
   (_, "/xrpc/com.atproto.server.describeServer") ->
     public-request server.service (\_ -> unknown-method) request
   _ -> problem 400 "RepoDeactivated" "Account is deactivated"
@@ -234,7 +239,7 @@ change-status status request = settle (do
 account-request: Server -> Account -> HttpWireRequest -> [IO] HttpWireResponse
 account-request server account request = case (req-method request, req-path request) of
   ("POST", "/xrpc/com.atproto.server.deactivateAccount") -> change-status Deactivated request
-  ("POST", "/xrpc/com.atproto.server.activateAccount") -> case current account.owner account.key of
+  ("POST", "/xrpc/com.atproto.server.activateAccount") -> case current account.identity of
     None -> internal "Cannot verify stored repository"
     Some _ -> change-status Active request
   _ -> case account-status of
@@ -265,7 +270,7 @@ local-request server account request = do
 site-request: Server -> Site -> HttpWireRequest -> [IO] HttpWireResponse
 site-request server site request = case site of
   Bare -> public-request server.service (\_ -> unknown-method) request
-  Fixture source archive -> public-request server.service (repository-query source archive) request
+  Fixture source -> public-request server.service (repository-query source) request
   Local account -> local-request server account request
 
 -- The standard TLS accept loop sets no socket timeouts, so one silent
@@ -306,9 +311,9 @@ serve site listener address service =
           accept-tls tls listener hdl
       Plain -> do
         announce "http" address
-        serve-local listener hdl account.owner account.key
+        serve-local listener hdl account.identity
     Bare -> serve-reads listener address hdl
-    Fixture _ _ -> serve-reads listener address hdl
+    Fixture _ -> serve-reads listener address hdl
 
 serve-reads: Listener -> String -> HttpHandler -> [IO] Int
 serve-reads listener address hdl = do
@@ -361,8 +366,8 @@ run-local: Transport -> String -> U64 -> [IO] Result Int Int
 run-local transport did port = do
   owner <-? option-to-result 2 (parse-did did)
   ready <- startup owner Serve
-  key <-? option-to-result 4 ready
-  Ok (listen (Local (Account { owner, key, transport })) port)
+  identity <-? option-to-result 4 ready
+  Ok (listen (Local (Account { identity, transport })) port)
 
 run-upgrade: String -> [IO] Result Int Int
 run-upgrade did = do
@@ -379,20 +384,18 @@ run-recover did head pin = do
 
 run-import: String -> String -> String -> String -> [IO] Result Int Int
 run-import did did-key head file = do
-  owner <-? option-to-result 2 (parse-did did)
-  key <-? option-to-result 2 (parse-did-key did-key)
+  signer <-? option-to-result 2 (parse-identity did did-key)
   archive <-? map-err (\_ -> 3) (fs-read (path-from-string file))
   expected <-? option-to-result 4 (parse-cid head)
-  Ok (import-status (import-archive owner key expected archive))
+  Ok (import-status (import-archive signer expected archive))
 
 run-fixture: String -> String -> String -> [IO] Result Int Int
 run-fixture did did-key file = do
-  owner <-? option-to-result 2 (parse-did did)
-  key <-? option-to-result 2 (parse-did-key did-key)
+  identity <-? option-to-result 2 (parse-identity did did-key)
   archive <-? map-err (\_ -> 3) (fs-read (path-from-string file))
-  loaded <- verify-repo owner key archive
+  loaded <- verify-repo identity archive
   source <-? option-to-result 4 loaded
-  Ok (listen (Fixture source archive) 0)
+  Ok (listen (Fixture source) 0)
 
 parse-listen-port: String -> Result Int U64
 parse-listen-port text = map-err (\_ -> 2) (parse-uint text 10 16)

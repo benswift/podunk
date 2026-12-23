@@ -1,23 +1,43 @@
+-- The signed version 3 commit at the root of every repository.
+import cbor (encode)
 import content
 import data/bytes
 import data/list
+import data/option
 import data/string
 import model
+import signatures
 import syntax
 
-export unsigned-commit, signed-commit
+export Commit (..), signed-bytes, seal-commit, parse-commit
 
-members: Did -> Tid -> Cid -> List (String, Value)
-members owner rev root = [
-  ("did", Text (render-did owner)),
-  ("rev", Text (render-tid rev)),
-  ("data", Link root),
+-- | The commit fields covered by the signature. `root` is the record tree.
+data Commit = { owner: Did, rev: Tid, root: Cid }
+
+members: Commit -> List (String, Value)
+members commit = [
+  ("did", Text (render-did commit.owner)),
+  ("rev", Text (render-tid commit.rev)),
+  ("data", Link commit.root),
   ("prev", Null),
   ("version", Integer 3)]
 
--- | The version 3 commit fields covered by the signature.
-unsigned-commit: Did -> Tid -> Cid -> Value
-unsigned-commit owner rev root = Fields (members owner rev root)
+-- | The bytes a commit signature covers.
+signed-bytes: Commit -> Bytes
+signed-bytes commit = encode (Fields (members commit))
 
-signed-commit: Did -> Tid -> Cid -> Bytes -> Value
-signed-commit owner rev root sig = Fields (("sig", Binary sig) : members owner rev root)
+seal-commit: Commit -> Signature -> Block
+seal-commit commit sig = seal DagCbor (encode (Fields (("sig", Binary (signature-bytes sig)) : members commit)))
+
+-- | Read a decoded commit. Decoding gives canonical key order, so one
+-- pattern covers the shape.
+parse-commit: Value -> Option (Commit, Signature)
+parse-commit value = case value of
+  Fields [
+    ("did", Text did), ("rev", Text revision), ("sig", Binary bytes),
+    ("data", Link root), ("prev", Null), ("version", Integer 3)] -> do
+    owner <-? parse-did did
+    rev <-? parse-tid revision
+    sig <-? parse-signature bytes
+    Some (Commit { owner, rev, root }, sig)
+  _ -> None

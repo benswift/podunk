@@ -1,3 +1,4 @@
+-- The retained history, read back as event messages.
 import account
 import buffer
 import check
@@ -7,13 +8,12 @@ import data/nat
 import data/option
 import data/string
 import event
-import formats
+import formats (parse-datetime)
+import identity
 import repository
-import signatures (PublicKey)
 import storage
-import syntax
 
-export latest, earliest, replay-frame
+export latest, Next (..), next-event
 
 foreign import ccall "pds_event_kind" event-kind-raw: I64 -> [IO] I64
 foreign import ccall "pds_bound" bound-raw: I64 -> [IO] I64
@@ -24,17 +24,30 @@ data EventKind
   | CommitEvent
   | AccountEvent Status
 
+data Revision = { stamp: Stamp, repo: VerifiedRepo }
+
+-- | What follows the last sequence number a subscriber has seen.
+data Next
+  -- | The subscriber has seen everything.
+  | CaughtUp
+  -- | The subscriber claims a number that has not been issued.
+  | Future
+  -- | The subscriber missed rows that are gone, up to this number.
+  | Pruned Nat
+  | Event Bytes
+
 -- | The last retained sequence number.
 latest: [IO] Option Nat
 latest = do
   seq <- bound-raw 1
   checked-nat-from-i64 seq
 
--- | The first retained sequence number, or zero if there is none.
+-- | The first retained sequence number. Zero from the shim means there is none.
 earliest: [IO] Option Nat
 earliest = do
   seq <- bound-raw 0
-  checked-nat-from-i64 seq
+  first <-? checked-nat-from-i64 seq
+  if first == 0 then None else Some first
 
 event-kind: I64 -> [IO] Option EventKind
 event-kind seq = case event-kind-raw seq of
@@ -43,39 +56,47 @@ event-kind seq = case event-kind-raw seq of
   2 -> Some (AccountEvent Active)
   _ -> None
 
-data Revision = { time: Datetime, repo: VerifiedRepo, archive: Bytes }
-
 -- A row is a 24-byte timestamp followed by the packed snapshot.
-load-revision: Did -> PublicKey -> I64 -> [IO] Option Revision
-load-revision owner key seq = do
+load-revision: Identity -> I64 -> [IO] Option Revision
+load-revision identity seq = do
   size <- history-raw seq 0 0
   n <-? checked-nat-from-i64 size
   let raw = bytes-new n
   count <- hold raw (history-raw seq (bytes-data raw) size)
   _ <-? ensure (count == size)
-  stamp <-? try-slice raw 0 24
+  prefix <-? try-slice raw 0 24
   packed <-? if 24 < n then try-slice raw 24 (n - 24) else None
-  text <-? string-from-bytes stamp
+  text <-? string-from-bytes prefix
   time <-? parse-datetime text
   snapshot <-? open-snapshot packed
-  repo <-? verify-repo owner key snapshot.archive
-  Some (Revision { time, repo, archive = snapshot.archive })
+  repo <-? verify-repo identity snapshot.archive
+  Some (Revision { stamp = Stamp { seq, time }, repo })
 
--- | Rebuild the message for one sequence number. The first retained row has
--- no predecessor to compare with, so it becomes a sync event.
-replay-frame: Did -> PublicKey -> Nat -> Nat -> [IO] Option Bytes
-replay-frame owner key first position = do
+-- | None means that the history could not be read or verified.
+next-event: Identity -> Nat -> [IO] Option Next
+next-event identity last = do
+  high <-? latest
+  case () of
+    _ | last > high -> Some Future
+    _ | last == high -> Some CaughtUp
+    _ -> do
+      first <-? earliest
+      if last + 1 < first then Some (Pruned (first - 1)) else do
+        frame <-? replay-frame identity first (last + 1)
+        Some (Event frame)
+
+-- The first retained row has no predecessor to compare with, so it becomes
+-- a sync event. So does a commit too large for one message.
+replay-frame: Identity -> Nat -> Nat -> [IO] Option Bytes
+replay-frame identity first position = do
   _ <-? ensure (position > 0)
   seq <-? checked-nat-to-i64 position
-  after <-? load-revision owner key seq
+  after <-? load-revision identity seq
   kind <-? event-kind seq
   case kind of
-    AccountEvent status -> Some (account-frame seq after.time owner (status == Active))
+    AccountEvent status -> Some (account-frame after.stamp identity.did status)
     CommitEvent ->
-      if position == first then sync-frame seq after.time after.repo after.archive
-      else if position < first then None
+      if position == first then sync-frame after.stamp after.repo
       else do
-        before <-? load-revision owner key (wrapping-sub-i64 seq 1)
-        case commit-frame seq after.time before.repo after.repo after.archive of
-          Some frame -> Some frame
-          None -> sync-frame seq after.time after.repo after.archive
+        before <-? load-revision identity (wrapping-sub-i64 seq 1)
+        or-else (commit-frame after.stamp before.repo after.repo) (sync-frame after.stamp after.repo)

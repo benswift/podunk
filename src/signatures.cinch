@@ -1,29 +1,36 @@
+-- Public keys, their `did:key` spelling and ECDSA verification.
+import base58
 import buffer (hold, try-slice)
 import check
 import data/bytes
 import data/bytes/build (bytes-concat)
-import data/char
 import data/list
 import data/machine
-import data/nat
 import data/option
 import data/string
+import relation/eq
 import strings (strip-prefix)
 
-export PublicKey, local-public, parse-did-key, parse-public-key, render-multikey, matches-point
-export Signature, parse-signature, Verdict (..), verify
+export Curve (..), parse-algorithm, curve-code
+export Point, PublicKey, public-key, key-curve, key-point, parse-did-key, parse-public-key, render-multikey
+export Compact, Signature, compact-signature, parse-signature, signature-bytes
+export Verdict (..), verify
 
 data Curve
   | P256
   | K256
   deriving (Eq)
 
--- | A compressed point on a supported curve.
-data PublicKey = { curve: Curve, point: Bytes }
+-- | A compressed curve point.
+type Point = { bytes: Bytes | bytes-len bytes == 33 }
 
--- | A compact 64-byte ECDSA signature.
+data PublicKey = { curve: Curve, point: Point } deriving (Eq)
+
+-- | The two halves of an ECDSA signature, 32 bytes each.
+type Compact = { bytes: Bytes | bytes-len bytes == 64 }
+
 data Signature
-  | Signature Bytes
+  | Signature Compact
 
 data Verdict
   | Valid
@@ -31,59 +38,40 @@ data Verdict
   | VerifierFailed
   deriving (Eq)
 
--- | The key of a local account, which is always P-256.
-local-public: Bytes -> Option PublicKey
-local-public point = if bytes-len point == 33 then Some (PublicKey { curve = P256, point }) else None
+public-key: Curve -> Point -> PublicKey
+public-key curve point = PublicKey { curve, point }
+
+key-curve: PublicKey -> Curve
+key-curve key = key.curve
+
+key-point: PublicKey -> Bytes
+key-point key = key.point
+
+compact-signature: Compact -> Signature
+compact-signature bytes = Signature bytes
 
 parse-signature: Bytes -> Option Signature
 parse-signature bytes = if bytes-len bytes == 64 then Some (Signature bytes) else None
+
+signature-bytes: Signature -> Bytes
+signature-bytes (Signature bytes) = bytes
+
+-- | The JOSE name of the only algorithm used with each curve.
+parse-algorithm: String -> Option Curve
+parse-algorithm name = case name of
+  "ES256" -> Some P256
+  "ES256K" -> Some K256
+  _ -> None
 
 multicodec: Curve -> Bytes
 multicodec curve = case curve of
   P256 -> bytes-from-list [128, 36]
   K256 -> bytes-from-list [231, 1]
 
-alphabet: List Char
-alphabet = unpack "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
-
-decode-number: List Char -> Nat -> Option Nat
-decode-number chars acc = case chars of
-  [] -> Some acc
-  c : rest -> do
-    digit <-? elem-index c alphabet
-    decode-number rest (acc * 58 + digit)
-
-encode-number: Nat -> Nat -> List Char -> List Char
-encode-number fuel n acc =
-  if n == 0 || fuel == 0 then acc
-  else encode-number (fuel - 1) (nat-div n 58) (append-list (take 1 (drop (nat-rem n 58) alphabet)) acc)
-
-to-number: Bytes -> Nat -> Nat -> Nat
-to-number bytes pos acc =
-  if pos < bytes-len bytes then to-number bytes (pos + 1) (acc * 256 + bytes-get bytes pos) else acc
-
-octet: Nat -> InRange 0 255 Nat
-octet n = nat-rem n 256
-
-octets: Nat -> Nat -> List (InRange 0 255 Nat) -> List (InRange 0 255 Nat)
-octets width n rest =
-  if width == 0 then rest else octets (width - 1) (nat-div n 256) (Cons (octet n) rest)
-
--- | Decode Base58 to exactly `size` bytes. The payloads here never start
--- with a zero byte, so a leading `1` is an error.
-decode-base58: Nat -> String -> Option Bytes
-decode-base58 size text = do
-  _ <-? ensure (text /= "" && not (string-has-prefix "1" text))
-  n <-? decode-number (unpack text) 0
-  let bytes = bytes-from-list (octets size n [])
-  _ <-? ensure (to-number bytes 0 0 == n)
-  start <-? try-slice bytes 0 1
-  _ <-? ensure (not (bytes-content-eq start (bytes-from-list [0])))
-  Some bytes
-
+-- | Whether the leading byte marks a compressed point.
 compressed: Bytes -> Bool
 compressed point = case try-slice point 0 1 of
-  Some tag -> bytes-content-eq tag (bytes-from-list [2]) || bytes-content-eq tag (bytes-from-list [3])
+  Some tag -> tag == bytes-from-list [2] || tag == bytes-from-list [3]
   None -> False
 
 parse-did-key: String -> Option PublicKey
@@ -92,16 +80,9 @@ parse-did-key did = do
   digits <-? strip-prefix "did:key:z" did
   full <-? decode-base58 35 digits
   tag <-? try-slice full 0 2
+  curve <-? find (\curve -> multicodec curve == tag) [P256, K256]
   point <-? try-slice full 2 33
-  curve <-? find (\curve -> bytes-content-eq tag (multicodec curve)) [P256, K256]
-  _ <-? ensure (compressed point)
-  Some (PublicKey { curve, point })
-
-parse-algorithm: String -> Option Curve
-parse-algorithm name = case name of
-  "ES256" -> Some P256
-  "ES256K" -> Some K256
-  _ -> None
+  if bytes-len point == 33 && compressed point then Some (PublicKey { curve, point }) else None
 
 -- | A `did:key` whose algorithm and multibase spelling must both agree.
 parse-public-key: String -> String -> String -> Option PublicKey
@@ -111,21 +92,15 @@ parse-public-key algorithm did multibase = do
   key <-? parse-did-key did
   digits <-? strip-prefix "z" multibase
   point <-? decode-base58 33 digits
-  _ <-? ensure (key.curve == curve && bytes-content-eq key.point point)
+  _ <-? ensure (key.curve == curve && key-point key == point)
   Some key
 
 render-multikey: PublicKey -> String
-render-multikey key =
-  let n = to-number (bytes-concat [multicodec key.curve, key.point]) 0 0
-  in string-concat "z" (pack (encode-number 48 n []))
-
-matches-point: PublicKey -> String -> Bytes -> Bool
-matches-point key curve point = bytes-content-eq key.point point && (case key.curve of
-  P256 -> curve == "P256"
-  K256 -> curve == "K256")
+render-multikey key = string-concat "z" (encode-base58 (bytes-concat [multicodec key.curve, key.point]))
 
 foreign import ccall "pds_verify" verify-raw: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
 
+-- | The number native/ecdsa.c and native/sign.c use for a curve.
 curve-code: Curve -> I64
 curve-code curve = case curve of
   P256 -> 1
@@ -133,7 +108,7 @@ curve-code curve = case curve of
 
 verify: PublicKey -> Bytes -> Signature -> [IO] Verdict
 verify key message (Signature sig) = do
-  let point = key.point
+  let point = key-point key
   status <- hold point (hold message (hold sig (verify-raw (curve-code key.curve)
     (bytes-data point) (bytes-len-i64 point)
     (bytes-data message) (bytes-len-i64 message)

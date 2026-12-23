@@ -1,22 +1,23 @@
+-- JSON views of a verified repository.
 import blobs
+import category/functor ((<$>))
+import check
 import content
 import data/json
 import data/list
 import data/nat
 import data/option
-import data/result
 import data/string
 import json (object, array, strings)
 import model (to-json)
 import path
-import repository
+import numbers
+import repository (VerifiedRepo, Record)
 import repository as repo
 import syntax
 import text/show (nat-to-string)
-import text/strconv (parse-uint)
-import data/machine
 
-export commit-json, record-json, parse-limit, Order (..), list-records, list-blobs, collections
+export commit-json, record-json, parse-limit, Order (..), list-records, list-blobs, describe-repo
 
 data Order
   | Ascending
@@ -26,9 +27,9 @@ data Order
 -- | A canonical decimal between one and `most`.
 parse-limit: Nat -> String -> Option Nat
 parse-limit most text = do
-  parsed <-? result-to-option (parse-uint text 10 16)
-  let n = u32-to-nat (wrapping-u64-to-u32 parsed)
-  if n > 0 && n <= most && nat-to-string n == text then Some n else None
+  n <-? parse-nat 16 text
+  _ <-? ensure (n > 0 && n <= most && nat-to-string n == text)
+  Some n
 
 with-cursor: Option String -> List (String, Json) -> Json
 with-cursor cursor members = object (append-list members (maybe [] (\key -> [("cursor", JStr key)]) cursor))
@@ -62,15 +63,23 @@ list-records source collection limit order cursor =
     -- The tree yields records in key order.
     found = filter listed (repo/records source)
     page = take limit (if order == Ascending then found else reverse found)
-  in with-cursor (map-option key-of (last page)) [("records", array (map (record-json source) page))]
+  in with-cursor (key-of <$> last page) [("records", array (map (record-json source) page))]
 
 list-blobs: VerifiedRepo -> Nat -> Option String -> Json
 list-blobs source limit cursor =
   let
-    names = map (\blob -> render-cid blob.cid) (concat-map (\item -> blobs-in item.value) (repo/records source))
+    names = map (\blob -> render-cid blob.cid) (linked-blobs source)
     page = take limit (filter (after Ascending cursor) (distinct names))
   in with-cursor (last page) [("cids", strings page)]
 
 -- | Each collection with at least one record.
 collections: VerifiedRepo -> List String
-collections source = distinct (map (\item -> render-nsid (item.path.collection)) (repo/records source))
+collections source = distinct (map (\item -> render-nsid item.path.collection) (repo/records source))
+
+describe-repo: VerifiedRepo -> Handle -> Json -> Json
+describe-repo source name document = object [
+  ("did", JStr (render-did (repo/owner source))),
+  ("handle", JStr (render-handle name)),
+  ("didDoc", document),
+  ("collections", strings (collections source)),
+  ("handleIsCorrect", JBool True)]

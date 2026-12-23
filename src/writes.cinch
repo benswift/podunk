@@ -1,5 +1,8 @@
+-- The write procedures: check a request, sign the result and store it.
+import assemble
 import batch
 import blobs
+import category/functor ((<$>))
 import check
 import clock
 import content
@@ -11,14 +14,14 @@ import data/result
 import data/string
 import diff
 import event (commit-slice)
-import initial
-import listing (commit-json)
+import identity
 import json (object, field, text-field, parse)
+import listing (commit-json)
 import model
 import path
-import repository
+import repository (VerifiedRepo, verify-repo)
 import repository as repo
-import signatures (PublicKey, local-public)
+import signer (local-public)
 import storage
 import syntax
 
@@ -28,10 +31,10 @@ export Action (..), WriteError (..), write-request
 -- | The verified repository and the stored bytes it came from.
 data Head = { repo: VerifiedRepo, snapshot: Snapshot }
 
-current: Did -> PublicKey -> [IO] Option Head
-current owner key = do
+current: Identity -> [IO] Option Head
+current identity = do
   snapshot <-? load-snapshot
-  verified <-? verify-repo owner key snapshot.archive
+  verified <-? verify-repo identity snapshot.archive
   Some (Head { repo = verified, snapshot })
 
 data Startup
@@ -41,29 +44,32 @@ data Startup
 
 -- | Derive the public key from the signing key, create a first head if there
 -- is none and verify what is stored.
-startup: Did -> Startup -> [IO] Option PublicKey
-startup owner mode = do
-  rev <-? revision-now
-  created <-? local-repo owner rev []
-  key <-? local-public created.public
+startup: Did -> Startup -> [IO] Option Identity
+startup did mode = do
+  key <-? local-public
+  let identity = Identity { did, key }
   ready <- case mode of
-    Upgrade -> upgrade-head owner key
-    Serve -> (do
-      result <- create-head created.archive
-      result /= SaveFailed)
+    Upgrade -> upgrade-head identity
+    Serve -> first-head did
   _ <-? ensure ready
-  _ <-? current owner key
-  Some key
+  _ <-? current identity
+  Some identity
+
+-- | Store an empty repository unless the account already has a head.
+first-head: Did -> [IO] Bool
+first-head did = is-some (do
+  rev <-? revision-now
+  created <-? local-repo did rev []
+  result <- create-head created.archive
+  ensure (result /= SaveFailed))
 
 -- | Only an explicit offline upgrade may attest a previously unsigned CAR.
-upgrade-head: Did -> PublicKey -> [IO] Bool
-upgrade-head owner key = case load-packed of
-  None -> False
-  Some archive -> case verify-repo owner key archive of
-    None -> False
-    Some _ -> (do
-      result <- replace-head archive archive
-      result == Saved)
+upgrade-head: Identity -> [IO] Bool
+upgrade-head identity = is-some (do
+  archive <-? load-packed
+  _ <-? verify-repo identity archive
+  result <- replace-head archive archive
+  ensure (result == Saved))
 
 data Action
   | Single Operation
@@ -85,12 +91,12 @@ swap-ok expected actual = case (expected, actual) of
 record-swap-ok: Action -> Json -> List Write -> VerifiedRepo -> Bool
 record-swap-ok action input writes source = case (action, writes) of
   (Single _, [write]) ->
-    swap-ok (field "swapRecord" input) (map-option (\item -> item.cid) (repo/lookup-record write.path source))
+    swap-ok (field "swapRecord" input) ((.cid) <$> repo/lookup-record write.path source)
   _ -> True
 
 parse-writes: Action -> Tid -> Json -> Option (List Write)
 parse-writes action rev input = case action of
-  Single operation -> map-option (\write -> [write]) (single-write operation rev input)
+  Single operation -> (\write -> [write]) <$> single-write operation rev input
   Batch -> do
     items <-? field "writes" input
     batch-writes rev items
@@ -114,12 +120,11 @@ response action writes source =
     Some item -> ("uri", JStr (repo/record-uri source item.path)) : ("cid", JStr (render-cid item.cid)) : metadata)
 
 -- Sign the new contents, verify the result as a reader would, then store it.
-persist: Head -> PublicKey -> Tid -> List (RepoPath, Value) -> [IO] Result WriteError VerifiedRepo
-persist head key rev records = do
-  let owner = repo/owner head.repo
-  built <-? option-to-result WriteUnavailable (local-repo owner rev records)
-  next <-? option-to-result WriteUnavailable (verify-repo owner key built.archive)
-  slice <-? option-to-result InvalidWrite (commit-slice head.repo next built.archive)
+persist: Identity -> Head -> Tid -> List (RepoPath, Value) -> [IO] Result WriteError VerifiedRepo
+persist identity head rev records = do
+  built <-? option-to-result WriteUnavailable (local-repo identity.did rev records)
+  next <-? option-to-result WriteUnavailable (verify-repo identity built.archive)
+  slice <-? option-to-result InvalidWrite (commit-slice head.repo next)
   stored <- blobs-valid (changed-blobs next slice.changes)
   _ <-? expect stored InvalidWrite
   result <- replace-head head.snapshot.packed built.archive
@@ -128,8 +133,8 @@ persist head key rev records = do
     Stale -> Err SwapConflict
     SaveFailed -> Err WriteUnavailable
 
-write-request: Action -> Bytes -> Head -> PublicKey -> [IO] Result WriteError Json
-write-request action body head key = do
+write-request: Identity -> Head -> Action -> Bytes -> [IO] Result WriteError Json
+write-request identity head action body = do
   let source = head.repo
   _ <-? expect (bytes-len body <= 65536) InvalidWrite
   input <-? option-to-result InvalidWrite (parse body)
@@ -141,7 +146,6 @@ write-request action body head key = do
   _ <-? expect (swap-ok (field "swapCommit" input) (Some (repo/head-cid source))) SwapConflict
   _ <-? expect (record-swap-ok action input writes source) SwapConflict
   _ <-? expect (rev > repo/rev source) WriteUnavailable
-  let records = map (\item -> (item.path, item.value)) (repo/records source)
-  applied <-? option-to-result InvalidWrite (apply-writes validation records writes)
-  next <-? persist head key rev applied
+  applied <-? option-to-result InvalidWrite (apply-writes validation (repo/contents source) writes)
+  next <-? persist identity head rev applied
   Ok (response action writes next)

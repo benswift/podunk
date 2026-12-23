@@ -1,19 +1,20 @@
-import config (read-file)
+-- Offline checks of a restored account, before it serves requests again.
 import attestation (public-bytes, authentic)
 import blobs
 import check
+import config (read-file)
 import content
 import data/bytes
-import data/list
 import data/option
 import data/path (path-from-string)
 import data/result
 import data/string
-import effect/fs (fs-metadata, fs-read)
-import repository
+import effect/fs (fs-metadata)
+import identity
+import relation/eq
+import repository (verify-repo)
 import repository as repo
-import signatures (local-public)
-import signer (sign-local)
+import signer (local-public)
 import storage
 import syntax
 
@@ -29,19 +30,18 @@ data RecoveryError
 -- its old credentials. This never calls `startup`: a missing backup must
 -- not create a new head.
 recover-account: Did -> Cid -> String -> [IO] Result RecoveryError Unit
-recover-account owner expected pin = do
+recover-account did expected pin = do
   _ <-? map-err (\_ -> BackupMissing) (fs-metadata (path-from-string "repo.sqlite"))
-  pinned <-? map-err (\_ -> BackupMissing) (fs-read (path-from-string pin))
+  pinned <-? option-to-result BackupMissing (read-file pin)
   seed <-? option-to-result BackupMissing (read-file "mldsa.seed")
   public <-? option-to-result BackupInvalid (public-bytes seed)
-  _ <-? expect (bytes-content-eq public pinned) BackupInvalid
+  _ <-? expect (public == pinned) BackupInvalid
   snapshot <-? option-to-result BackupInvalid load-snapshot
   _ <-? expect (authentic pinned snapshot.archive snapshot.attestation) BackupInvalid
-  signed <-? option-to-result BackupInvalid (sign-local (string-to-bytes "cinch-pds/offline-recovery-v1"))
-  key <-? option-to-result BackupInvalid (local-public signed.public)
-  source <-? option-to-result BackupInvalid (verify-repo owner key snapshot.archive)
+  key <-? option-to-result BackupInvalid local-public
+  source <-? option-to-result BackupInvalid (verify-repo (Identity { did, key }) snapshot.archive)
   _ <-? expect (repo/head-cid source == expected) BackupInvalid
-  stored <- blobs-valid (concat-map (\item -> blobs-in item.value) (repo/records source))
+  stored <- blobs-valid (linked-blobs source)
   _ <-? expect stored BlobMissing
   cleared <- clear-restored-grants snapshot.packed
   expect cleared GrantsNotCleared

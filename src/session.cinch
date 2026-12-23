@@ -1,7 +1,8 @@
-import config (read-file, local-handle)
+-- App-password sessions: signed token pairs whose digests are kept in SQLite.
 import buffer (hold)
 import check
 import clock
+import config (read-file, local-handle)
 import crypto/constant-time (constant-bytes-equal)
 import crypto/hmac (hmac-sha256-once)
 import data/bytes

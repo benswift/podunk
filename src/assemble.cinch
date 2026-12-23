@@ -1,0 +1,37 @@
+-- Building and signing a complete repository archive.
+import car
+import cbor (encode)
+import commit
+import content
+import data/bytes
+import data/list
+import data/option
+import model
+import path
+import signatures
+import signer
+import syntax
+import tree
+
+export Assembled (..), local-repo, once-repo
+
+-- | A signed archive and the public key that verifies it.
+data Assembled = { public: PublicKey, archive: Bytes }
+
+assemble: (Bytes -> [IO] Option Signed) -> Did -> Tid -> List (RepoPath, Value) -> [IO] Option Assembled
+assemble sign owner rev records = do
+  let blocks = map (\(path, value) -> (path, seal DagCbor (encode value))) records
+  (root, nodes) <-? tree-blocks (map (\(path, block) -> (record-key path, block-cid block)) blocks)
+  let commit = Commit { owner, rev, root = block-cid root }
+  signed <-? sign (signed-bytes commit)
+  let payloads = map (\(_, block) -> block) blocks
+  let archive = write-car (seal-commit commit signed.sig) (root : append-list nodes payloads)
+  Some (Assembled { public = signed.public, archive })
+
+-- | Build a repository signed by the account key.
+local-repo: Did -> Tid -> List (RepoPath, Value) -> [IO] Option Assembled
+local-repo owner rev records = assemble sign-local owner rev records
+
+-- | Build a repository signed by a key that is then discarded.
+once-repo: Curve -> Did -> Tid -> List (RepoPath, Value) -> [IO] Option Assembled
+once-repo curve owner rev records = assemble (sign-once curve) owner rev records

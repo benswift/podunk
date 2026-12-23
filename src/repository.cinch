@@ -1,39 +1,42 @@
+-- Verification of complete repository archives, and reads from a verified one.
 import blockset
 import car
-import cbor (encode, decode)
+import category/functor ((<$>))
+import category/traversable
+import cbor (decode)
 import check
 import commit
 import content
 import data/bytes
 import data/hash-map
 import data/list
-import category/traversable
 import data/option
 import data/string
 import edits (Index)
+import identity
 import model
 import path
+import relation/eq
 import restore
 import signatures
 import syntax
 import tree
 
 export VerifiedRepo, Record (..), verify-repo
-export owner, rev, head-cid, data-root, records, index, lookup-record, record-uri, record-proof
+export owner, rev, head-cid, data-root, archive, records, contents, index
+export lookup-record, lookup-block, record-uri, record-proof
 
 data Record = { path: RepoPath, cid: Cid, value: Value }
 
--- | A repository whose signature, tree and records have all been checked.
--- Only `verify-repo` constructs one.
-data VerifiedRepo = { owner: Did, rev: Tid, head: Cid, root: Cid, records: List Record }
-
-data Envelope = { rev: Tid, root: Cid, sig: Signature }
+-- | An archive whose signature, tree and records have all been checked, with
+-- what the check found in it. Only `verify-repo` constructs one.
+data VerifiedRepo = { commit: Commit, head: Cid, records: List Record, archive: Bytes, blocks: BlockSet }
 
 owner: VerifiedRepo -> Did
-owner repo = repo.owner
+owner repo = repo.commit.owner
 
 rev: VerifiedRepo -> Tid
-rev repo = repo.rev
+rev repo = repo.commit.rev
 
 -- | The CID of the signed commit.
 head-cid: VerifiedRepo -> Cid
@@ -41,49 +44,45 @@ head-cid repo = repo.head
 
 -- | The CID of the record tree.
 data-root: VerifiedRepo -> Cid
-data-root repo = repo.root
+data-root repo = repo.commit.root
+
+-- | The exact bytes that were verified.
+archive: VerifiedRepo -> Bytes
+archive repo = repo.archive
 
 records: VerifiedRepo -> List Record
 records repo = repo.records
 
+-- | Each record as a path and value, ready to sign again.
+contents: VerifiedRepo -> List (RepoPath, Value)
+contents repo = map (\item -> (item.path, item.value)) repo.records
+
 index: VerifiedRepo -> Index
 index repo = map (\item -> (item.path, item.cid)) repo.records
-
-tree-index: VerifiedRepo -> List (TreeKey, Cid)
-tree-index repo = map (\item -> (record-key item.path, item.cid)) repo.records
 
 lookup-record: RepoPath -> VerifiedRepo -> Option Record
 lookup-record path repo = find (\item -> item.path == path) repo.records
 
+lookup-block: Cid -> VerifiedRepo -> Option Block
+lookup-block cid repo = find-block cid repo.blocks
+
 record-uri: VerifiedRepo -> RepoPath -> String
-record-uri repo path = string-concat-all ["at://", render-did repo.owner, "/", render-path path]
+record-uri repo path = string-concat-all ["at://", render-did (owner repo), "/", render-path path]
 
--- `decode` returns canonical key order, so one pattern covers the shape.
-envelope: Did -> Value -> Option Envelope
-envelope expected commit = case commit of
-  Fields [("did", Text did), ("rev", Text rev), ("sig", Binary sig), ("data", Link root), ("prev", Null), ("version", Integer 3)] -> do
-    _ <-? ensure (did == render-did expected)
-    revision <-? parse-tid rev
-    compact <-? parse-signature sig
-    Some (Envelope { rev = revision, root, sig = compact })
-  _ -> None
-
-load-commit: Did -> Bytes -> Option (Cid, Envelope, BlockSet)
-load-commit expected archive = do
-  (head, blocks) <-? read-car archive
+-- | Check a complete archive against an independently supplied identity.
+verify-repo: Identity -> Bytes -> [IO] Option VerifiedRepo
+verify-repo expected bytes = do
+  (head, sections) <-? read-car bytes
   _ <-? ensure (cid-codec head == DagCbor)
-  (block, rest) <-? take-block head (block-set blocks)
-  value <-? decode (block-bytes block)
-  signed <-? envelope expected value
-  Some (head, signed, rest)
-
-load-record: BlockSet -> (TreeKey, Cid) -> Option Record
-load-record payloads (key, cid) = do
-  path <-? parse-path (render-tree-key key)
-  _ <-? ensure (cid-codec cid == DagCbor)
-  block <-? find-block cid payloads
-  value <-? decode (block-bytes block)
-  Some (Record { path, cid, value })
+  let blocks = block-set sections
+  (top, others) <-? take-block head blocks
+  value <-? decode (block-bytes top)
+  (commit, sig) <-? parse-commit value
+  _ <-? ensure (commit.owner == expected.did)
+  verdict <- verify expected.key (signed-bytes commit) sig
+  _ <-? ensure (verdict == Valid)
+  loaded <-? load-records commit.root others
+  Some (VerifiedRepo { commit, head, records = loaded, archive = bytes, blocks })
 
 load-records: Cid -> BlockSet -> Option (List Record)
 load-records root blocks = do
@@ -93,27 +92,30 @@ load-records root blocks = do
   _ <-? ensure (all (\cid -> is-some (hash-map-lookup cid known)) (block-cids payloads))
   Some loaded
 
--- | Check a complete archive against an independently supplied DID and key.
-verify-repo: Did -> PublicKey -> Bytes -> [IO] Option VerifiedRepo
-verify-repo expected key archive = do
-  (head, signed, blocks) <-? load-commit expected archive
-  verdict <- verify key (encode (unsigned-commit expected signed.rev signed.root)) signed.sig
-  _ <-? ensure (verdict == Valid)
-  loaded <-? load-records signed.root blocks
-  Some (VerifiedRepo { owner = expected, rev = signed.rev, head, root = signed.root, records = loaded })
+load-record: BlockSet -> (TreeKey, Cid) -> Option Record
+load-record payloads (key, cid) = do
+  path <-? parse-path (render-tree-key key)
+  _ <-? ensure (cid-codec cid == DagCbor)
+  block <-? find-block cid payloads
+  value <-? decode (block-bytes block)
+  Some (Record { path, cid, value })
 
--- | The commit, covering tree nodes and any requested records, taken from
--- the archive the repository was verified from.
-record-proof: VerifiedRepo -> Bytes -> List RepoPath -> Option Bytes
-record-proof repo archive paths = do
-  (_, blocks) <-? read-car archive
-  let available = block-set blocks
-  commit <-? find-block repo.head available
-  (top, nodes) <-? if is-empty paths then Some (None, []) else
-    map-option (\(root, children) -> (Some root, children)) (covering-proof (tree-index repo) (map record-key paths))
-  let wanted = foldl add-new [] (filter-map (\path -> map-option (\item -> item.cid) (lookup-record path repo)) paths)
-  payloads <-? traverse (\cid -> find-block cid available) (reverse wanted)
-  Some (write-car commit (concat [option-to-list top, payloads, nodes]))
+-- | An archive of the commit, any records at the paths and the tree nodes
+-- that prove what is or is not there.
+record-proof: VerifiedRepo -> List RepoPath -> Option Bytes
+record-proof repo paths = do
+  commit <-? find-block repo.head repo.blocks
+  (root, nodes) <-? proof-nodes repo paths
+  let cids = foldl add-new [] (filter-map (\path -> (.cid) <$> lookup-record path repo) paths)
+  payloads <-? traverse (\cid -> find-block cid repo.blocks) (reverse cids)
+  Some (write-car commit (concat [root, payloads, nodes]))
 
 add-new: List Cid -> Cid -> List Cid
 add-new seen cid = if elem cid seen then seen else cid : seen
+
+-- The root of the record tree, then the nodes below it.
+proof-nodes: VerifiedRepo -> List RepoPath -> Option (List Block, List Block)
+proof-nodes repo paths = if is-empty paths then Some ([], []) else do
+  let entries = map (\item -> (record-key item.path, item.cid)) repo.records
+  (root, children) <-? covering-proof entries (map record-key paths)
+  Some ([root], children)
