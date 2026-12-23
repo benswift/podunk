@@ -57,6 +57,7 @@ respond server request = settle (case server.site of
       (Read query, Some repo) -> repository-query query repo request
       _ -> Err unknown-method
   Local account -> do
+    _ <-? expect (header-names-ok request) (invalid "Unexpected header")
     trusted <- trusted-host request
     _ <-? expect trusted (invalid "Unrecognised host")
     route <-? parse-route request
