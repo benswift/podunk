@@ -43,12 +43,11 @@ read-frame input pos = do
   Some (bytes, pos + width + n)
 
 read-block: Bytes -> Option Block
-read-block bytes =
-  if 36 <= bytes-len bytes then do
-    cid <-? parse-binary-cid (slice bytes 0 36)
-    let block = seal (cid-codec cid) (slice bytes 36 (bytes-len bytes - 36))
-    if block-cid block == cid then Some block else None
-  else None
+read-block bytes = do
+  (address, payload) <-? split-bytes 36 bytes
+  cid <-? parse-binary-cid address
+  let block = seal (cid-codec cid) payload
+  if block-cid block == cid then Some block else None
 
 read-sections: Bytes -> Nat -> List Block -> Option (List Block)
 read-sections input pos acc =

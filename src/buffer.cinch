@@ -2,7 +2,7 @@
 import data/bytes
 import data/option
 
-export slice, try-slice, hold
+export slice, try-slice, split-bytes, hold
 
 -- | Copy a range the caller has already proved to be in bounds.
 slice: (start + size <= bytes-len input) => (input: Bytes) -> (start: Nat) -> (size: Nat) -> { out: Bytes | bytes-len out == size }
@@ -16,6 +16,11 @@ slice input start size =
 try-slice: Bytes -> Nat -> Nat -> Option Bytes
 try-slice input start size =
   if start + size <= bytes-len input then Some (slice input start size) else None
+
+-- | Copy the parts before and after a position.
+split-bytes: Nat -> Bytes -> Option (Bytes, Bytes)
+split-bytes n input =
+  if n <= bytes-len input then Some (slice input 0 n, slice input n (bytes-len input - n)) else None
 
 -- | Keep a buffer alive until a foreign call that borrowed its address returns.
 #[inline(never)]

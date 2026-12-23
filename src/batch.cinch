@@ -1,5 +1,6 @@
 -- Write requests: how they are read and what they do to a list of records.
 import category/functor ((<$>))
+import category/traversable
 import cbor (encode, decode)
 import check
 import content
@@ -8,7 +9,7 @@ import data/list
 import data/option
 import data/result
 import data/string
-import json (field, optional, text-field)
+import json (field, items, optional, text, text-field)
 import lexicon
 import model
 import path
@@ -76,9 +77,9 @@ holds expected actual = case expected of
   Exactly cid -> actual == Some cid
 
 cid-text: Json -> Option Cid
-cid-text json = case json of
-  JStr text -> parse-cid text
-  _ -> None
+cid-text json = do
+  value <-? text json
+  parse-cid value
 
 -- | What `putRecord` expects to replace. Only it can say that there should
 -- be no record yet, with a null.
@@ -114,7 +115,7 @@ parse-request procedure rev input = do
       Some (One write (maybe Anything Exactly previous))
     ApplyWrites -> do
       listed <-? field "writes" input
-      Many <$> parse-writes rev 0 [] listed
+      Many <$> parse-writes rev listed
   Some (Request { actor, validation, commit, changes })
 
 -- The record is called `record` in a single write and `value` in a batch.
@@ -122,11 +123,13 @@ parse-create: Tid -> Nat -> String -> Json -> Option Write
 parse-create rev position member item = do
   name <-? text-field "collection" item
   collection <-? parse-nsid name
-  key <-? case field "rkey" item of
-    None -> tid-key <$> tid-beside rev position
-    Some (JStr text) -> parse-key text
-    Some _ -> None
+  chosen <-? optional "rkey" text item
+  key <-? maybe (new-key rev position) parse-key chosen
   Create (RepoPath { collection, key }) <$> field member item
+
+-- | A key for a record that came without one, from its position in the request.
+new-key: Tid -> Nat -> Option RecordKey
+new-key rev position = if position < 1024 then tid-key <$> tid-beside rev position else None
 
 parse-put: String -> Json -> Option Write
 parse-put member item = do
@@ -142,18 +145,19 @@ parse-target item = do
   key <-? text-field "rkey" item
   repo-path collection key
 
--- Each path can appear once, so the order of a batch does not matter.
-parse-writes: Tid -> Nat -> List RepoPath -> Json -> Option (List Write)
-parse-writes rev position seen items = case items of
-  JArrEnd -> Some []
-  JArr item rest -> do
-    _ <-? ensure (position < max-writes)
-    write <-? parse-write rev position item
-    let path = write-path write
-    _ <-? ensure (not-elem path seen)
-    writes <-? parse-writes rev (position + 1) (path : seen) rest
-    Some (write : writes)
-  _ -> None
+-- | Read a batch. Each path can appear once, so the order does not matter.
+parse-writes: Tid -> Json -> Option (List Write)
+parse-writes rev json = do
+  listed <-? items json
+  _ <-? ensure (list-length listed <= max-writes)
+  writes <-? traverse (\(position, item) -> parse-write rev position item) (indexed listed)
+  _ <-? ensure (all-different (map write-path writes))
+  Some writes
+
+all-different: List RepoPath -> Bool
+all-different paths = case paths of
+  [] -> True
+  path : rest -> not-elem path rest && all-different rest
 
 parse-write: Tid -> Nat -> Json -> Option Write
 parse-write rev position item = do

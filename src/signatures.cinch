@@ -1,6 +1,6 @@
 -- Public keys, their `did:key` spelling and ECDSA verification.
 import base58
-import buffer (hold, slice, try-slice)
+import buffer (hold, slice, split-bytes)
 import check
 import data/bytes
 import data/bytes/build (bytes-clone, bytes-concat)
@@ -70,19 +70,16 @@ multicodec curve = case curve of
   K256 -> bytes-from-list [231, 1]
 
 -- | Whether the leading byte marks a compressed point.
-compressed: Bytes -> Bool
-compressed point = case try-slice point 0 1 of
-  Some tag -> tag == bytes-from-list [2] || tag == bytes-from-list [3]
-  None -> False
+compressed: Point -> Bool
+compressed point = elem (bytes-get point 0) [2, 3]
 
 parse-did-key: String -> Option PublicKey
 parse-did-key did = do
   _ <-? ensure (string-byte-length did <= 60)
   digits <-? strip-prefix "did:key:z" did
   full <-? decode-base58 35 digits
-  tag <-? try-slice full 0 2
+  (tag, point) <-? split-bytes 2 full
   curve <-? find (\curve -> multicodec curve == tag) [P256, K256]
-  point <-? try-slice full 2 33
   if bytes-len point == 33 then public-key curve point else None
 
 -- | A `did:key` whose algorithm and multibase spelling must both agree.

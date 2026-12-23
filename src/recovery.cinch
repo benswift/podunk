@@ -42,5 +42,4 @@ recover-account did expected pin-file = do
   _ <-? expect (repo/head-cid source == expected) BackupInvalid
   stored <- blobs-valid (linked-blobs source)
   _ <-? expect stored BlobMissing
-  cleared <- clear-restored-grants snapshot.packed
-  expect cleared GrantsNotCleared
+  option-to-result GrantsNotCleared (clear-restored-grants snapshot.packed)

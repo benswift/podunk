@@ -61,14 +61,11 @@ load-stored = do
 
 -- | Split stored bytes and check the attestation.
 open-snapshot: Bytes -> [IO] Option Snapshot
-open-snapshot packed =
-  if proof-size < bytes-len packed then do
-    let attestation = slice packed 0 proof-size
-    let archive = slice packed proof-size (bytes-len packed - proof-size)
-    trusted <-? read-file "mldsa.pub"
-    _ <-? ensure (authentic trusted archive attestation)
-    Some (Snapshot { packed, archive, attestation })
-  else None
+open-snapshot packed = do
+  (attestation, archive) <-? split-bytes proof-size packed
+  trusted <-? read-file "mldsa.pub"
+  _ <-? ensure (authentic trusted archive attestation)
+  Some (Snapshot { packed, archive, attestation })
 
 load-snapshot: [IO] Option Snapshot
 load-snapshot = do
@@ -76,7 +73,7 @@ load-snapshot = do
   open-snapshot packed
 
 -- | Drop every credential if the head is still the one just verified.
-clear-restored-grants: Bytes -> [IO] Bool
+clear-restored-grants: Bytes -> [IO] Option Unit
 clear-restored-grants packed = do
   status <- hold packed (clear-grants-raw (bytes-data packed) (bytes-len-i64 packed))
-  status == 1
+  ensure (status == 1)

@@ -21,7 +21,6 @@ export commit-json, record-json, parse-limit, Order (..), list-records, list-blo
 data Order
   | Ascending
   | Descending
-  deriving (Eq)
 
 -- | A canonical decimal between one and `most`.
 parse-limit: Nat -> String -> Option Nat
@@ -36,10 +35,12 @@ with-cursor cursor members = object (append-list members (maybe [] (\key -> [("c
 distinct: List String -> List String
 distinct names = filter-map head (group-by (==) (sort names))
 
+-- | Whether a name comes after the cursor, if there is one.
 after: Order -> Option String -> String -> Bool
-after order cursor name = case cursor of
-  None -> True
-  Some key -> if order == Ascending then name > key else name < key
+after order cursor name = case (order, cursor) of
+  (_, None) -> True
+  (Ascending, Some key) -> name > key
+  (Descending, Some key) -> name < key
 
 commit-json: VerifiedRepo -> Json
 commit-json source = object [
@@ -61,7 +62,9 @@ list-records source collection limit order cursor =
     listed = \item -> item.path.collection == collection && after order cursor (key-of item)
     -- The tree yields records in key order.
     found = filter listed (repo/records source)
-    page = take limit (if order == Ascending then found else reverse found)
+    page = take limit (case order of
+      Ascending -> found
+      Descending -> reverse found)
   in with-cursor (key-of <$> last page) [("records", array (map (record-json source) page))]
 
 list-blobs: VerifiedRepo -> Nat -> Option String -> Json

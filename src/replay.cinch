@@ -3,7 +3,6 @@ import account
 import buffer
 import check
 import data/bytes
-import data/machine
 import data/nat
 import data/option
 import data/string
@@ -50,24 +49,26 @@ earliest = do
   first <-? checked-nat-from-i64 seq
   if first == 0 then None else Some first
 
-event-kind: I64 -> [IO] Option EventKind
-event-kind seq = case event-kind-raw seq of
-  0 -> Some CommitEvent
-  1 -> Some (AccountEvent Deactivated)
-  2 -> Some (AccountEvent Active)
-  _ -> None
+event-kind: Nat -> [IO] Option EventKind
+event-kind position = do
+  seq <-? checked-nat-to-i64 position
+  case event-kind-raw seq of
+    0 -> Some CommitEvent
+    1 -> Some (AccountEvent Deactivated)
+    2 -> Some (AccountEvent Active)
+    _ -> None
 
 -- A row is a 24-byte timestamp followed by the packed snapshot.
-load-revision: Identity -> I64 -> [IO] Option Revision
-load-revision identity seq = do
+load-revision: Identity -> Nat -> [IO] Option Revision
+load-revision identity position = do
+  seq <-? checked-nat-to-i64 position
   size <- history-raw seq 0 0
   n <-? checked-nat-from-i64 size
   let raw = bytes-new n
   count <- hold raw (history-raw seq (bytes-data raw) size)
   _ <-? ensure (count == size)
-  prefix <-? try-slice raw 0 24
-  packed <-? if 24 < n then try-slice raw 24 (n - 24) else None
-  text <-? string-from-bytes prefix
+  (written, packed) <-? split-bytes 24 raw
+  text <-? string-from-bytes written
   time <-? parse-datetime text
   snapshot <-? open-snapshot packed
   repo <-? verify-repo identity snapshot.archive
@@ -77,28 +78,25 @@ load-revision identity seq = do
 next-event: Identity -> Nat -> [IO] Option Next
 next-event identity last = do
   high <-? latest
-  case () of
-    _ | last > high -> Some Future
-    _ | last == high -> Some CaughtUp
-    _ -> do
+  if last > high then Some Future
+    else if last == high then Some CaughtUp
+    else do
       first <-? earliest
-      let position = last + 1
-      if position < first then Some (Pruned (first - 1)) else do
-        frame <-? replay-frame identity first position
-        Some (Event position frame)
+      if last + 1 < first then Some (Pruned (first - 1)) else do
+        frame <-? frame-after identity first last
+        Some (Event (last + 1) frame)
 
--- The first retained row has no predecessor to compare with, so it becomes
--- a sync event. So does a commit too large for one message.
-replay-frame: Identity -> Nat -> Nat -> [IO] Option Bytes
-replay-frame identity first position = do
-  _ <-? ensure (position > 0)
-  seq <-? checked-nat-to-i64 position
-  after <-? load-revision identity seq
-  kind <-? event-kind seq
+-- | The message that follows a sequence number. The first retained row has no
+-- predecessor to compare with, so it becomes a sync event. So does a commit
+-- too large for one message.
+frame-after: Identity -> Nat -> Nat -> [IO] Option Bytes
+frame-after identity first last = do
+  after <-? load-revision identity (last + 1)
+  kind <-? event-kind (last + 1)
   case kind of
     AccountEvent status -> Some (account-frame after.stamp identity.did status)
     CommitEvent ->
-      if position == first then sync-frame after.stamp after.repo
+      if last < first then sync-frame after.stamp after.repo
       else do
-        before <-? load-revision identity (wrapping-sub-i64 seq 1)
+        before <-? load-revision identity last
         or-else (commit-frame after.stamp before.repo after.repo) (sync-frame after.stamp after.repo)

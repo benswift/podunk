@@ -69,10 +69,11 @@ reject sock status = do
 subscribe: Socket -> Slot -> HttpWireRequest -> [IO] Option Subscription
 subscribe sock slot request = do
   trusted <- trusted-host request
-  if browser-request request || not trusted then reject sock "403 Forbidden"
-    else case (upgrade request, parse-start request, slot) of
-    (Some handshake, Some start, Free) -> Some (Subscription { handshake, start })
-    (Some _, Some _, Taken) -> reject sock "503 Service Unavailable"
+  let allowed = trusted && not (browser-request request)
+  case (allowed, upgrade request, parse-start request, slot) of
+    (False, _, _, _) -> reject sock "403 Forbidden"
+    (True, Some handshake, Some start, Free) -> Some (Subscription { handshake, start })
+    (True, Some _, Some _, Taken) -> reject sock "503 Service Unavailable"
     _ -> reject sock "400 Bad Request"
 
 -- | Answer an ordinary request, or accept a subscription.
@@ -92,9 +93,9 @@ receive service sock slot deadline pending = do
   let raw = bytes-concat [pending, chunk]
   if bytes-len raw > max-request-bytes then reject sock "413 Content Too Large"
     else case http-parse-request-limit max-header-bytes max-body-bytes raw of
-    Err HttpProtoIncomplete -> receive service sock slot deadline raw
-    Err _ -> reject sock "400 Bad Request"
-    Ok (request, _) -> dispatch service sock slot raw request
+      Err HttpProtoIncomplete -> receive service sock slot deadline raw
+      Err _ -> reject sock "400 Bad Request"
+      Ok (request, _) -> dispatch service sock slot raw request
 
 -- | Handle one request within five seconds.
 request-once: Service -> Socket -> Slot -> [IO] Option Subscription

@@ -9,7 +9,7 @@ import data/list
 import data/option
 import data/result
 import data/string
-import json (object, field, from-text, text-field, parse)
+import json (object, field, from-text, integer, text-field, parse)
 import jwt (url-hash)
 import relation/eq
 import strings (cut, decode-base64url)
@@ -103,9 +103,8 @@ verify-proof expected jwt = do
   _ <-? ensure (expected.nonce /= "" && header-ok parts.header && claims-ok expected parts.claims)
   id <-? text-field "jti" parts.claims
   _ <-? ensure (id /= "" && string-byte-length id <= 256)
-  issued <-? case field "iat" parts.claims of
-    Some (JNum n) -> Some n
-    _ -> None
+  stamp <-? field "iat" parts.claims
+  issued <-? integer stamp
   let now = nat-to-int expected.now
   _ <-? ensure (issued >= now - max-age && issued <= now + max-skew)
   jwk <-? field "jwk" parts.header

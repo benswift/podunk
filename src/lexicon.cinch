@@ -10,9 +10,9 @@ import data/nat
 import data/option
 import data/string
 import formats
-import function/combinators (const, fst)
+import function/combinators (const, fst, snd)
 import graphemes
-import json (field, items, members, optional, text-field, texts)
+import json (boolean, field, integer, items, members, members-with, optional, text, text-field, texts)
 import language
 import path
 import relation/eq
@@ -83,16 +83,15 @@ max-depth = 64
 parse-catalog: Json -> Option Catalog
 parse-catalog json = do
   documents <-? members json
-  Catalog <$> traverse (\(_, document) -> parse-document document) documents
+  Catalog <$> traverse parse-document (map snd documents)
 
 parse-document: Json -> Option Document
 parse-document json = case field "lexicon" json of
   Some (JNum 1) -> do
     name <-? text-field "id" json
     id <-? parse-nsid name
-    defs <-? field "defs" json
-    parts <-? members defs
-    definitions <-? traverse (\(part, def) -> (\parsed -> (part, parsed)) <$> parse-definition id part def) parts
+    listed <-? field "defs" json
+    definitions <-? members-with (parse-definition id) listed
     Some (Document { id, definitions })
   _ -> None
 
@@ -150,8 +149,7 @@ parse-schema home depth json = if depth == 0 then None else do
       required <-? optional "required" texts json
       nullable <-? optional "nullable" texts json
       listed <-? field "properties" json
-      named <-? members listed
-      properties <-? traverse (\(name, inner) -> (\schema -> (name, schema)) <$> parse-schema home (depth - 1) inner) named
+      properties <-? members-with (const (parse-schema home (depth - 1))) listed
       Some (Object (ObjectRules {
         required = from-option [] required, nullable = from-option [] nullable, properties }))
     "array" -> do
@@ -171,13 +169,13 @@ parse-schema home depth json = if depth == 0 then None else do
 
 parse-text: Json -> Option TextRules
 parse-text json = do
-  name <-? optional "format" string json
+  name <-? optional "format" text json
   format <-? case name of
     None -> Some (const True)
     Some known -> parse-format known
   length <-? parse-range "minLength" "maxLength" json
   graphemes <-? parse-range "minGraphemes" "maxGraphemes" json
-  choices <-? parse-choices string json
+  choices <-? parse-choices text json
   Some (TextRules { format, length, graphemes, choices })
 
 -- | A format is the verdict of the parser for that kind of string.
@@ -227,21 +225,6 @@ parse-choices read json = do
   Some (case constant of
     None -> choices
     Some value -> Some (filter (_ == value) (from-option [value] choices)))
-
-boolean: Json -> Option Bool
-boolean json = case json of
-  JBool value -> Some value
-  _ -> None
-
-integer: Json -> Option Int
-integer json = case json of
-  JNum value -> Some value
-  _ -> None
-
-string: Json -> Option String
-string json = case json of
-  JStr value -> Some value
-  _ -> None
 
 -- Checking
 

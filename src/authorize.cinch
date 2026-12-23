@@ -58,20 +58,22 @@ named-request context params = do
 is-same-site: Context -> HttpWireRequest -> Bool
 is-same-site context request = string-concat "http://" (req-host request) == context.origin
 
--- | Describe a request, as a page for browsers and as JSON otherwise.
+-- | Describe a stored request, as a page for browsers and as JSON otherwise.
 show: Context -> HttpWireRequest -> [IO] Result Failure HttpWireResponse
 show context request = do
   params <-? map-err (const InvalidRequest) (req-query request)
   (uri, item) <-? named-request context params
   _ <-? expect (client-param params == Some item.client) InvalidClient
   let html = is-some (strip-prefix "text/html" (from-option "" (single-header request "Accept")))
-  if not html then Ok (private-reply 200 (object [
-    ("client_id", JStr (render-client item.client)),
-    ("redirect_uri", JStr item.redirect),
-    ("scope", JStr (render-scope item.scope))]))
-    else do
-      _ <-? expect (is-same-site context request) InvalidRequest
-      Ok (consent-page context uri item)
+  if not html then Ok (summary item) else do
+    _ <-? expect (is-same-site context request) InvalidRequest
+    Ok (consent-page context uri item)
+
+summary: Pending -> HttpWireResponse
+summary item = private-reply 200 (object [
+  ("client_id", JStr (render-client item.client)),
+  ("redirect_uri", JStr item.redirect),
+  ("scope", JStr (render-scope item.scope))])
 
 scope-label: Scope -> String
 scope-label scope = case scope of

@@ -53,9 +53,13 @@ permits authority request = case (authority, request.changes) of
 
 -- | Whether the repository is still as the client expects.
 unchanged: Request -> VerifiedRepo -> Bool
-unchanged request source = maybe True (_ == repo/head-cid source) request.commit && (case request.changes of
-  One write expected -> holds expected ((.cid) <$> repo/lookup-record (write-path write) source)
-  Many _ -> True)
+unchanged request source =
+  let
+    same-head = maybe True (_ == repo/head-cid source) request.commit
+    same-record = case request.changes of
+      One write expected -> holds expected ((.cid) <$> repo/lookup-record (write-path write) source)
+      Many _ -> True
+  in same-head && same-record
 
 writes: Changes -> List Write
 writes changes = case changes of

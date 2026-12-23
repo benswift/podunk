@@ -4,6 +4,7 @@ import { readCar, readCarWithRoot } from '@atproto/car'
 import { formatDidKey } from '@atproto/crypto'
 import { parseCid } from '@atproto/lex-data'
 import { verifyProofs } from '@atproto/repo'
+import { isValidTid } from '@atproto/syntax'
 import { createHmac, createPublicKey, ECDH } from 'node:crypto'
 import { join } from 'node:path'
 import { AtpAgent } from '@atproto/api'
@@ -149,6 +150,15 @@ if (phase === 'create') {
   await assert.rejects(api.applyWrites({ repo: did, writes: edits, swapCommit: before }), e => e.error === 'InvalidSwap')
   const ascending = await api.listRecords({ ...params, reverse: true })
   assert.deepEqual(ascending.data.records.map(r => r.value.text), ['a', 'modified'])
+  // Each record that comes without a key gets its own TID, in request order.
+  const unnamed = 'app.example.unnamed'
+  const texts = ['first', 'second', 'third']
+  await api.applyWrites({ repo: did, writes: texts.map(text => ({
+    $type: 'com.atproto.repo.applyWrites#create', collection: unnamed, value: { $type: unnamed, text },
+  })) })
+  const named = await api.listRecords({ repo: did, collection: unnamed, reverse: true })
+  assert.deepEqual(named.data.records.map(r => r.value.text), texts)
+  assert.ok(named.data.records.every(r => isValidTid(r.uri.split('/').at(-1))))
   const last = agent.session
   await agent.logout()
   await rejected('refreshSession', last.refreshJwt, 'POST')

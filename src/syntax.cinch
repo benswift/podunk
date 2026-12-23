@@ -16,7 +16,7 @@ import strings (cut, split, strip-prefix)
 import text/json/types (ToJSON, FromJSON, string-value)
 
 export RecordKey, parse-key, render-key, key-char
-export Tid, parse-tid, render-tid, tid-key, tid-at, tid-beside
+export Tid, ClockId, parse-tid, render-tid, tid-key, tid-at, tid-beside
 export Did, parse-did, render-did
 export Handle, parse-handle, render-handle
 export AtIdentifier (..), parse-identifier, render-identifier
@@ -100,6 +100,9 @@ parse-tid text = do
 tid-key: Tid -> RecordKey
 tid-key (Tid text) = RecordKey text
 
+-- | The last ten bits of a TID, which tell apart those of one microsecond.
+type ClockId = { n: Nat | n < 1024 }
+
 -- | The low `width` base-32 digits of a number, in the sortable alphabet.
 tid-digits: Nat -> Nat -> List Char -> List Char
 tid-digits width n acc =
@@ -109,13 +112,13 @@ tid-digits width n acc =
 tid-alphabet: List Char
 tid-alphabet = unpack "234567abcdefghijklmnopqrstuvwxyz"
 
--- | The TID for a microsecond since 1970 and a clock identifier below 1024.
-tid-at: Nat -> Nat -> Option Tid
+-- | The TID for a microsecond since 1970.
+tid-at: Nat -> ClockId -> Option Tid
 tid-at micros clock = parse-tid (pack (tid-digits 13 (micros * 1024 + clock) []))
 
 -- | The TID for the same microsecond with another clock identifier, which
 -- fills the last two digits.
-tid-beside: Tid -> Nat -> Option Tid
+tid-beside: Tid -> ClockId -> Option Tid
 tid-beside tid clock = parse-tid (pack (append-list (take 11 (unpack (render-tid tid))) (tid-digits 2 clock [])))
 
 did-end: Char -> Bool

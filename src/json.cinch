@@ -10,7 +10,8 @@ import text/json/types (Parser, Value, parser-fail, parser-pure, with-text)
 import text/parse (Parsed, Failed)
 
 export object, array, strings
-export parse, members, items, texts, field, text-field, optional
+export parse, text, integer, boolean, items, texts, members, members-with
+export field, text-field, optional
 export from-text
 
 -- | Build an object from its members, in the order given.
@@ -35,6 +36,12 @@ members json = case json of
   JObj key value rest -> ((key, value) : _) <$> members rest
   _ -> None
 
+-- | The members of an object, each read by a parser that also gets its name.
+members-with: forall a. (String -> Json -> Option a) -> Json -> Option (List (String, a))
+members-with read json = do
+  listed <-? members json
+  traverse (\(name, value) -> (\found -> (name, found)) <$> read name value) listed
+
 -- | The items of an array.
 items: Json -> Option (List Json)
 items json = case json of
@@ -51,6 +58,16 @@ texts json = do
 text: Json -> Option String
 text json = case json of
   JStr value -> Some value
+  _ -> None
+
+integer: Json -> Option Int
+integer json = case json of
+  JNum value -> Some value
+  _ -> None
+
+boolean: Json -> Option Bool
+boolean json = case json of
+  JBool value -> Some value
   _ -> None
 
 -- | The first member with a name.

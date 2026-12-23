@@ -1,5 +1,6 @@
 -- The Merkle search tree over a repository's records.
 import buffer
+import category/foldable (maximum)
 import category/functor ((<$>))
 import cbor (encode)
 import check
@@ -120,9 +121,9 @@ contents coverage height previous layer = case layer of
 build: Coverage -> List (TreeKey, Cid) -> Option (Block, List Block)
 build coverage index =
   let
-    leaves = sort-by (comparing (\item -> item.name)) (map leaf index)
-    highest = foldl (\height item -> if item.level > height then item.level else height) 0 leaves
-  in node coverage highest leaves
+    leaves = sort-by (comparing (.name)) (map leaf index)
+    height = from-option 0 (maximum (map (.level) leaves))
+  in node coverage height leaves
 
 -- | Build every node of the tree over a complete index.
 tree-blocks: List (TreeKey, Cid) -> Option (Block, List Block)

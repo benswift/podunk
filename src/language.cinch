@@ -42,12 +42,16 @@ region part = sized 2 is-ascii-alpha part || sized 3 is-ascii-digit part
 variant: List Char -> Bool
 variant part = length part >= 5 || (length part == 4 && maybe False is-ascii-digit (head part))
 
+-- | Where the parser is in the parts after the region.
 data Phase
   | Variants
+  -- | Just after the letter that starts an extension.
   | NeedValue
   | Extension
   deriving (Eq)
 
+-- | Check the variants, the extensions and a private part, which starts with
+-- `x`. `seen` holds the variants and letters so far, because none can repeat.
 suffix: Phase -> List String -> List (List Char) -> Bool
 suffix phase seen parts = case parts of
   [] -> phase /= NeedValue
