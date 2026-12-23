@@ -1,8 +1,6 @@
 #include <string.h>
-#include <openssl/crypto.h>
 #include <sqlite3.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -98,19 +96,6 @@ int64_t pds_read(uintptr_t out, int64_t capacity) {
     sqlite3_finalize(stmt);
     sqlite3_close(db);
     return result;
-}
-
-int64_t pds_authorised(uintptr_t data, int64_t n) {
-    if (n != 71 || memcmp((void *)data, "Bearer ", 7)) return 0;
-    FILE *f = fopen("access.token", "r");
-    if (!f) return 0;
-    unsigned char expected[66];
-    size_t len = fread(expected, 1, sizeof(expected), f);
-    fclose(f);
-    int ok = len == 65 && expected[64] == '\n' &&
-             CRYPTO_memcmp(expected, (unsigned char *)data + 7, 64) == 0;
-    OPENSSL_cleanse(expected, sizeof(expected));
-    return ok;
 }
 
 // Only SHA-256 digests of server-issued tokens enter SQLite. The

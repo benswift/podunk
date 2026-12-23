@@ -1,0 +1,55 @@
+-- Proof of possession. Each request signs a fresh nonce with the key that
+-- its tokens are bound to.
+import check
+import data/json
+import data/option
+import data/result
+import data/string
+import dpop
+import effect/random (random-hex)
+import grants
+import json (object)
+import relation/eq
+import reply
+import text/http
+import tickets
+
+export bound-key, challenge
+
+-- | Nonces this server gave out, with the origin they are for.
+nonces: Table String
+nonces = Table { prefix = "nonce:", lifetime = 120 }
+
+-- | Proofs already seen, by key and ID. This outlasts the longest-lived proof.
+replays: Table String
+replays = Table { prefix = "jti:", lifetime = 120 }
+
+-- | The key behind a valid proof that has not been used before. `access` is
+-- the token that the proof must name, if there is one.
+bound-key: Context -> HttpWireRequest -> Option String -> [IO] Option Thumbprint
+bound-key context request access = do
+  jwt <-? single-header request "DPoP"
+  nonce <-? proof-nonce jwt
+  let expected = Expected {
+        method = req-method request,
+        url = string-concat context.origin (req-path request),
+        nonce,
+        now = context.now,
+        access }
+  verified <-? verify-proof expected jwt
+  let (Thumbprint name) = verified.key
+  origin <-? result-to-option (consume nonces nonce context.now)
+  _ <-? ensure (origin == context.origin)
+  _ <-? result-to-option (issue replays (string-concat-all [name, ":", verified.id]) "seen" context.now)
+  Some verified.key
+
+-- | Ask for a proof with a new nonce.
+challenge: Context -> Role -> [IO] Option HttpWireResponse
+challenge context role = do
+  nonce <- random-hex 24
+  _ <-? result-to-option (issue nonces nonce context.origin context.now)
+  let problem = object [("error", JStr "use_dpop_nonce")]
+  let response = case role of
+        AuthorizationServer -> private-reply 400 problem
+        ResourceServer -> resp-with-header (private-reply 401 problem) "WWW-Authenticate" "DPoP error=\"use_dpop_nonce\""
+  Some (resp-with-header response "DPoP-Nonce" nonce)

@@ -1,0 +1,109 @@
+-- What OAuth remembers between requests, and the ways a request can fail.
+import check
+import clients
+import data/option
+import data/result
+import data/string
+import dpop (Thumbprint)
+import relation/eq
+import syntax
+import text/json/types (Parser, ToJSON, FromJSON, parser-fail, parser-pure, string-value, with-text)
+import tickets
+
+export Context (..), Failure (..), Role (..)
+export Pending (..), Grant (..), requests, approvals, codes, accesses, refreshes
+export store, find-pending, find-grant
+
+-- | What every OAuth endpoint needs to know.
+data Context = { origin: String, owner: Did, now: Nat }
+
+-- | The two parts this server plays. They ask for a new proof differently.
+data Role
+  | AuthorizationServer
+  | ResourceServer
+
+data Failure
+  | InvalidRequest
+  | InvalidRequestUri
+  | InvalidClient
+  | InvalidGrant
+  | InvalidToken
+  | InsufficientScope
+  -- | The wrong approval code, or a browser on another site.
+  | NotApproved
+  -- | No valid proof of possession. The response offers a new nonce.
+  | ProofNeeded Role
+  | Unavailable
+
+-- | An authorisation request, from push to code exchange.
+data Pending deriving (ToJSON, FromJSON) = {
+  issuer: String, client: Client, scope: Scope,
+  key: Thumbprint, pkce: String, redirect: String, state: String }
+
+-- | What an access token and its refresh token share. `ref` is the hash of
+-- the access token, so no two grants are equal.
+data Grant deriving (ToJSON, FromJSON) = {
+  ref: String, client: Client, scope: Scope,
+  issuer: String, key: Thumbprint, sub: Did }
+
+-- Identifiers go back through their parsers when a ticket is read.
+
+parsed: forall a. (String -> Option a) -> String -> Parser a
+parsed read text = maybe (parser-fail "invalid text") parser-pure (read text)
+
+instance ToJSON_Client: ToJSON Client
+  to-json client = string-value (render-client client)
+
+instance FromJSON_Client: FromJSON Client
+  parse-json value = with-text "client" (parsed parse-client) value
+
+instance ToJSON_Scope: ToJSON Scope
+  to-json scope = string-value (render-scope scope)
+
+instance FromJSON_Scope: FromJSON Scope
+  parse-json value = with-text "scope" (parsed parse-scope) value
+
+instance ToJSON_Thumbprint: ToJSON Thumbprint
+  to-json (Thumbprint text) = string-value text
+
+instance FromJSON_Thumbprint: FromJSON Thumbprint
+  parse-json value = with-text "thumbprint" (\text -> parser-pure (Thumbprint text)) value
+
+instance ToJSON_Did: ToJSON Did
+  to-json did = string-value (render-did did)
+
+instance FromJSON_Did: FromJSON Did
+  parse-json value = with-text "DID" (parsed parse-did) value
+
+-- | Pushed requests, by request URI.
+requests: Table Pending
+requests = Table { prefix = "par:", lifetime = 90 }
+
+-- | One-time approval codes, each for the request with this URI.
+approvals: Table String
+approvals = Table { prefix = "consent:", lifetime = 60 }
+
+codes: Table Pending
+codes = Table { prefix = "code:", lifetime = 60 }
+
+-- | Grants by the hash of their access token.
+accesses: Table Grant
+accesses = Table { prefix = "access-v2:", lifetime = 300 }
+
+refreshes: Table Grant
+refreshes = Table { prefix = "refresh-v2:", lifetime = 3600 }
+
+store: forall a. (ToJSON a) => Context -> Table a -> String -> a -> [IO] Result Failure Unit
+store context table name value = map-err (\_ -> Unavailable) (issue table name value context.now)
+
+find-pending: Context -> Table Pending -> String -> [IO] Option Pending
+find-pending context table name = do
+  item <-? result-to-option (peek table name context.now)
+  _ <-? ensure (item.issuer == context.origin)
+  Some item
+
+find-grant: Context -> Table Grant -> String -> [IO] Option Grant
+find-grant context table name = do
+  grant <-? result-to-option (peek table name context.now)
+  _ <-? ensure (grant.issuer == context.origin)
+  Some grant

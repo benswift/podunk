@@ -1,0 +1,109 @@
+-- The token endpoints: exchange, refresh and revocation, and the check that
+-- a resource request makes.
+import check
+import clients
+import credentials
+import data/int
+import data/json
+import data/list
+import data/option
+import data/result
+import data/string
+import dpop (Thumbprint)
+import effect/random (random-hex)
+import forms
+import grants
+import json (object)
+import jwt (url-hash)
+import possession
+import relation/eq
+import reply
+import syntax
+import text/http
+import text/url (UrlValues)
+import tickets
+
+export exchange, revoke, granted-scope
+
+-- | Issue a token pair that only the holder of a key can use.
+mint: Context -> Client -> Scope -> Thumbprint -> [IO] Result Failure HttpWireResponse
+mint context client scope key = do
+  access <- random-hex 32
+  refresh <- random-hex 32
+  let grant = Grant { ref = url-hash access, client, scope, issuer = context.origin, key, sub = context.owner }
+  _ <-? store context accesses grant.ref grant
+  _ <-? store context refreshes refresh grant
+  Ok (private-reply 200 (object [
+    ("token_type", JStr "DPoP"),
+    ("access_token", JStr access),
+    ("refresh_token", JStr refresh),
+    ("sub", JStr (render-did context.owner)),
+    ("scope", JStr (render-scope scope)),
+    ("expires_in", JNum (nat-to-int accesses.lifetime))]))
+
+exchange: Context -> Thumbprint -> UrlValues -> [IO] Result Failure HttpWireResponse
+exchange context key form = do
+  client <-? option-to-result InvalidRequest (client-param form)
+  case param form "grant_type" of
+    Some "authorization_code" -> exchange-code context key client form
+    Some "refresh_token" -> exchange-refresh context key client form
+    _ -> Err InvalidRequest
+
+exchange-code: Context -> Thumbprint -> Client -> UrlValues -> [IO] Result Failure HttpWireResponse
+exchange-code context key client form = do
+  code <-? option-to-result InvalidGrant (param form "code")
+  item <-? option-to-result InvalidGrant (find-pending context codes code)
+  let bound = item.client == client && item.key == key && param form "redirect_uri" == Some item.redirect
+  _ <-? expect (bound && verifier-ok item form) InvalidGrant
+  _ <-? map-err (\_ -> InvalidGrant) (consume codes code context.now)
+  mint context client item.scope key
+
+verifier-ok: Pending -> UrlValues -> Bool
+verifier-ok item form = case param form "code_verifier" of
+  Some verifier -> is-unreserved 43 128 verifier && url-hash verifier == item.pkce
+  None -> False
+
+exchange-refresh: Context -> Thumbprint -> Client -> UrlValues -> [IO] Result Failure HttpWireResponse
+exchange-refresh context key client form = do
+  token <-? option-to-result InvalidGrant (param form "refresh_token")
+  grant <-? option-to-result InvalidGrant (find-grant context refreshes token)
+  _ <-? expect (grant.client == client && grant.key == key && grant.sub == context.owner) InvalidGrant
+  _ <-? map-err (\_ -> Unavailable) (consume-pair refreshes token grant context.now)
+  mint context client grant.scope key
+
+-- | Revoke a refresh or access token together with its pair. Unknown tokens
+-- and tokens of another client get the same empty success.
+revoke: Context -> Thumbprint -> UrlValues -> [IO] Result Failure HttpWireResponse
+revoke context key form = do
+  client <-? option-to-result InvalidRequest (client-param form)
+  token <-? option-to-result InvalidRequest (param form "token")
+  _ <-? expect (token /= "") InvalidRequest
+  _ <-? (case peek refreshes token context.now of
+    Ok grant -> revoke-grant context key client refreshes token grant
+    Err StoreFailed -> Err Unavailable
+    Err Missing -> revoke-access context key client (url-hash token))
+  Ok (private-reply 200 (object []))
+
+revoke-access: Context -> Thumbprint -> Client -> String -> [IO] Result Failure Unit
+revoke-access context key client name = case peek accesses name context.now of
+  Ok grant -> revoke-grant context key client accesses name grant
+  Err StoreFailed -> Err Unavailable
+  Err Missing -> Ok ()
+
+revoke-grant: Context -> Thumbprint -> Client -> Table Grant -> String -> Grant -> [IO] Result Failure Unit
+revoke-grant context key client table name grant =
+  if grant.client == client && grant.key == key && grant.issuer == context.origin
+    then map-err (\_ -> Unavailable) (consume-pair table name grant context.now)
+    else Ok ()
+
+-- | The scope of the access token that a request presents, with proof that
+-- the sender holds its key.
+granted-scope: Context -> HttpWireRequest -> [IO] Result Failure Scope
+granted-scope context request = do
+  token <-? case credential request of
+    DPoP token | is-unreserved 64 64 token -> Ok token
+    _ -> Err InvalidToken
+  grant <-? option-to-result InvalidToken (find-grant context accesses (url-hash token))
+  key <-? option-to-result (ProofNeeded ResourceServer) (bound-key context request (Some token))
+  _ <-? expect (key == grant.key && grant.sub == context.owner) InvalidToken
+  Ok grant.scope

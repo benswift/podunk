@@ -3,9 +3,11 @@ import appview
 import batch
 import blobs
 import catalog
+import category/functor ((<$>))
 import check
 import config (read-file)
 import content
+import credentials
 import crypto/tls (TlsConfig, tls-load-x509-key-pair, tls-config-server-default, tls-config-with-curves, tls-config-with-certificate, CurveX25519MlKem768)
 import data/bytes
 import data/json
@@ -34,7 +36,6 @@ import reply
 import repository (VerifiedRepo, verify-repo)
 import repository as repo
 import session
-import storage (authorised)
 import stream (serve-local, http-limits)
 import strings (strip-prefix)
 import syntax
@@ -101,16 +102,16 @@ session-problem error = case error of
   InvalidToken -> problem 401 "InvalidToken" "Invalid or expired session"
   SessionUnavailable -> internal "Session unavailable"
 
-session-response: Did -> Did -> SessionAction -> HttpWireRequest -> [IO] HttpWireResponse
-session-response service owner action request =
+session-response: Parties -> SessionAction -> HttpWireRequest -> [IO] HttpWireResponse
+session-response parties action request =
   let typed = case action of
         Login -> json-input request
         Inspect -> True
         Refresh -> True
         Logout -> True
   in if not typed then invalid "Expected JSON"
-  else case session-request service owner action (authorization request) (req-body request) of
-    Ok (Session json) -> resp-with-header (reply 200 json) "Cache-Control" "no-store"
+  else case session-request parties action (credential request) (req-body request) of
+    Ok (Session json) -> private-reply 200 json
     Ok LoggedOut -> empty
     Err error -> session-problem error
 
@@ -130,15 +131,11 @@ parse-action route = case route of
 
 -- | What the caller's credentials allow.
 authority: Server -> Account -> HttpWireRequest -> [IO] Result HttpWireResponse Authority
-authority server account request =
-  if dpop-token request then (case account.transport of
-    Hybrid -> Err (problem 401 "InvalidToken" "Loopback OAuth only")
-    Plain -> do
-      collection <-? write-proof server.origin account.identity.did request
-      Ok (CreateIn collection))
-  else do
-    let token = authorization request
-    allowed <- (if authorised token then True else access-ok token)
+authority server account request = case (credential request, account.transport) of
+  (DPoP _, Hybrid) -> Err (problem 401 "InvalidToken" "Loopback OAuth only")
+  (DPoP _, Plain) -> CreateIn <$> granted-collection server.origin account.identity.did request
+  (presented, _) -> do
+    allowed <- (if is-operator presented then True else is-live presented)
     _ <-? expect allowed (problem 401 "AuthenticationRequired" "Expected access token")
     Ok FullAccess
 
@@ -182,7 +179,7 @@ action-response server head account request = settle (do
 view-response: Did -> String -> HttpWireRequest -> [IO] HttpWireResponse
 view-response owner method request = settle (do
   _ <-? expect (req-method request == "GET") expected-get
-  allowed <- access-ok (authorization request)
+  allowed <- is-live (credential request)
   _ <-? expect allowed (problem 401 "AuthenticationRequired" "Session required")
   answer <- view-query owner method (req-raw-query request)
   option-to-result (problem 502 "UpstreamFailure" "AppView unavailable") answer)
@@ -205,7 +202,7 @@ active-request: Server -> Account -> HttpWireRequest -> [IO] HttpWireResponse
 active-request server account request = case (parse-route request, account.transport, parse-session request) of
   (Some route, Plain, _) -> oauth-request server.origin account.identity.did route request
   (Some _, Hybrid, _) -> invalid "Loopback OAuth only"
-  (None, _, Some action) -> session-response server.service account.identity.did action request
+  (None, _, Some action) -> session-response (Parties { service = server.service, owner = account.identity.did }) action request
   (None, _, None) -> repository-request server account request
 
 deactivated-request: Server -> Account -> HttpWireRequest -> HttpWireResponse
@@ -225,7 +222,7 @@ valid-advice body = bytes-len body <= 4096 && (case parse body of
 
 change-status: Status -> HttpWireRequest -> [IO] HttpWireResponse
 change-status status request = settle (do
-  operator <- authorised (authorization request)
+  operator <- is-operator (credential request)
   _ <-? expect operator (problem 401 "AuthenticationRequired" "Operator token required")
   let valid = case status of
         Active -> bytes-len (req-body request) == 0
@@ -246,12 +243,17 @@ account-request server account request = case (req-method request, req-path requ
     Some Deactivated -> deactivated-request server account request
     None -> internal "Account state unavailable"
 
+has-dpop: HttpWireRequest -> Bool
+has-dpop request = case credential request of
+  DPoP _ -> True
+  _ -> False
+
 -- | The request budget a request draws on.
 request-budget: HttpWireRequest -> Budget
 request-budget request = case (req-method request, req-path request) of
   -- A login that is not JSON fails before any credential check.
   ("POST", "/xrpc/com.atproto.server.createSession") -> if json-input request then Logins else Unmetered
-  _ | is-some (parse-route request) || dpop-token request -> OAuthRequests
+  _ | is-some (parse-route request) || has-dpop request -> OAuthRequests
   (_, "/xrpc/com.atproto.server.activateAccount") -> StatusChanges
   (_, "/xrpc/com.atproto.server.deactivateAccount") -> StatusChanges
   _ -> Unmetered

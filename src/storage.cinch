@@ -8,9 +8,7 @@ import data/bytes/build (bytes-concat)
 import data/machine
 import data/nat
 import data/option
-import data/string
 
-export authorised
 export Snapshot (..), load-snapshot, load-packed, open-snapshot
 export SaveResult (..), create-head, replace-head, clear-restored-grants
 
@@ -24,17 +22,9 @@ data SaveResult
   | SaveFailed
   deriving (Eq)
 
-foreign import ccall "pds_authorised" authorised-raw: I64 -> I64 -> [IO] I64
 foreign import ccall "pds_store" store-raw: I64 -> I64 -> I64 -> I64 -> [IO] I64
 foreign import ccall "pds_read" read-raw: I64 -> I64 -> [IO] I64
 foreign import ccall "pds_clear_grants" clear-grants-raw: I64 -> I64 -> [IO] I64
-
--- | Whether an Authorization header carries the operator token.
-authorised: String -> [IO] Bool
-authorised header = do
-  let bytes = string-to-bytes header
-  status <- hold bytes (authorised-raw (bytes-data bytes) (bytes-len-i64 bytes))
-  status == 1
 
 -- An empty previous value inserts a head only if none exists.
 save: Bytes -> Bytes -> [IO] SaveResult

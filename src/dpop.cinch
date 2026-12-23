@@ -1,8 +1,10 @@
+-- DPoP proofs (RFC 9449), which show that a client holds its private key.
 import check
 import crypto/ecdsa (ecdsa-verify)
 import crypto/p256 (P256PublicKey, p256-public-key)
 import data/bytes
 import data/bytes/build (bytes-concat)
+import data/int
 import data/json
 import data/list
 import data/option
@@ -10,17 +12,30 @@ import data/result
 import data/string
 import json (object, field, text-field, parse)
 import jwt (url-hash)
+import relation/eq
 import strings (cut, decode-base64url)
 import text/json (print-json)
 
-export Expected (..), Proof (..), proof-nonce, verify-proof
+export Thumbprint (..), Expected (..), Proof (..), proof-nonce, verify-proof
 
 -- | What a proof must be bound to.
-data Expected = { method: String, url: String, nonce: String, now: Int, access: Option String }
+data Expected = { method: String, url: String, nonce: String, now: Nat, access: Option String }
 
--- | A verified proof. The caller must still bind the thumbprint to the
--- grant and consume the ID atomically before authorising an operation.
-data Proof = { thumbprint: String, id: String }
+-- | The RFC 7638 name of a client's key.
+data Thumbprint
+  | Thumbprint String
+  deriving (Eq)
+
+-- | A verified proof. The caller must still match the key with the grant and
+-- consume the ID atomically before it authorises anything.
+data Proof = { key: Thumbprint, id: String }
+
+-- | How many seconds a proof stays valid, and how far ahead its clock may be.
+max-age: Int
+max-age = 60
+
+max-skew: Int
+max-skew = 5
 
 data Parts = { header: Json, claims: Json, signed: String, sig: Bytes }
 
@@ -43,7 +58,7 @@ absent: String -> Json -> Bool
 absent name json = is-none (field name json)
 
 has: Json -> String -> String -> Bool
-has json name expected = maybe False (_ == expected) (text-field name json)
+has json name expected = text-field name json == Some expected
 
 coordinate: String -> Json -> Option (String, Bytes)
 coordinate name jwk = do
@@ -53,14 +68,14 @@ coordinate name jwk = do
   Some (text, raw)
 
 -- | A P-256 public key and its RFC 7638 thumbprint.
-public-jwk: Json -> Option (P256PublicKey, String)
+public-jwk: Json -> Option (P256PublicKey, Thumbprint)
 public-jwk jwk = do
   _ <-? ensure (has jwk "kty" "EC" && has jwk "crv" "P-256" && absent "d" jwk)
   (x, raw-x) <-? coordinate "x" jwk
   (y, raw-y) <-? coordinate "y" jwk
   key <-? result-to-option (p256-public-key (bytes-concat [bytes-from-list [4], raw-x, raw-y]))
   let canonical = object [("crv", JStr "P-256"), ("kty", JStr "EC"), ("x", JStr x), ("y", JStr y)]
-  Some (key, url-hash (print-json canonical))
+  Some (key, Thumbprint (url-hash (print-json canonical)))
 
 header-ok: Json -> Bool
 header-ok header =
@@ -82,11 +97,12 @@ verify-proof expected jwt = do
   issued <-? case field "iat" parts.claims of
     Some (JNum n) -> Some n
     _ -> None
-  _ <-? ensure (issued >= expected.now - 60 && issued <= expected.now + 5)
+  let now = nat-to-int expected.now
+  _ <-? ensure (issued >= now - max-age && issued <= now + max-skew)
   jwk <-? field "jwk" parts.header
-  (key, thumbprint) <-? public-jwk jwk
-  _ <-? ensure (ecdsa-verify key (sha256-bytes (string-to-bytes parts.signed)) parts.sig)
-  Some (Proof { thumbprint, id })
+  (public, key) <-? public-jwk jwk
+  _ <-? ensure (ecdsa-verify public (sha256-bytes (string-to-bytes parts.signed)) parts.sig)
+  Some (Proof { key, id })
 
 -- | The nonce a proof claims. It is untrusted until `verify-proof` succeeds
 -- and the nonce is consumed.

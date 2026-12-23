@@ -1,0 +1,41 @@
+-- OAuth request parameters, each of which can appear only once.
+import check
+import clients
+import data/bytes
+import data/char
+import data/list
+import data/option
+import data/string
+import reply (single-header)
+import text/http
+import text/url (UrlValues, url-parse-query, url-values-get-all)
+
+export parse-form, param, client-param, is-unreserved
+
+max-form-bytes: Nat
+max-form-bytes = 8192
+
+parse-form: HttpWireRequest -> Option UrlValues
+parse-form request = do
+  mime <-? single-header request "Content-Type"
+  _ <-? ensure (mime == "application/x-www-form-urlencoded" && bytes-len (req-body request) <= max-form-bytes)
+  case url-parse-query (req-body request) of
+    (form, None) -> Some form
+    (_, Some _) -> None
+
+param: UrlValues -> String -> Option String
+param params name = case url-values-get-all (string-to-bytes name) params of
+  [raw] -> string-from-bytes raw
+  _ -> None
+
+client-param: UrlValues -> Option Client
+client-param params = do
+  text <-? param params "client_id"
+  parse-client text
+
+-- | Whether text is made of URI unreserved characters and has a length in
+-- the given range. Codes, tokens and verifiers all are.
+is-unreserved: Nat -> Nat -> String -> Bool
+is-unreserved least most text =
+  let size = string-byte-length text
+  in size >= least && size <= most && all (\c -> is-ascii-alpha-numeric c || elem c ['-', '.', '_', '~']) (unpack text)

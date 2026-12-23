@@ -1,9 +1,10 @@
--- App-password sessions: signed token pairs whose digests are kept in SQLite.
+-- App-password sessions. Tokens are signed JWTs, and SQLite holds a digest
+-- of each one that can still be used.
 import buffer (hold)
 import check
 import clock
 import config (read-file, local-handle)
-import crypto/constant-time (constant-bytes-equal)
+import credentials
 import crypto/hmac (hmac-sha256-once)
 import data/bytes
 import data/bytes/build (bytes-concat)
@@ -18,10 +19,13 @@ import data/string
 import effect/random (random-hex)
 import json (object, text-field, parse)
 import jwt
-import strings (strip-prefix)
 import syntax
 
-export SessionAction (..), SessionError (..), Granted (..), session-request, access-ok
+export Parties (..), SessionAction (..), SessionError (..), Granted (..)
+export session-request, is-live
+
+-- | The server that issues a token and the account it is for.
+data Parties = { service: Did, owner: Did }
 
 data SessionAction
   | Inspect
@@ -39,12 +43,6 @@ data Granted
   | Session Json
   | LoggedOut
 
-data Ledger
-  | Check
-  | Remove
-  | Open
-  | Rotate
-
 data TokenKind
   | AccessToken
   | RefreshToken
@@ -54,111 +52,124 @@ lifetime kind = case kind of
   AccessToken -> 7200
   RefreshToken -> 7776000
 
+-- | SHA-256 of a token.
+data Digest
+  | Digest Bytes
+
+digest: String -> Digest
+digest token = Digest (sha256-bytes (string-to-bytes token))
+
+data Pair = { access: Digest, refresh: Digest }
+
+-- | One statement against the table of live sessions.
+data Statement
+  | FindAccess Digest
+  | Remove Digest
+  | Open Pair
+  -- | Replace the session with this refresh token.
+  | Rotate Digest Pair
+
+-- | The number native/storage.c gives a statement, and its digests.
+operands: Statement -> (I64, Bytes)
+operands statement = case statement of
+  FindAccess (Digest access) -> (0, access)
+  Remove (Digest refresh) -> (1, refresh)
+  -- There is no earlier session to name, so the first digest is unused.
+  Open fresh -> (2, digests (Digest (bytes-new 32)) fresh)
+  Rotate previous fresh -> (3, digests previous fresh)
+
+digests: Digest -> Pair -> Bytes
+digests (Digest previous) fresh = case (fresh.access, fresh.refresh) of
+  (Digest access, Digest refresh) -> bytes-concat [previous, access, refresh]
+
 foreign import ccall "pds_session" session-raw: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
 
--- | Run one statement over concatenated token digests. True means a row
--- changed or matched. None means storage failed.
-ledger: Ledger -> List Bytes -> Nat -> [IO] Option Bool
-ledger operation digests now = do
-  let hashes = bytes-concat digests
-  issued <-? checked-nat-to-i64 now
-  access-expiry <-? checked-nat-to-i64 (now + lifetime AccessToken)
-  refresh-expiry <-? checked-nat-to-i64 (now + lifetime RefreshToken)
-  let code = case operation of
-        Check -> 0
-        Remove -> 1
-        Open -> 2
-        Rotate -> 3
+-- | Run a statement that has to find or change a session.
+run: Statement -> Nat -> [IO] Result SessionError Unit
+run statement now = do
+  let (code, hashes) = operands statement
+  let instant = \n -> option-to-result SessionUnavailable (checked-nat-to-i64 n)
+  issued <-? instant now
+  access-expiry <-? instant (now + lifetime AccessToken)
+  refresh-expiry <-? instant (now + lifetime RefreshToken)
   status <- hold hashes (session-raw code (bytes-data hashes) (bytes-len-i64 hashes) issued access-expiry refresh-expiry)
   case status of
-    1 -> Some True
-    0 -> Some False
-    _ -> None
+    1 -> Ok ()
+    0 -> Err InvalidToken
+    _ -> Err SessionUnavailable
 
-digest: String -> Bytes
-digest text = sha256-bytes (string-to-bytes text)
+presented-digest: Credential -> Result SessionError Digest
+presented-digest presented = case presented of
+  Bearer token -> Ok (digest token)
+  DPoP _ -> Err InvalidToken
+  Anonymous -> Err InvalidToken
 
--- | The digest of a bearer token.
-bearer: String -> Option Bytes
-bearer header = do
-  _ <-? ensure (string-byte-length header <= 4096)
-  token <-? strip-prefix "Bearer " header
-  Some (digest token)
-
--- | Whether an Authorization header carries a live access token.
-access-ok: String -> [IO] Bool
-access-ok header = case (do
-  hash <-? bearer header
-  now <-? now-seconds
-  ledger Check [hash] now) of
-    Some True -> True
-    _ -> False
+-- | Whether this is the access token of a live session.
+is-live: Credential -> [IO] Bool
+is-live presented = is-ok (do
+  token <-? presented-digest presented
+  now <-? option-to-result SessionUnavailable now-seconds
+  run (FindAccess token) now)
 
 profile: Did -> Handle -> List (String, Json)
 profile owner name = [("did", JStr (render-did owner)), ("handle", JStr (render-handle name))]
 
-mint: Bytes -> Did -> Did -> Nat -> String -> TokenKind -> String
-mint secret service owner now nonce kind =
-  let
-    (typ, scope) = case kind of
-      AccessToken -> ("at+jwt", "com.atproto.access")
-      RefreshToken -> ("refresh+jwt", "com.atproto.refresh")
-    header = object [("typ", JStr typ), ("alg", JStr "HS256")]
-    claims = object [
-      ("scope", JStr scope),
-      ("jti", JStr nonce),
-      ("sub", JStr (render-did owner)),
-      ("aud", JStr (render-did service)),
-      ("iat", JNum (nat-to-int now)),
-      ("exp", JNum (nat-to-int (now + lifetime kind)))]
-    input = signing-input header claims
-  in attach input (hmac-sha256-once secret (string-to-bytes input))
+mint: Bytes -> Parties -> Nat -> TokenKind -> [IO] String
+mint secret parties now kind = do
+  nonce <- random-hex 16
+  let (typ, scope) = case kind of
+        AccessToken -> ("at+jwt", "com.atproto.access")
+        RefreshToken -> ("refresh+jwt", "com.atproto.refresh")
+  let header = object [("typ", JStr typ), ("alg", JStr "HS256")]
+  let claims = object [
+        ("scope", JStr scope),
+        ("jti", JStr nonce),
+        ("sub", JStr (render-did parties.owner)),
+        ("aud", JStr (render-did parties.service)),
+        ("iat", JNum (nat-to-int now)),
+        ("exp", JNum (nat-to-int (now + lifetime kind)))]
+  let input = signing-input header claims
+  attach input (hmac-sha256-once secret (string-to-bytes input))
 
--- | Mint a token pair. A refresh replaces the row for the presented digest.
-issue: Did -> Did -> Handle -> Option Bytes -> Nat -> [IO] Result SessionError Granted
-issue service owner name previous now = do
+-- | Mint a token pair and store it with the given statement.
+issue: Parties -> Handle -> Nat -> (Pair -> Statement) -> [IO] Result SessionError Granted
+issue parties name now store = do
   secret <-? option-to-result SessionUnavailable (read-file "session.key")
   _ <-? expect (bytes-len secret == 32) SessionUnavailable
-  access-id <- random-hex 16
-  refresh-id <- random-hex 16
-  let access = mint secret service owner now access-id AccessToken
-  let refresh = mint secret service owner now refresh-id RefreshToken
-  let fresh = [digest access, digest refresh]
-  result <- case previous of
-    Some hash -> ledger Rotate (hash : fresh) now
-    None -> ledger Open (bytes-new 32 : fresh) now
-  case result of
-    Some True -> Ok (Session (object (("accessJwt", JStr access) : ("refreshJwt", JStr refresh) : profile owner name)))
-    Some False -> Err (if is-some previous then InvalidToken else WrongCredentials)
-    None -> Err SessionUnavailable
+  access <- mint secret parties now AccessToken
+  refresh <- mint secret parties now RefreshToken
+  _ <-? run (store (Pair { access = digest access, refresh = digest refresh })) now
+  Ok (Session (object (("accessJwt", JStr access) : ("refreshJwt", JStr refresh) : profile parties.owner name)))
 
-login: Did -> Did -> Handle -> Nat -> Bytes -> [IO] Result SessionError Granted
-login service owner name now body = do
-  _ <-? expect (bytes-len body <= 4096) BadLogin
+-- | The longest login body.
+max-login-bytes: Nat
+max-login-bytes = 4096
+
+check-login: Did -> Handle -> Bytes -> [IO] Result SessionError Unit
+check-login owner name body = do
+  _ <-? expect (bytes-len body <= max-login-bytes) BadLogin
   input <-? option-to-result BadLogin (parse body)
   user <-? option-to-result BadLogin (text-field "identifier" input)
   password <-? option-to-result BadLogin (text-field "password" input)
-  expected <-? option-to-result SessionUnavailable (read-file "app-password")
-  -- The stored credential is 64 characters and a newline.
-  let matches = constant-bytes-equal (string-to-bytes (string-concat password "\n")) expected
-  let known = user == render-handle name || user == render-did owner
-  _ <-? expect (bytes-len expected == 65 && matches && known) WrongCredentials
-  issue service owner name None now
+  matched <-? option-to-result SessionUnavailable (matches-secret "app-password" password)
+  expect (matched && (user == render-handle name || user == render-did owner)) WrongCredentials
 
-session-request: Did -> Did -> SessionAction -> String -> Bytes -> [IO] Result SessionError Granted
-session-request service owner action header body = do
+session-request: Parties -> SessionAction -> Credential -> Bytes -> [IO] Result SessionError Granted
+session-request parties action presented body = do
   name <-? option-to-result SessionUnavailable local-handle
   now <-? option-to-result SessionUnavailable now-seconds
   case action of
-    Login -> login service owner name now body
+    Login -> do
+      _ <-? check-login parties.owner name body
+      issue parties name now Open
     Refresh -> do
-      hash <-? option-to-result InvalidToken (bearer header)
-      issue service owner name (Some hash) now
+      previous <-? presented-digest presented
+      issue parties name now (Rotate previous)
     Inspect -> do
-      hash <-? option-to-result InvalidToken (bearer header)
-      live <- ledger Check [hash] now
-      if live == Some True then Ok (Session (object (profile owner name))) else Err InvalidToken
+      token <-? presented-digest presented
+      _ <-? run (FindAccess token) now
+      Ok (Session (object (profile parties.owner name)))
     Logout -> do
-      hash <-? option-to-result InvalidToken (bearer header)
-      removed <- ledger Remove [hash] now
-      if removed == Some True then Ok LoggedOut else Err InvalidToken
+      token <-? presented-digest presented
+      _ <-? run (Remove token) now
+      Ok LoggedOut

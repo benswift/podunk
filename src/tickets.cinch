@@ -1,42 +1,29 @@
+-- Expiring OAuth state, most of it single-use. SQLite holds a digest of each
+-- ticket's name, never the name itself.
 import buffer
 import data/bytes
 import data/machine
 import data/nat
 import data/option
+import data/result
 import data/string
+import text/json/types (ToJSON, FromJSON, encode-string, either-decode-string)
 
-export Ticket (..), issue, Lookup (..), inspect, consume, consume-pair
+export Table (..), TicketError (..), issue, peek, consume, consume-pair
 
--- | Single-use and expiring OAuth state, stored by hashed name.
-data Ticket
-  | Challenge
-  | Replay
-  | Request
-  | Consent
-  | Code
-  | Access
-  | Refresh
+-- | A kind of ticket. The parameter is the type that it holds, and the
+-- lifetime is in seconds.
+data Table a = { prefix: String, lifetime: Nat }
 
-data Lookup
-  | Found String
+data TicketError
   | Missing
-  | Unavailable
+  | StoreFailed
 
 data Operation
   | Read
   | Take
   | Insert
   | TakePair
-
-prefix: Ticket -> String
-prefix kind = case kind of
-  Challenge -> "nonce:"
-  Replay -> "jti:"
-  Request -> "par:"
-  Consent -> "consent:"
-  Code -> "code:"
-  Access -> "access-v2:"
-  Refresh -> "refresh-v2:"
 
 operation-code: Operation -> I64
 operation-code operation = case operation of
@@ -45,50 +32,50 @@ operation-code operation = case operation of
   Insert -> 2
   TakePair -> 3
 
+-- | The largest value native/storage.c stores.
+max-value-bytes: Nat
+max-value-bytes = 4096
+
 foreign import ccall "pds_ticket" ticket-raw: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
 
-run: Operation -> Ticket -> String -> Bytes -> Nat -> Nat -> [IO] Option Nat
-run operation kind name buffer now ttl = do
-  let key = sha256-bytes (string-to-bytes (string-concat (prefix kind) name))
+-- | The number of bytes read or rows changed. None means that storage failed.
+run: forall a. Operation -> Table a -> String -> Bytes -> Nat -> [IO] Option Nat
+run operation table name buffer now = do
+  let key = sha256-bytes (string-to-bytes (string-concat table.prefix name))
   stamp <-? checked-nat-to-i64 now
-  expiry <-? checked-nat-to-i64 (now + ttl)
+  expiry <-? checked-nat-to-i64 (now + table.lifetime)
   status <- hold key (hold buffer (ticket-raw (operation-code operation)
     (bytes-data key) (bytes-len-i64 key)
     (bytes-data buffer) (bytes-len-i64 buffer)
     stamp expiry))
   checked-nat-from-i64 status
 
--- | Store a value for `ttl` seconds. False if the name exists.
-issue: Ticket -> String -> String -> Nat -> Nat -> [IO] Bool
-issue kind name value now ttl = case run Insert kind name (string-to-bytes value) now ttl of
-  Some 1 -> True
-  _ -> False
+-- | Store a value under a new name.
+issue: forall a. (ToJSON a) => Table a -> String -> a -> Nat -> [IO] Result TicketError Unit
+issue table name value now = case run Insert table name (string-to-bytes (encode-string value)) now of
+  Some 1 -> Ok ()
+  _ -> Err StoreFailed
 
-read-with: Operation -> Ticket -> String -> Nat -> [IO] Lookup
-read-with operation kind name now = do
-  let buffer = bytes-new 4096
-  size <- run operation kind name buffer now 0
-  case size of
-    None -> Unavailable
-    Some 0 -> Missing
-    Some n -> case try-slice buffer 0 n of
-      None -> Unavailable
-      Some bytes -> maybe Unavailable (\value -> Found value) (string-from-bytes bytes)
+read-with: forall a. (FromJSON a) => Operation -> Table a -> String -> Nat -> [IO] Result TicketError a
+read-with operation table name now = do
+  let buffer = bytes-new max-value-bytes
+  size <-? option-to-result StoreFailed (run operation table name buffer now)
+  if size == 0 then Err Missing else option-to-result StoreFailed (do
+    bytes <-? try-slice buffer 0 size
+    text <-? string-from-bytes bytes
+    result-to-option (either-decode-string text))
 
-inspect: Ticket -> String -> Nat -> [IO] Lookup
-inspect kind name now = read-with Read kind name now
+-- | Read a ticket and leave it in place.
+peek: forall a. (FromJSON a) => Table a -> String -> Nat -> [IO] Result TicketError a
+peek table name now = read-with Read table name now
 
--- | Read and delete in one statement.
-consume: Ticket -> String -> Nat -> [IO] Option String
-consume kind name now = case read-with Take kind name now of
-  Found value -> Some value
-  Missing -> None
-  Unavailable -> None
+-- | Read and delete in one statement, so only one caller can succeed.
+consume: forall a. (FromJSON a) => Table a -> String -> Nat -> [IO] Result TicketError a
+consume table name now = read-with Take table name now
 
--- | Delete an access and refresh pair, which share the exact grant,
--- including a unique access reference.
-consume-pair: Ticket -> String -> String -> Nat -> [IO] Bool
-consume-pair kind name value now = case run TakePair kind name (string-to-bytes value) now 0 of
-  Some 1 -> True
-  Some 2 -> True
-  _ -> False
+-- | Delete a ticket and the other one that holds the same value.
+consume-pair: forall a. (ToJSON a) => Table a -> String -> a -> Nat -> [IO] Result TicketError Unit
+consume-pair table name value now = case run TakePair table name (string-to-bytes (encode-string value)) now of
+  Some 1 -> Ok ()
+  Some 2 -> Ok ()
+  _ -> Err StoreFailed

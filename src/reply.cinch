@@ -1,3 +1,4 @@
+-- HTTP responses, and the request checks that most handlers share.
 import data/bytes
 import data/json
 import data/list
@@ -5,15 +6,18 @@ import data/option
 import data/result
 import data/string
 import json (object)
-import strings (strip-prefix)
 import text/http
 import text/json (print-json)
 
-export reply, problem, invalid, not-found, car, settle
-export require, json-input, authorization, dpop-token
+export reply, private-reply, problem, invalid, not-found, car, with-headers, settle
+export require, single-header, json-input
 
 reply: Nat -> Json -> HttpWireResponse
 reply code value = http-response-bytes code "application/json" (string-to-bytes (print-json value))
+
+-- | JSON that no cache may keep.
+private-reply: Nat -> Json -> HttpWireResponse
+private-reply code value = resp-with-header (reply code value) "Cache-Control" "no-store"
 
 -- | An XRPC error.
 problem: Nat -> String -> String -> HttpWireResponse
@@ -28,6 +32,9 @@ not-found = problem 400 "RepoNotFound" "Unknown repository"
 car: Bytes -> HttpWireResponse
 car bytes = http-response-bytes 200 "application/vnd.ipld.car" bytes
 
+with-headers: List (String, String) -> HttpWireResponse -> HttpWireResponse
+with-headers headers response = foldl (\made (name, value) -> resp-with-header made name value) response headers
+
 -- | Both sides of a handler's result are responses.
 settle: Result HttpWireResponse HttpWireResponse -> HttpWireResponse
 settle result = case result of
@@ -38,17 +45,14 @@ settle result = case result of
 require: HttpWireRequest -> String -> String -> Result HttpWireResponse String
 require request name message = option-to-result (invalid message) (req-query-param request name)
 
+-- | A header that appears exactly once.
+single-header: HttpWireRequest -> String -> Option String
+single-header request name = case req-header-values request name of
+  [value] -> Some value
+  _ -> None
+
 json-input: HttpWireRequest -> Bool
 json-input request = case req-header request "Content-Type" of
   Some "application/json" -> True
   Some "application/json; charset=utf-8" -> True
   _ -> False
-
--- | The Authorization header, or an empty string if it is absent or repeated.
-authorization: HttpWireRequest -> String
-authorization request = case req-header-values request "Authorization" of
-  [value] -> value
-  _ -> ""
-
-dpop-token: HttpWireRequest -> Bool
-dpop-token request = is-some (strip-prefix "DPoP " (authorization request))
