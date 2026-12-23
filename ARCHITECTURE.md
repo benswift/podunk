@@ -8,7 +8,9 @@ grapheme counting and a pthread that waits for a connection.
 ## Modules
 
 The first lines of each file in src say what it holds. A module imports only
-from its own group or one above it.
+from its own group or one above it. All modules are in one folder because the
+compiler looks for imports beside the file it is given. `cinch check` could
+not check a module in a subfolder on its own.
 
 | Group | Modules |
 | --- | --- |
