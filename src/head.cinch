@@ -1,0 +1,56 @@
+-- The account's stored repository, verified each time it is read.
+import assemble
+import check
+import clock
+import data/bytes
+import data/option
+import identity
+import relation/eq
+import repository (VerifiedRepo, verify-repo)
+import signer (local-public)
+import storage
+import syntax
+
+export Head (..), current, Startup (..), startup
+
+-- | The verified repository and the stored bytes it came from.
+data Head = { repo: VerifiedRepo, snapshot: Snapshot }
+
+current: Identity -> [IO] Option Head
+current identity = do
+  snapshot <-? load-snapshot
+  repo <-? verify-repo identity snapshot.archive
+  Some (Head { repo, snapshot })
+
+data Startup
+  | Serve
+  -- | Attest an archive stored before attestations existed. Only an operator
+  -- can ask for this, with the server stopped.
+  | Upgrade
+
+-- | Derive the account's identity from its signing key, make sure there is a
+-- head and verify what is stored.
+startup: Startup -> Did -> [IO] Option Identity
+startup mode did = do
+  key <-? local-public
+  let identity = Identity { did, key }
+  _ <-? case mode of
+    Serve -> create-first did
+    Upgrade -> upgrade identity
+  _ <-? current identity
+  Some identity
+
+-- | Store an empty repository unless the account already has a head.
+create-first: Did -> [IO] Option Unit
+create-first did = do
+  rev <-? revision-now
+  built <-? local-repo did rev []
+  result <- create-head built.archive
+  ensure (result /= SaveFailed)
+
+upgrade: Identity -> [IO] Option Unit
+upgrade identity = do
+  archive <-? load-packed
+  _ <-? verify-repo identity archive
+  result <- replace-head archive archive
+  ensure (result == Saved)

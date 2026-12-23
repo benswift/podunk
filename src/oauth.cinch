@@ -420,7 +420,7 @@ resource-proof origin owner request now = do
     Some key -> if key == grant.key && grant.subject == render-did owner then Ok grant.scope else Err rejected
 
 -- | The collection this request's token may create records in.
-write-proof: String -> Did -> HttpWireRequest -> [IO] Result HttpWireResponse String
+write-proof: String -> Did -> HttpWireRequest -> [IO] Result HttpWireResponse Nsid
 write-proof origin owner request = do
   now <-? option-to-result unavailable now-seconds
   scope <-? resource-proof origin owner request now

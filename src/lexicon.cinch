@@ -1,260 +1,369 @@
-import buffer (hold)
+-- Lexicon schemas (https://atproto.com/specs/lexicon). A catalogue is parsed
+-- once, and records are then checked against its types.
+import category/functor ((<$>))
+import category/traversable
 import check
 import data/bytes
 import data/int
 import data/json
 import data/list
-import data/machine
 import data/nat
 import data/option
 import data/result
 import data/string
 import formats
-import json (field, text-field)
+import graphemes
+import json (field, items, members, optional, text-field, texts)
 import language
 import path
+import relation/eq
 import strings (cut)
 import syntax
 import text/base64/encoding (base64-raw-standard-encoding, base64-standard-encoding, base64-decode-bytes)
 
-export schema-ok, record-ok
+export Document, parse-document
+export Catalog, parse-catalog, describes, record-ok
 
-foreign import ccall "pds_graphemes" count-clusters: I64 -> I64 -> [IO] I64
+-- | A definition in some document. `main` is written out in full.
+data Reference = { document: Nsid, part: String } deriving (Eq)
 
-has: String -> Json -> Bool
-has key json = is-some (field key json)
+-- | Inclusive limits. An absent one always holds.
+data Range = { least: Option Int, most: Option Int }
 
-has-text: Json -> String -> String -> Bool
-has-text json key expected = maybe False (_ == expected) (text-field key json)
+data Schema
+  | Boolean (Option (List Bool))
+  | Integer Range (Option (List Int))
+  | Text TextRules
+  | Binary Range
+  | Link
+  | Blob BlobRules
+  | Unknown
+  | Object ObjectRules
+  | Array Range Schema
+  | Ref Reference
+  | Union UnionRules
 
-is-object: Json -> Bool
-is-object value = case value of
-  JObjEnd -> True
-  JObj _ _ _ -> True
-  _ -> False
+-- | `length` counts bytes. `choices` combines `const` and `enum`.
+data TextRules = {
+  format: String -> Bool, length: Range, graphemes: Range,
+  choices: Option (List String) }
 
-includes: String -> Json -> Bool
-includes name values = case values of
-  JArr (JStr value) rest -> name == value || includes name rest
-  _ -> False
+data BlobRules = { accept: Option (List String), size: Range }
 
--- | An optional array, empty when absent.
-list-field: String -> Json -> Json
-list-field key json = from-option JArrEnd (field key json)
+data ObjectRules = {
+  required: List String, nullable: List String,
+  properties: List (String, Schema) }
 
-primary-kind: String -> Bool
-primary-kind kind = elem kind ["query", "procedure", "subscription", "permission-set", "record"]
+data UnionRules = { variants: List Reference, closed: Bool }
 
-ordinary-kind: String -> Bool
-ordinary-kind kind = elem kind ["boolean", "integer", "string", "bytes", "cid-link", "blob", "array", "object", "token"]
+data KeyRule
+  | AnyKey
+  | TidKey
+  | NsidKey
+  | Literal RecordKey
 
-record-shape: Json -> Bool
-record-shape def = case field "record" def of
-  Some json -> has-text json "type" "object" && has "properties" json
-  None -> False
+data Definition
+  | Record KeyRule ObjectRules
+  | Data Schema
+  -- | A name that stands for itself.
+  | Token
+  -- | A query, procedure, subscription or permission set.
+  | Interface
 
-def-ok: String -> Json -> Bool
-def-ok label def = case text-field "type" def of
-  Some "record" -> label == "main" && record-shape def
-  Some kind -> ordinary-kind kind || (primary-kind kind && label == "main")
-  None -> False
+data Document = { id: Nsid, definitions: List (String, Definition) }
 
-defs-ok: Json -> Bool
-defs-ok defs = case defs of
-  JObjEnd -> True
-  JObj label def rest -> def-ok label def && defs-ok rest
-  _ -> False
+data Catalog
+  | Catalog (List Document)
 
-schema-ok: Json -> Bool
-schema-ok schema = case (field "lexicon" schema, field "id" schema, field "defs" schema) of
-  (Some (JNum 1), Some (JStr name), Some defs) -> is-some (parse-nsid name) && defs-ok defs
-  _ -> False
+-- | How deeply a schema or a value can nest. References can form a cycle,
+-- so this also bounds a check.
+max-depth: Nat
+max-depth = 64
 
-format-ok: Json -> String -> Bool
-format-ok schema value = case field "format" schema of
-  None -> True
-  Some (JStr name) -> case name of
-    "did" -> is-some (parse-did value)
-    "handle" -> is-some (parse-handle value)
-    "at-identifier" -> is-some (parse-identifier value)
-    "nsid" -> is-some (parse-nsid value)
-    "at-uri" -> is-some (parse-uri value)
-    "cid" -> is-some (parse-candidate value)
-    "datetime" -> is-some (parse-datetime value)
-    "language" -> is-some (parse-language value)
-    "uri" -> is-some (parse-absolute value)
-    "tid" -> is-some (parse-tid value)
-    "record-key" -> is-some (parse-key value)
+-- Parsing
+
+parse-catalog: Json -> Option Catalog
+parse-catalog json = do
+  documents <-? members json
+  Catalog <$> traverse (\(_, document) -> parse-document document) documents
+
+parse-document: Json -> Option Document
+parse-document json = case field "lexicon" json of
+  Some (JNum 1) -> do
+    name <-? text-field "id" json
+    id <-? parse-nsid name
+    defs <-? field "defs" json
+    parts <-? members defs
+    definitions <-? traverse (\(part, def) -> (\parsed -> (part, parsed)) <$> parse-definition id part def) parts
+    Some (Document { id, definitions })
+  _ -> None
+
+-- Some kinds of definition can only be `main`. An unknown value, a reference
+-- or a union cannot have a name at all.
+parse-definition: Nsid -> String -> Json -> Option Definition
+parse-definition home part json = do
+  kind <-? text-field "type" json
+  case kind of
+    "record" | part == "main" -> parse-record home json
+    "token" -> Some Token
+    _ | elem kind ["query", "procedure", "subscription", "permission-set"] ->
+      if part == "main" then Some Interface else None
+    _ | elem kind ["boolean", "integer", "string", "bytes", "cid-link", "blob", "array", "object"] ->
+      Data <$> parse-schema home max-depth json
+    _ -> None
+
+parse-record: Nsid -> Json -> Option Definition
+parse-record home json = do
+  rule <-? text-field "key" json
+  key <-? parse-key-rule rule
+  record <-? field "record" json
+  schema <-? parse-schema home max-depth record
+  case schema of
+    Object rules -> Some (Record key rules)
+    _ -> None
+
+parse-key-rule: String -> Option KeyRule
+parse-key-rule rule = case rule of
+  "any" -> Some AnyKey
+  "tid" -> Some TidKey
+  "nsid" -> Some NsidKey
+  _ -> do
+    (kind, key) <-? cut ":" rule
+    _ <-? ensure (kind == "literal")
+    Literal <$> parse-key key
+
+parse-schema: Nsid -> Nat -> Json -> Option Schema
+parse-schema home depth json = if depth == 0 then None else do
+  kind <-? text-field "type" json
+  case kind of
+    "boolean" -> Boolean <$> parse-choices boolean json
+    "integer" -> do
+      range <-? parse-range "minimum" "maximum" json
+      Integer range <$> parse-choices integer json
+    "string" -> Text <$> parse-text json
+    "bytes" -> Binary <$> parse-range "minLength" "maxLength" json
+    "cid-link" -> Some Link
+    "blob" -> do
+      accept <-? optional "accept" texts json
+      size <-? parse-range "minSize" "maxSize" json
+      Some (Blob (BlobRules { accept, size }))
+    "unknown" -> Some Unknown
+    "object" -> do
+      required <-? optional "required" texts json
+      nullable <-? optional "nullable" texts json
+      listed <-? field "properties" json
+      named <-? members listed
+      properties <-? traverse (\(name, inner) -> (\schema -> (name, schema)) <$> parse-schema home (depth - 1) inner) named
+      Some (Object (ObjectRules {
+        required = from-option [] required, nullable = from-option [] nullable, properties }))
+    "array" -> do
+      range <-? parse-range "minLength" "maxLength" json
+      inner <-? field "items" json
+      Array range <$> parse-schema home (depth - 1) inner
+    "ref" -> do
+      name <-? text-field "ref" json
+      Ref <$> parse-reference home name
+    "union" -> do
+      listed <-? field "refs" json
+      names <-? texts listed
+      variants <-? traverse (parse-reference home) names
+      closed <-? optional "closed" boolean json
+      Some (Union (UnionRules { variants, closed = from-option False closed }))
+    _ -> None
+
+parse-text: Json -> Option TextRules
+parse-text json = do
+  name <-? optional "format" string json
+  format <-? case name of
+    None -> Some (\_ -> True)
+    Some known -> parse-format known
+  length <-? parse-range "minLength" "maxLength" json
+  graphemes <-? parse-range "minGraphemes" "maxGraphemes" json
+  choices <-? parse-choices string json
+  Some (TextRules { format, length, graphemes, choices })
+
+-- | A format is the verdict of the parser for that kind of string.
+parse-format: String -> Option (String -> Bool)
+parse-format name = case name of
+  "did" -> Some (accepts parse-did)
+  "handle" -> Some (accepts parse-handle)
+  "at-identifier" -> Some (accepts parse-identifier)
+  "nsid" -> Some (accepts parse-nsid)
+  "at-uri" -> Some (accepts parse-uri)
+  "cid" -> Some (accepts parse-candidate)
+  "datetime" -> Some (accepts parse-datetime)
+  "language" -> Some (accepts parse-language)
+  "uri" -> Some (accepts parse-absolute)
+  "tid" -> Some (accepts parse-tid)
+  "record-key" -> Some (accepts parse-key)
+  _ -> None
+
+accepts: forall a. (String -> Option a) -> String -> Bool
+accepts read text = is-some (read text)
+
+-- | `nsid`, `nsid#part` or, within a document, `#part`.
+parse-reference: Nsid -> String -> Option Reference
+parse-reference home name = case cut "#" name of
+  Some ("", part) -> Some (Reference { document = home, part })
+  _ -> parse-absolute-reference name
+
+parse-absolute-reference: String -> Option Reference
+parse-absolute-reference name = do
+  let (base, part) = from-option (name, "main") (cut "#" name)
+  document <-? parse-nsid base
+  Some (Reference { document, part })
+
+parse-range: String -> String -> Json -> Option Range
+parse-range low high json = do
+  least <-? optional low integer json
+  most <-? optional high integer json
+  Some (Range { least, most })
+
+parse-choices: forall a. (Eq a) => (Json -> Option a) -> Json -> Option (Option (List a))
+parse-choices read json = do
+  constant <-? optional "const" read json
+  listed <-? optional "enum" items json
+  choices <-? case listed of
+    None -> Some None
+    Some values -> Some <$> traverse read values
+  Some (case constant of
+    None -> choices
+    Some value -> Some (filter (_ == value) (from-option [value] choices)))
+
+boolean: Json -> Option Bool
+boolean json = case json of
+  JBool value -> Some value
+  _ -> None
+
+integer: Json -> Option Int
+integer json = case json of
+  JNum value -> Some value
+  _ -> None
+
+string: Json -> Option String
+string json = case json of
+  JStr value -> Some value
+  _ -> None
+
+-- Checking
+
+find-definition: Reference -> Catalog -> Option Definition
+find-definition name (Catalog documents) = do
+  document <-? find (\item -> item.id == name.document) documents
+  lookup name.part document.definitions
+
+-- | Whether the catalogue has a document for a collection.
+describes: Nsid -> Catalog -> Bool
+describes nsid (Catalog documents) = any (\item -> item.id == nsid) documents
+
+-- | A string whose graphemes are still to be counted.
+data Count = { text: String, limits: Range }
+
+-- | Check a record and its key against the schema for its collection.
+record-ok: Catalog -> RepoPath -> Json -> [IO] Bool
+record-ok catalog path record =
+  case find-definition (Reference { document = path.collection, part = "main" }) catalog of
+    Some (Record rule rules) | key-ok rule path.key -> (case check-object catalog max-depth rules record of
+      Some counts -> counts-ok counts
+      None -> False)
     _ -> False
-  Some _ -> False
 
--- | Compare with an optional limit. A limit that is not a number fails.
-limit-ok: (Int -> Bool) -> Option Json -> Bool
-limit-ok within limit = case limit of
-  None -> True
-  Some (JNum n) -> within n
-  Some _ -> False
+counts-ok: List Count -> [IO] Bool
+counts-ok counts = case counts of
+  [] -> True
+  count : rest -> case count-graphemes count.text of
+    Some n | within count.limits n -> counts-ok rest
+    _ -> False
 
-bounds: Json -> String -> String -> Int -> Bool
-bounds schema low high n = limit-ok (_ <= n) (field low schema) && limit-ok (_ >= n) (field high schema)
+key-ok: KeyRule -> RecordKey -> Bool
+key-ok rule key = case rule of
+  AnyKey -> True
+  TidKey -> accepts parse-tid (render-key key)
+  NsidKey -> accepts parse-nsid (render-key key)
+  Literal expected -> key == expected
 
-length-ok: Json -> Nat -> Bool
-length-ok schema n = bounds schema "minLength" "maxLength" (nat-to-int n)
+in-range: Range -> Int -> Bool
+in-range range n = maybe True (_ <= n) range.least && maybe True (_ >= n) range.most
 
-graphemes-ok: Json -> String -> [IO] Bool
-graphemes-ok schema value =
-  if not (has "minGraphemes" schema || has "maxGraphemes" schema) then True else do
-    let raw = string-to-bytes value
-    n <- hold raw (count-clusters (bytes-data raw) (bytes-len-i64 raw))
-    n >= 0 && bounds schema "minGraphemes" "maxGraphemes" (int-from-i64 n)
+within: Range -> Nat -> Bool
+within range n = in-range range (nat-to-int n)
 
--- | Equality of scalars, the only values `const` and `enum` can hold.
-same: Json -> Json -> Bool
-same a b = case (a, b) of
-  (JNum x, JNum y) -> x == y
-  (JStr x, JStr y) -> x == y
-  (JBool x, JBool y) -> x == y
-  _ -> False
+limited: Range -> Bool
+limited range = is-some range.least || is-some range.most
 
-contains-value: Json -> Json -> Bool
-contains-value value items = case items of
-  JArr item rest -> same item value || contains-value value rest
-  _ -> False
+chosen: forall a. (Eq a) => Option (List a) -> a -> Bool
+chosen choices value = maybe True (elem value) choices
 
-allowed: Json -> Json -> Bool
-allowed schema value =
-  maybe True (same value) (field "const" schema) && maybe True (contains-value value) (field "enum" schema)
+-- | A verdict with no graphemes to count.
+settled: Bool -> Option (List Count)
+settled ok = if ok then Some [] else None
 
-mime-ok: String -> Json -> Bool
-mime-ok mime accepted =
-  let family = maybe mime (\(name, _) -> name) (cut "/" mime)
-  in any (\pattern -> includes pattern accepted) [mime, string-concat family "/*", "*/*"]
+-- | Check a value. Counting graphemes needs a foreign call, so those checks
+-- are returned for the caller to finish.
+check: Catalog -> Nat -> Schema -> Json -> Option (List Count)
+check catalog depth schema value = if depth == 0 then None else case (schema, value) of
+  (Boolean choices, JBool flag) -> settled (chosen choices flag)
+  (Integer range choices, JNum n) -> settled (in-range range n && chosen choices n)
+  (Text rules, JStr text) -> do
+    _ <-? ensure (within rules.length (string-byte-length text) && rules.format text && chosen rules.choices text)
+    Some (if limited rules.graphemes then [Count { text, limits = rules.graphemes }] else [])
+  (Binary range, JObj "$bytes" (JStr text) JObjEnd) -> do
+    bytes <-? decode-bytes text
+    settled (within range (bytes-len bytes))
+  (Link, JObj "$link" (JStr text) JObjEnd) -> settled (accepts parse-candidate text)
+  (Blob rules, _) -> settled (blob-ok rules value)
+  (Unknown, _) -> settled (plain-object value)
+  (Object rules, _) -> check-object catalog (depth - 1) rules value
+  (Array range inner, _) -> do
+    values <-? items value
+    _ <-? ensure (within range (list-length values))
+    concat <$> traverse (check catalog (depth - 1) inner) values
+  (Ref name, _) -> check-reference catalog (depth - 1) name value
+  (Union rules, _) -> do
+    tag <-? text-field "$type" value
+    case parse-absolute-reference tag of
+      Some name | elem name rules.variants -> check-reference catalog (depth - 1) name value
+      _ -> settled (not rules.closed)
+  _ -> None
 
-blob-ok: Json -> Json -> Bool
-blob-ok schema value = case (field "mimeType" value, field "size" value, field "ref" value) of
-  (Some (JStr mime), Some (JNum n), Some (JObj "$link" (JStr cid) JObjEnd)) ->
-    has-text value "$type" "blob" && maybe True (mime-ok mime) (field "accept" schema) &&
-      is-some (parse-candidate cid) && n >= 0 && bounds schema "minSize" "maxSize" n
-  _ -> False
+check-object: Catalog -> Nat -> ObjectRules -> Json -> Option (List Count)
+check-object catalog depth rules value = do
+  found <-? members value
+  _ <-? ensure (all (\name -> is-some (lookup name found)) rules.required)
+  concat <$> traverse (\(name, schema) -> case lookup name found of
+    None -> Some []
+    Some JNull -> settled (elem name rules.nullable)
+    Some inner -> check catalog depth schema inner) rules.properties
 
--- | Bytes may be padded or unpadded Base64.
-bytes-ok: Json -> String -> Bool
-bytes-ok schema text =
+check-reference: Catalog -> Nat -> Reference -> Json -> Option (List Count)
+check-reference catalog depth name value = do
+  definition <-? find-definition name catalog
+  case (definition, value) of
+    (Token, JStr text) -> settled (parse-absolute-reference text == Some name)
+    (Data schema, _) -> check catalog depth schema value
+    _ -> None
+
+-- | Padded or unpadded Base64.
+decode-bytes: String -> Option Bytes
+decode-bytes text =
   let raw = string-to-bytes text
-  in case (base64-decode-bytes base64-raw-standard-encoding raw, base64-decode-bytes base64-standard-encoding raw) of
-    (Ok bytes, _) -> length-ok schema (bytes-len bytes)
-    (_, Ok bytes) -> length-ok schema (bytes-len bytes)
-    _ -> False
+  in or-else
+    (result-to-option (base64-decode-bytes base64-raw-standard-encoding raw))
+    (result-to-option (base64-decode-bytes base64-standard-encoding raw))
 
-required-ok: Json -> Json -> Bool
-required-ok value keys = case keys of
-  JArrEnd -> True
-  JArr (JStr key) rest -> has key value && required-ok value rest
+blob-ok: BlobRules -> Json -> Bool
+blob-ok rules value = case (field "mimeType" value, field "size" value, field "ref" value) of
+  (Some (JStr mime), Some (JNum size), Some (JObj "$link" (JStr cid) JObjEnd)) ->
+    text-field "$type" value == Some "blob" && accepts parse-candidate cid &&
+      size >= 0 && in-range rules.size size && maybe True (mime-ok mime) rules.accept
   _ -> False
 
--- | Data-model wrappers are not plain objects.
-unknown-ok: Json -> Bool
-unknown-ok value = is-object value && not (has "$bytes" value || has "$link" value || has-text value "$type" "blob")
+mime-ok: String -> List String -> Bool
+mime-ok mime patterns =
+  let family = maybe mime (\(name, _) -> name) (cut "/" mime)
+  in any (\pattern -> elem pattern patterns) [mime, string-concat family "/*", "*/*"]
 
--- | Find `nsid`, `nsid#name` or `#name`, with the schema that holds it.
-resolve: Json -> String -> String -> Option (String, Json)
-resolve catalog nsid name = do
-  let (base, key) = from-option (name, "main") (cut "#" name)
-  let home = if base == "" then nsid else base
-  doc <-? field home catalog
-  defs <-? field "defs" doc
-  def <-? field key defs
-  Some (home, def)
-
-properties-ok: Json -> String -> Json -> Json -> Json -> Nat -> [IO] Bool
-properties-ok catalog nsid value props nullable fuel = case props of
-  JObjEnd -> True
-  JObj key schema rest -> do
-    good <- case field key value of
-      None -> True
-      Some JNull -> includes key nullable
-      Some item -> conforms catalog nsid schema item fuel
-    if good then properties-ok catalog nsid value rest nullable fuel else False
-  _ -> False
-
-items-ok: Json -> String -> Json -> Json -> Nat -> [IO] Bool
-items-ok catalog nsid schema values fuel = case values of
-  JArrEnd -> True
-  JArr value rest -> do
-    good <- conforms catalog nsid schema value fuel
-    if good then items-ok catalog nsid schema rest fuel else False
-  _ -> False
-
-count: Json -> Nat
-count values = case values of
-  JArr _ rest -> 1 + count rest
-  _ -> 0
-
-reference-ok: Json -> String -> String -> Json -> Nat -> [IO] Bool
-reference-ok catalog nsid name value fuel = case resolve catalog nsid name of
-  None -> False
-  Some (home, def) ->
-    if has-text def "type" "token" then (case value of
-      JStr text -> text == name
-      _ -> False)
-    else conforms catalog home def value fuel
-
--- | A union names its members by full or local reference.
-union-ok: Json -> String -> Json -> Json -> Nat -> [IO] Bool
-union-ok catalog nsid schema value fuel = case text-field "$type" value of
-  None -> False
-  Some tag ->
-    let
-      refs = list-field "refs" schema
-      local = case cut "#" tag of
-        Some (home, name) -> home == nsid && includes (string-concat "#" name) refs
-        None -> False
-      closed = case field "closed" schema of
-        Some (JBool flag) -> flag
-        _ -> False
-    in if includes tag refs || local then reference-ok catalog nsid tag value fuel else not closed
-
--- | Check a value against a schema. References can recurse, so `fuel`
--- bounds the depth.
-conforms: Json -> String -> Json -> Json -> Nat -> [IO] Bool
-conforms catalog nsid schema value fuel =
-  if fuel == 0 || not (allowed schema value) then False
-  else case (from-option "" (text-field "type" schema), value) of
-    ("boolean", JBool _) -> True
-    ("integer", JNum n) -> bounds schema "minimum" "maximum" n
-    ("string", JStr text) ->
-      if length-ok schema (string-byte-length text) && format-ok schema text then graphemes-ok schema text else False
-    ("bytes", JObj "$bytes" (JStr text) JObjEnd) -> bytes-ok schema text
-    ("cid-link", JObj "$link" (JStr text) JObjEnd) -> is-some (parse-candidate text)
-    ("blob", _) -> blob-ok schema value
-    ("unknown", _) -> unknown-ok value
-    ("object", _) -> case field "properties" schema of
-      Some props | is-object value && required-ok value (list-field "required" schema) ->
-        properties-ok catalog nsid value props (list-field "nullable" schema) (fuel - 1)
-      _ -> False
-    ("array", _) -> case field "items" schema of
-      Some items | length-ok schema (count value) -> items-ok catalog nsid items value (fuel - 1)
-      _ -> False
-    ("ref", _) -> case text-field "ref" schema of
-      Some name -> reference-ok catalog nsid name value (fuel - 1)
-      None -> False
-    ("union", _) -> union-ok catalog nsid schema value (fuel - 1)
-    _ -> False
-
-key-ok: String -> String -> Bool
-key-ok rule key = is-some (parse-key key) && (case rule of
-  "any" -> True
-  "tid" -> is-some (parse-tid key)
-  "nsid" -> is-some (parse-nsid key)
-  _ -> rule == string-concat "literal:" key)
-
--- | Check a record and its key against the record schema it names.
-record-ok: Json -> String -> Json -> [IO] Bool
-record-ok catalog key record = is-some (do
-  nsid <-? text-field "$type" record
-  (home, def) <-? resolve catalog nsid nsid
-  rule <-? text-field "key" def
-  schema <-? field "record" def
-  _ <-? ensure (home == nsid && has-text def "type" "record" && key-ok rule key)
-  good <- conforms catalog nsid schema record 64
-  ensure good)
+-- | An object that is not one of the data model's wrappers.
+plain-object: Json -> Bool
+plain-object value = is-some (members value) && is-none (field "$bytes" value) &&
+  is-none (field "$link" value) && text-field "$type" value /= Some "blob"

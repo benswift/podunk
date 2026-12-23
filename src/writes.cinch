@@ -1,4 +1,5 @@
--- The write procedures: check a request, sign the result and store it.
+-- Carrying out a write request: check it against the stored head, sign the
+-- result and store it.
 import assemble
 import batch
 import blobs
@@ -14,92 +15,60 @@ import data/result
 import data/string
 import diff
 import event (commit-slice)
+import head
 import identity
-import json (object, field, text-field, parse)
+import json (object, parse)
+import lexicon (Catalog)
 import listing (commit-json)
 import model
 import path
+import relation/eq
 import repository (VerifiedRepo, verify-repo)
 import repository as repo
-import signer (local-public)
 import storage
 import syntax
 
-export Head (..), current, Startup (..), startup
-export Action (..), WriteError (..), write-request
+export Authority (..), WriteError (..), write-records
 
--- | The verified repository and the stored bytes it came from.
-data Head = { repo: VerifiedRepo, snapshot: Snapshot }
-
-current: Identity -> [IO] Option Head
-current identity = do
-  snapshot <-? load-snapshot
-  verified <-? verify-repo identity snapshot.archive
-  Some (Head { repo = verified, snapshot })
-
-data Startup
-  | Serve
-  | Upgrade
-  deriving (Eq)
-
--- | Derive the public key from the signing key, create a first head if there
--- is none and verify what is stored.
-startup: Did -> Startup -> [IO] Option Identity
-startup did mode = do
-  key <-? local-public
-  let identity = Identity { did, key }
-  ready <- case mode of
-    Upgrade -> upgrade-head identity
-    Serve -> first-head did
-  _ <-? ensure ready
-  _ <-? current identity
-  Some identity
-
--- | Store an empty repository unless the account already has a head.
-first-head: Did -> [IO] Bool
-first-head did = is-some (do
-  rev <-? revision-now
-  created <-? local-repo did rev []
-  result <- create-head created.archive
-  ensure (result /= SaveFailed))
-
--- | Only an explicit offline upgrade may attest a previously unsigned CAR.
-upgrade-head: Identity -> [IO] Bool
-upgrade-head identity = is-some (do
-  archive <-? load-packed
-  _ <-? verify-repo identity archive
-  result <- replace-head archive archive
-  ensure (result == Saved))
-
-data Action
-  | Single Operation
-  | Batch
+-- | What a caller may do.
+data Authority
+  | FullAccess
+  -- | Create records in one collection, with the Lexicon checks left on.
+  | CreateIn Nsid
 
 data WriteError
   | InvalidWrite
+  | OutsideGrant
   | SwapConflict
   | WriteUnavailable
 
--- An absent expectation always holds. Null expects no record.
-swap-ok: Option Json -> Option Cid -> Bool
-swap-ok expected actual = case (expected, actual) of
-  (None, _) -> True
-  (Some JNull, None) -> True
-  (Some (JStr text), Some cid) -> text == render-cid cid
+max-request-bytes: Nat
+max-request-bytes = 65536
+
+-- | Whether a caller may use a procedure at all. This comes before anything
+-- in the body is read.
+may-call: Authority -> Procedure -> Bool
+may-call authority procedure = case (authority, procedure) of
+  (FullAccess, _) -> True
+  (CreateIn _, CreateRecord) -> True
   _ -> False
 
-record-swap-ok: Action -> Json -> List Write -> VerifiedRepo -> Bool
-record-swap-ok action input writes source = case (action, writes) of
-  (Single _, [write]) ->
-    swap-ok (field "swapRecord" input) ((.cid) <$> repo/lookup-record write.path source)
-  _ -> True
+permits: Authority -> Request -> Bool
+permits authority request = case (authority, request.changes) of
+  (FullAccess, _) -> True
+  (CreateIn collection, One (Create path _) _) -> path.collection == collection && request.validation /= Skip
+  _ -> False
 
-parse-writes: Action -> Tid -> Json -> Option (List Write)
-parse-writes action rev input = case action of
-  Single operation -> (\write -> [write]) <$> single-write operation rev input
-  Batch -> do
-    items <-? field "writes" input
-    batch-writes rev items
+-- | Whether the repository is still as the client expects.
+unchanged: Request -> VerifiedRepo -> Bool
+unchanged request source = holds request.commit (Some (repo/head-cid source)) && (case request.changes of
+  One write expected -> holds expected ((.cid) <$> repo/lookup-record (write-path write) source)
+  Many _ -> True)
+
+writes: Changes -> List Write
+writes changes = case changes of
+  One write _ -> [write]
+  Many items -> items
 
 -- Unchanged records had their blobs checked when they were written.
 changed-blobs: VerifiedRepo -> List Change -> List Blob
@@ -107,14 +76,14 @@ changed-blobs source items =
   let written = filter-map (\item -> repo/lookup-record (changed-path item) source) items
   in concat-map (\item -> blobs-in item.value) written
 
--- A single create or put also reports the record it wrote.
-response: Action -> List Write -> VerifiedRepo -> Json
-response action writes source =
+-- | The commit and, after a single create or put, the record it wrote.
+response: Changes -> VerifiedRepo -> Json
+response changes source =
   let
     metadata = [("commit", commit-json source)]
-    written = case (action, writes) of
-      (Single _, [write]) -> repo/lookup-record write.path source
-      _ -> None
+    written = case changes of
+      One write _ -> repo/lookup-record (write-path write) source
+      Many _ -> None
   in object (case written of
     None -> metadata
     Some item -> ("uri", JStr (repo/record-uri source item.path)) : ("cid", JStr (render-cid item.cid)) : metadata)
@@ -133,19 +102,18 @@ persist identity head rev records = do
     Stale -> Err SwapConflict
     SaveFailed -> Err WriteUnavailable
 
-write-request: Identity -> Head -> Action -> Bytes -> [IO] Result WriteError Json
-write-request identity head action body = do
-  let source = head.repo
-  _ <-? expect (bytes-len body <= 65536) InvalidWrite
+write-records: Catalog -> Identity -> Head -> Authority -> Procedure -> Bytes -> [IO] Result WriteError Json
+write-records catalog identity head authority procedure body = do
+  _ <-? expect (may-call authority procedure) OutsideGrant
+  _ <-? expect (bytes-len body <= max-request-bytes) InvalidWrite
   input <-? option-to-result InvalidWrite (parse body)
-  validation <-? option-to-result InvalidWrite (parse-validation input)
-  actor <-? option-to-result InvalidWrite (text-field "repo" input)
-  _ <-? expect (actor == render-did (repo/owner source)) InvalidWrite
   rev <-? option-to-result WriteUnavailable revision-now
-  writes <-? option-to-result InvalidWrite (parse-writes action rev input)
-  _ <-? expect (swap-ok (field "swapCommit" input) (Some (repo/head-cid source))) SwapConflict
-  _ <-? expect (record-swap-ok action input writes source) SwapConflict
-  _ <-? expect (rev > repo/rev source) WriteUnavailable
-  applied <-? option-to-result InvalidWrite (apply-writes validation (repo/contents source) writes)
-  next <-? persist identity head rev applied
-  Ok (response action writes next)
+  request <-? option-to-result InvalidWrite (parse-request procedure rev input)
+  _ <-? expect (permits authority request) OutsideGrant
+  _ <-? expect (request.actor == identity.did) InvalidWrite
+  _ <-? expect (unchanged request head.repo) SwapConflict
+  _ <-? expect (rev > repo/rev head.repo) WriteUnavailable
+  records <-? option-to-result InvalidWrite
+    (apply-writes catalog request.validation (repo/contents head.repo) (writes request.changes))
+  next <-? persist identity head rev records
+  Ok (response request.changes next)

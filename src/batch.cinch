@@ -1,34 +1,79 @@
--- Parsing repository writes and applying them to a list of records.
-import catalog
+-- Write requests: how they are read and what they do to a list of records.
 import category/functor ((<$>))
 import cbor (encode, decode)
 import check
+import content
 import data/json
 import data/list
 import data/nat
 import data/option
 import data/string
-import json (field, text-field, parse)
-import lexicon (record-ok)
+import json (field, text-field)
+import lexicon
 import model
 import path
+import relation/eq
 import syntax
 
-export Operation (..), Validation (..), parse-validation, single-write, batch-writes, Write (..), apply-writes
+export Procedure (..), Request (..), Changes (..), parse-request
+export Write (..), write-path, Expectation (..), holds
+export Validation (..), apply-writes
 
-data Operation
-  | Create
-  | Put
-  | Delete
-  deriving (Eq)
+data Procedure
+  | CreateRecord
+  | PutRecord
+  | DeleteRecord
+  | ApplyWrites
 
--- | The lexicon checks a client asked for.
+data Write
+  -- | Fails if the path is taken.
+  | Create RepoPath Json
+  -- | Creates or replaces.
+  | Put RepoPath Json
+  | Delete RepoPath
+
+-- | What a client believes is there before its write.
+data Expectation
+  | Anything
+  | Absent
+  | Exactly Cid
+
+-- | The Lexicon checks a client asked for.
 data Validation
   | Skip
   | KnownOnly
   | Required
+  deriving (Eq)
 
-data Write = { operation: Operation, path: RepoPath, record: Option Json }
+data Changes
+  -- | One write, and what it expects at its path.
+  | One Write Expectation
+  | Many (List Write)
+
+data Request = { actor: Did, validation: Validation, commit: Expectation, changes: Changes }
+
+-- | The most writes in one request.
+max-writes: Nat
+max-writes = 200
+
+write-path: Write -> RepoPath
+write-path write = case write of
+  Create path _ -> path
+  Put path _ -> path
+  Delete path -> path
+
+holds: Expectation -> Option Cid -> Bool
+holds expected actual = case expected of
+  Anything -> True
+  Absent -> is-none actual
+  Exactly cid -> actual == Some cid
+
+parse-expectation: String -> Json -> Option Expectation
+parse-expectation name input = case field name input of
+  None -> Some Anything
+  Some JNull -> Some Absent
+  Some (JStr text) -> Exactly <$> parse-cid text
+  Some _ -> None
 
 parse-validation: Json -> Option Validation
 parse-validation input = case field "validate" input of
@@ -37,78 +82,106 @@ parse-validation input = case field "validate" input of
   Some (JBool False) -> Some Skip
   Some _ -> None
 
--- A create may omit its key, which then comes from the revision.
-parse-write: Operation -> Tid -> Nat -> String -> Json -> Option Write
-parse-write operation rev position record-field item = do
+-- | Read a request. `rev` is the revision that it will create, which also
+-- supplies keys for new records without one.
+parse-request: Procedure -> Tid -> Json -> Option Request
+parse-request procedure rev input = do
+  name <-? text-field "repo" input
+  actor <-? parse-did name
+  validation <-? parse-validation input
+  commit <-? parse-expectation "swapCommit" input
+  record <-? parse-expectation "swapRecord" input
+  changes <-? case procedure of
+    CreateRecord -> (\write -> One write record) <$> parse-create rev 0 "record" input
+    PutRecord -> (\write -> One write record) <$> parse-put "record" input
+    DeleteRecord -> (\write -> One write record) <$> parse-delete input
+    ApplyWrites -> do
+      listed <-? field "writes" input
+      Many <$> parse-writes rev 0 [] listed
+  Some (Request { actor, validation, commit, changes })
+
+-- The record is called `record` in a single write and `value` in a batch.
+parse-create: Tid -> Nat -> String -> Json -> Option Write
+parse-create rev position member item = do
   name <-? text-field "collection" item
   collection <-? parse-nsid name
   key <-? case field "rkey" item of
-    Some (JStr key) -> parse-key key
-    None -> if operation == Create then tid-key <$> tid-beside rev position else None
+    None -> tid-key <$> tid-beside rev position
+    Some (JStr text) -> parse-key text
     Some _ -> None
-  Some (Write { operation, path = RepoPath { collection, key }, record = field record-field item })
+  Create (RepoPath { collection, key }) <$> field member item
 
-single-write: Operation -> Tid -> Json -> Option Write
-single-write operation rev input = parse-write operation rev 0 "record" input
+parse-put: String -> Json -> Option Write
+parse-put member item = do
+  path <-? parse-target item
+  Put path <$> field member item
 
-parse-operation: String -> Option Operation
-parse-operation name = case name of
-  "com.atproto.repo.applyWrites#create" -> Some Create
-  "com.atproto.repo.applyWrites#update" -> Some Put
-  "com.atproto.repo.applyWrites#delete" -> Some Delete
-  _ -> None
+parse-delete: Json -> Option Write
+parse-delete item = Delete <$> parse-target item
 
--- | Up to 200 writes to distinct paths.
-batch-writes: Tid -> Json -> Option (List Write)
-batch-writes rev items = parse-items rev 0 [] items
+parse-target: Json -> Option RepoPath
+parse-target item = do
+  collection <-? text-field "collection" item
+  key <-? text-field "rkey" item
+  repo-path collection key
 
-parse-items: Tid -> Nat -> List RepoPath -> Json -> Option (List Write)
-parse-items rev position seen items = case items of
+-- Each path can appear once, so the order of a batch does not matter.
+parse-writes: Tid -> Nat -> List RepoPath -> Json -> Option (List Write)
+parse-writes rev position seen items = case items of
   JArrEnd -> Some []
   JArr item rest -> do
-    _ <-? ensure (position < 200)
-    name <-? text-field "$type" item
-    operation <-? parse-operation name
-    write <-? parse-write operation rev position "value" item
-    _ <-? ensure (not-elem write.path seen)
-    writes <-? parse-items rev (position + 1) (write.path : seen) rest
+    _ <-? ensure (position < max-writes)
+    write <-? parse-write rev position item
+    let path = write-path write
+    _ <-? ensure (not-elem path seen)
+    writes <-? parse-writes rev (position + 1) (path : seen) rest
     Some (write : writes)
   _ -> None
 
-record-allowed: Validation -> RepoPath -> Json -> [IO] Bool
-record-allowed validation path record = case validation of
+parse-write: Tid -> Nat -> Json -> Option Write
+parse-write rev position item = do
+  kind <-? text-field "$type" item
+  case kind of
+    "com.atproto.repo.applyWrites#create" -> parse-create rev position "value" item
+    "com.atproto.repo.applyWrites#update" -> parse-put "value" item
+    "com.atproto.repo.applyWrites#delete" -> parse-delete item
+    _ -> None
+
+record-allowed: Catalog -> Validation -> RepoPath -> Json -> [IO] Bool
+record-allowed catalog validation path record = case validation of
   Skip -> True
-  KnownOnly -> schema-allows True path record
-  Required -> schema-allows False path record
+  KnownOnly | not (describes path.collection catalog) -> True
+  _ -> record-ok catalog path record
 
-schema-allows: Bool -> RepoPath -> Json -> [IO] Bool
-schema-allows unknown path record = case parse (string-to-bytes catalog-text) of
-  None -> False
-  Some schemas ->
-    if is-none (field (render-nsid path.collection) schemas) then unknown
-    else record-ok schemas (render-key path.key) record
+-- | The value to store for a record that suits its collection.
+accept: Catalog -> Validation -> RepoPath -> Json -> [IO] Option Value
+accept catalog validation path record = do
+  tag <-? text-field "$type" record
+  _ <-? ensure (tag == render-nsid path.collection)
+  allowed <- record-allowed catalog validation path record
+  _ <-? ensure allowed
+  value <-? record-from-json record
+  -- Keep what a reader will decode. The decoder limits length and nesting,
+  -- and a record past them could be signed but never read back.
+  decode (encode value)
 
-apply-write: Validation -> List (RepoPath, Value) -> Write -> [IO] Option (List (RepoPath, Value))
-apply-write validation records write = do
-  let rest = filter (\(path, _) -> path /= write.path) records
-  let present = is-some (lookup write.path records)
-  if write.operation == Delete then Some rest else do
-    _ <-? ensure (write.operation == Put || not present)
-    record <-? write.record
-    tag <-? text-field "$type" record
-    _ <-? ensure (tag == render-nsid write.path.collection)
-    allowed <- record-allowed validation write.path record
-    _ <-? ensure allowed
-    parsed <-? record-from-json record
-    -- Keep what a reader will decode. The decoder limits length and nesting,
-    -- and a record past them could be signed but never read back.
-    value <-? decode (encode parsed)
-    Some ((write.path, value) : rest)
+apply-write: Catalog -> Validation -> List (RepoPath, Value) -> Write -> [IO] Option (List (RepoPath, Value))
+apply-write catalog validation records write =
+  let others = filter (\(path, _) -> path /= write-path write) records
+  in case write of
+    Delete _ -> Some others
+    Put path record -> do
+      value <-? accept catalog validation path record
+      Some ((path, value) : others)
+    Create path record -> do
+      _ <-? ensure (is-none (lookup path records))
+      value <-? accept catalog validation path record
+      Some ((path, value) : others)
 
 -- | Apply every write or none of them.
-apply-writes: Validation -> List (RepoPath, Value) -> List Write -> [IO] Option (List (RepoPath, Value))
-apply-writes validation records writes = case writes of
+apply-writes: Catalog -> Validation -> List (RepoPath, Value) -> List Write -> [IO] Option (List (RepoPath, Value))
+apply-writes catalog validation records writes = case writes of
   [] -> Some records
   write : rest -> do
-    next <-? apply-write validation records write
-    apply-writes validation next rest
+    next <-? apply-write catalog validation records write
+    apply-writes catalog validation next rest

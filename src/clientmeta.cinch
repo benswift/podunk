@@ -8,7 +8,7 @@ import data/string
 import json (field, text-field, parse)
 import loopback (loopback-get)
 import model (record-from-json)
-import syntax (parse-handle)
+import syntax (Nsid, parse-handle, parse-nsid)
 import text/http
 
 export Scope (..), parse-scope, render-scope, scope-collection, registered
@@ -28,10 +28,10 @@ parse-scope: String -> Option Scope
 parse-scope text = find (\scope -> render-scope scope == text) [Identity, CreatePosts]
 
 -- | The collection a scope may create records in.
-scope-collection: Scope -> Option String
+scope-collection: Scope -> Option Nsid
 scope-collection scope = case scope of
   Identity -> None
-  CreatePosts -> Some "app.bsky.feed.post"
+  CreatePosts -> parse-nsid "app.bsky.feed.post"
 
 includes: String -> Json -> Bool
 includes item values = case values of

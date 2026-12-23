@@ -1,0 +1,18 @@
+-- Extended grapheme clusters, counted by ICU.
+import buffer (hold)
+import data/bytes
+import data/machine
+import data/nat
+import data/option
+import data/string
+
+export count-graphemes
+
+foreign import ccall "pds_graphemes" count-raw: I64 -> I64 -> [IO] I64
+
+-- | None if ICU fails.
+count-graphemes: String -> [IO] Option Nat
+count-graphemes text = do
+  let raw = string-to-bytes text
+  count <- hold raw (count-raw (bytes-data raw) (bytes-len-i64 raw))
+  checked-nat-from-i64 count

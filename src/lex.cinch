@@ -1,3 +1,5 @@
+-- Command-line driver for the Lexicon conformance fixtures.
+import check
 import data/bytes
 import data/json
 import data/list
@@ -5,20 +7,24 @@ import data/option
 import data/result
 import data/string
 import effect/process
-import json (field, parse)
+import json (field, parse, text-field)
 import lexicon
-
--- Command-line driver for the Lexicon conformance fixtures.
+import path
 
 -- | None is a usage error.
 validate: Json -> [IO] Option Bool
 validate input = case field "lexicon" input of
-  Some schema -> Some (schema-ok schema)
-  None -> case (field "catalog" input, field "rkey" input, field "data" input) of
-    (Some catalog, Some (JStr key), Some record) -> do
-      good <- record-ok catalog key record
-      Some good
-    _ -> None
+  Some document -> Some (is-some (parse-document document))
+  None -> do
+    documents <-? field "catalog" input
+    catalog <-? parse-catalog documents
+    key <-? text-field "rkey" input
+    record <-? field "data" input
+    Some (is-some (do
+      name <-? text-field "$type" record
+      path <-? repo-path name key
+      good <- record-ok catalog path record
+      ensure good))
 
 main: [IO] Int
 main = case process-args of

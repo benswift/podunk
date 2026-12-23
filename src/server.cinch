@@ -2,6 +2,7 @@ import account
 import appview
 import batch
 import blobs
+import catalog
 import check
 import config (read-file)
 import content
@@ -19,8 +20,10 @@ import effect/http/server
 import effect/net
 import effect/process
 import formats (parse-datetime)
+import head
 import identity
-import json (object, field, text-field, parse)
+import json (object, parse)
+import lexicon (Catalog, parse-catalog)
 import migration
 import model
 import oauth
@@ -44,7 +47,7 @@ data Transport
   | Hybrid
   deriving (Eq)
 
-data Account = { identity: Identity, transport: Transport }
+data Account = { identity: Identity, transport: Transport, catalog: Catalog }
 
 -- | What this process serves.
 data Site
@@ -112,43 +115,35 @@ session-response service owner action request =
     Err error -> session-problem error
 
 -- | What a POST to the repository asks for.
-data Procedure
+data Action
   | UploadBlob
-  | WriteRecords Action
+  | WriteRecords Procedure
 
-parse-procedure: String -> Option Procedure
-parse-procedure route = case route of
+parse-action: String -> Option Action
+parse-action route = case route of
   "/xrpc/com.atproto.repo.uploadBlob" -> Some UploadBlob
-  "/xrpc/com.atproto.repo.createRecord" -> Some (WriteRecords (Single Create))
-  "/xrpc/com.atproto.repo.putRecord" -> Some (WriteRecords (Single Put))
-  "/xrpc/com.atproto.repo.deleteRecord" -> Some (WriteRecords (Single Delete))
-  "/xrpc/com.atproto.repo.applyWrites" -> Some (WriteRecords Batch)
+  "/xrpc/com.atproto.repo.createRecord" -> Some (WriteRecords CreateRecord)
+  "/xrpc/com.atproto.repo.putRecord" -> Some (WriteRecords PutRecord)
+  "/xrpc/com.atproto.repo.deleteRecord" -> Some (WriteRecords DeleteRecord)
+  "/xrpc/com.atproto.repo.applyWrites" -> Some (WriteRecords ApplyWrites)
   _ -> None
 
--- OAuth can only create records in the granted collection, with the
--- Lexicon checks left on.
-within-grant: String -> Procedure -> Bytes -> Bool
-within-grant collection procedure body = case procedure of
-  WriteRecords (Single Create) | bytes-len body <= 65536 -> is-some (do
-    input <-? parse body
-    name <-? text-field "collection" input
-    ensure (name == collection && (case field "validate" input of
-      Some (JBool checked) -> checked
-      _ -> True)))
-  _ -> False
+-- | What the caller's credentials allow.
+authority: Server -> Account -> HttpWireRequest -> [IO] Result HttpWireResponse Authority
+authority server account request =
+  if dpop-token request then (case account.transport of
+    Hybrid -> Err (problem 401 "InvalidToken" "Loopback OAuth only")
+    Plain -> do
+      collection <-? write-proof server.origin account.identity.did request
+      Ok (CreateIn collection))
+  else do
+    let token = authorization request
+    allowed <- (if authorised token then True else access-ok token)
+    _ <-? expect allowed (problem 401 "AuthenticationRequired" "Expected access token")
+    Ok FullAccess
 
-expect-oauth: Server -> Account -> Procedure -> HttpWireRequest -> [IO] Result HttpWireResponse Unit
-expect-oauth server account procedure request = case account.transport of
-  Hybrid -> Err (problem 401 "InvalidToken" "Loopback OAuth only")
-  Plain -> do
-    collection <-? write-proof server.origin account.identity.did request
-    expect (within-grant collection procedure (req-body request)) (problem 403 "insufficient_scope" "Only post creation is allowed")
-
-expect-session: HttpWireRequest -> [IO] Result HttpWireResponse Unit
-expect-session request = do
-  let token = authorization request
-  allowed <- (if authorised token then True else access-ok token)
-  expect allowed (problem 401 "AuthenticationRequired" "Expected access token")
+outside-grant: HttpWireResponse
+outside-grant = problem 403 "insufficient_scope" "Only post creation is allowed"
 
 upload-problem: UploadError -> HttpWireResponse
 upload-problem error = case error of
@@ -158,27 +153,31 @@ upload-problem error = case error of
 write-problem: WriteError -> HttpWireResponse
 write-problem error = case error of
   InvalidWrite -> invalid "Invalid write"
+  OutsideGrant -> outside-grant
   SwapConflict -> problem 400 "InvalidSwap" "Repository or record changed"
   WriteUnavailable -> internal "Cannot commit repository"
 
-run-procedure: Head -> Account -> Procedure -> HttpWireRequest -> [IO] Result HttpWireResponse HttpWireResponse
-run-procedure head account procedure request = case procedure of
+run-action: Head -> Account -> Authority -> Action -> HttpWireRequest -> [IO] Result HttpWireResponse HttpWireResponse
+run-action head account authority action request = case action of
   UploadBlob -> do
+    _ <-? (case authority of
+      FullAccess -> Ok ()
+      CreateIn _ -> Err outside-grant)
     mime <-? option-to-result (invalid "Expected media type") (req-header request "Content-Type")
     stored <- upload mime (req-body request)
     blob <-? map-err upload-problem stored
     Ok (reply 200 (object [("blob", to-json (blob-value blob))]))
-  WriteRecords action -> do
+  WriteRecords procedure -> do
     _ <-? expect (json-input request) (invalid "Expected JSON")
-    result <- write-request account.identity head action (req-body request)
+    result <- write-records account.catalog account.identity head authority procedure (req-body request)
     written <-? map-err write-problem result
     Ok (reply 200 written)
 
-procedure-response: Server -> Head -> Account -> HttpWireRequest -> [IO] HttpWireResponse
-procedure-response server head account request = settle (do
-  procedure <-? option-to-result unknown-method (parse-procedure (req-path request))
-  _ <-? (if dpop-token request then expect-oauth server account procedure request else expect-session request)
-  run-procedure head account procedure request)
+action-response: Server -> Head -> Account -> HttpWireRequest -> [IO] HttpWireResponse
+action-response server head account request = settle (do
+  action <-? option-to-result unknown-method (parse-action (req-path request))
+  allowed <-? authority server account request
+  run-action head account allowed action request)
 
 view-response: Did -> String -> HttpWireRequest -> [IO] HttpWireResponse
 view-response owner method request = settle (do
@@ -193,7 +192,7 @@ repository-request: Server -> Account -> HttpWireRequest -> [IO] HttpWireRespons
 repository-request server account request = case current account.identity of
   None -> internal "Cannot verify stored repository"
   Some head -> case (req-method request, req-path request) of
-    ("POST", _) -> procedure-response server head account request
+    ("POST", _) -> action-response server head account request
     ("GET", "/xrpc/com.atproto.sync.getRepoStatus") -> status-query account.identity.did [("active", JBool True)] request
     ("GET", "/xrpc/com.atproto.sync.getBlob") -> blob-query head.repo request
     ("GET", "/local/archive.mldsa65") -> http-response-bytes 200 "application/octet-stream" head.snapshot.attestation
@@ -365,14 +364,16 @@ recovery-status result = case result of
 run-local: Transport -> String -> U64 -> [IO] Result Int Int
 run-local transport did port = do
   owner <-? option-to-result 2 (parse-did did)
-  ready <- startup owner Serve
+  ready <- startup Serve owner
   identity <-? option-to-result 4 ready
-  Ok (listen (Local (Account { identity, transport })) port)
+  schemas <-? option-to-result 4 (parse (string-to-bytes catalog-text))
+  catalog <-? option-to-result 4 (parse-catalog schemas)
+  Ok (listen (Local (Account { identity, transport, catalog })) port)
 
 run-upgrade: String -> [IO] Result Int Int
 run-upgrade did = do
   owner <-? option-to-result 2 (parse-did did)
-  ready <- startup owner Upgrade
+  ready <- startup Upgrade owner
   _ <-? option-to-result 4 ready
   Ok 0
 
