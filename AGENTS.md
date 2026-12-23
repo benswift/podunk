@@ -1,8 +1,9 @@
 # podunk
 
-Read [the roadmap](ROADMAP.md), [conformance report](CONFORMANCE.md) and
-[development guide](docs/development.md). Check the current implementation
-and run the relevant tests before choosing the next increment.
+Read [the roadmap](ROADMAP.md), [architecture](ARCHITECTURE.md),
+[conformance report](CONFORMANCE.md) and [development guide](docs/development.md).
+Check the current implementation and run the relevant tests before choosing
+the next increment.
 
 - Keep protocol logic in Cinch. Check idioms against `.work/cinch/packages/stdlib`
   and compile examples with the pinned compiler. Follow

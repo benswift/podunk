@@ -60,6 +60,8 @@ checks and hybrid TLS negotiation. These tests run outside the fixture totals.
 
 The [Lexicon specification](https://atproto.com/specs/lexicon) maps to vendor/interop/lexicon. The runner loads the catalogue directly and checks schema and record cases via src/lex.cinch. These fixtures cover a subset of schema rules. They do not establish complete meta-schema validation or XRPC coverage.
 
+src/lexicon.cinch parses every document before it checks a record, so one malformed schema fails the whole catalogue. A union tag can name a main definition as `nsid` or `nsid#main`, as in [refsContainType](https://github.com/bluesky-social/atproto/blob/c359beb45a1565b88ccae524c5ba6215e45d2bff/packages/lexicon/src/validators/complex.ts#L197-L210). A bare `#name` tag matches no variant, because a record has no document to resolve it against. References can recurse, and a check fails past 64 levels.
+
 ## Local record catalogue
 
 Run `mise exec -- uv run --no-project python tools/catalog.py` with the

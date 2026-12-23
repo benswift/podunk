@@ -19,7 +19,6 @@ The default tests run offline after setup and the first build. Run `mise run con
 
 Two upstream discrepancies are pinned by exact position. One NSID fixture exceeds the specified authority limit, and the report still counts it as FAIL. The incremental TypeScript MST differs from Cinch, Indigo and fresh TypeScript trees after deleting the last key. The tasks print both and pass. Any other failure, or either discrepancy disappearing, fails the run. See [the reproducer](specs/README.md#empty-tree-regression).
 
-
 `mise run probes` exercises the standard library and SQLite FFI separately from the identifier suite. See [Cinch notes](../CINCH.md) for dependencies.
 
 To exercise the tree builder and restore its node archive, run the following after building.
@@ -36,6 +35,20 @@ The input maps MST keys to record CIDs. These archives contain tree nodes only.
 Run `mise run serve` to listen on an ephemeral loopback port. Append `/xrpc/com.atproto.server.describeServer` to the printed URL. The [endpoint matrix](specs/endpoints.md) records coverage.
 
 Run `mise run setup:integration` once, then `mise run test:integration` to launch both the official TypeScript app and the Cinch server. To test an existing local instance pass its loopback base URL as an argument to the integration task. The suite provisions a disposable actor directly in the official PDS database. It does not register any public identity.
+
+## Add an endpoint
+
+1. Add a constructor to `Route` in src/routes.cinch, or to the type that one
+   of its constructors holds, such as `RepoQuery`.
+2. Add its method and path to `parse-route`. A new route is unmetered and
+   closed while the account is deactivated. Change `budget` or `stays-open` if
+   it needs something else.
+3. Run `mise exec -- cinch check src/server.cinch`. The compiler names the
+   constructor that src/handlers.cinch does not cover yet.
+4. Write the handler. It returns an `Answer`, so an error response can stop it
+   at any step.
+5. Add a test to tools/integration.py and a row to the
+   [endpoint matrix](specs/endpoints.md).
 
 ## Signed repository experiment
 

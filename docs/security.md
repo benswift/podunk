@@ -57,8 +57,9 @@ The server handles one request at a time.
 
 ## Resource use
 
-Each read and write verifies the complete repository. `mise run measure`
-gave these medians on the development host with 100-byte records.
+Each request that reads or writes records verifies the complete repository.
+`mise run measure` gave these medians on the development host with 100-byte
+records.
 
 | Records | CAR | Read | Write | Peak memory |
 |---:|---:|---:|---:|---:|
