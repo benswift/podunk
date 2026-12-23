@@ -19,10 +19,8 @@ clang -Wall -Wextra -Werror -I"$headers" -c probes/sqlite.c -o .work/sqlite.o
 cinch build probes/sqlite.cinch --native-object .work/sqlite.o \
     --native-object "$archive" -o .work/sqlite-test
 .work/sqlite-test
-clang -Wall -Wextra -Werror -I"$headers" \
-    -I"$(pkg-config --variable=includedir libcrypto)" probes/storage.c native/storage.c \
-    "$archive" \
-    -L"$(pkg-config --variable=libdir libcrypto)" -lcrypto -lm -o .work/storage-test
+clang -Wall -Wextra -Werror -I"$headers" probes/storage.c native/storage.c \
+    "$archive" -lm -o .work/storage-test
 (
     probe="$PWD/.work/storage-test"
     dir=$(mktemp -d)

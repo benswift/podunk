@@ -1,4 +1,5 @@
--- Read-only XRPC queries over one verified repository.
+-- Queries about the account: what its repository holds and who it is.
+import account
 import blobs (retrieve)
 import car (write-blocks)
 import check
@@ -21,13 +22,13 @@ import syntax
 import text/http
 import text/url (url-values-get-all)
 
-export repository-query, blob-query, status-query
-export Lookup, parse-lookup, identity-query
+export RepoQuery (..), repository-query, blob-query, status-query
+export Lookup (..), identity-query, description-query
 
 expect-repo: VerifiedRepo -> String -> Result HttpWireResponse Unit
 expect-repo source actor = expect (actor == render-did (repo/owner source)) (invalid "Unknown repository")
 
-get-record: VerifiedRepo -> HttpWireRequest -> Result HttpWireResponse HttpWireResponse
+get-record: VerifiedRepo -> HttpWireRequest -> Answer
 get-record source request = do
   let message = "Expected repo, collection and rkey"
   actor <-? require request "repo" message
@@ -46,7 +47,7 @@ parse-order text = case text of
   "false" -> Some Descending
   _ -> None
 
-get-records: VerifiedRepo -> HttpWireRequest -> Result HttpWireResponse HttpWireResponse
+get-records: VerifiedRepo -> HttpWireRequest -> Answer
 get-records source request = do
   actor <-? require request "repo" "Expected repo and collection"
   name <-? require request "collection" "Expected repo and collection"
@@ -69,16 +70,18 @@ collect source seen names = case names of
       found <-? collect source (cid : seen) rest
       Ok (block : found)
 
-get-blocks: VerifiedRepo -> HttpWireRequest -> Result HttpWireResponse HttpWireResponse
+get-blocks: VerifiedRepo -> HttpWireRequest -> Answer
 get-blocks source request = do
+  _ <-? expect-did source request
   params <-? map-err (\_ -> invalid "Invalid query") (req-query request)
   let names = url-values-get-all (string-to-bytes "cids") params
   _ <-? expect (not (is-empty names)) (invalid "Expected cids")
   found <-? collect source [] names
   Ok (car (write-blocks found))
 
-get-proof: VerifiedRepo -> HttpWireRequest -> Result HttpWireResponse HttpWireResponse
+get-proof: VerifiedRepo -> HttpWireRequest -> Answer
 get-proof source request = do
+  _ <-? expect-did source request
   collection <-? require request "collection" "Expected collection and rkey"
   key <-? require request "rkey" "Expected collection and rkey"
   path <-? option-to-result (invalid "Invalid record path") (repo-path collection key)
@@ -93,34 +96,47 @@ expect-did source request = do
 whole-only: HttpWireRequest -> String -> Result HttpWireResponse Unit
 whole-only request message = expect (is-none (req-query-param request "since")) (invalid message)
 
-get-blobs: VerifiedRepo -> HttpWireRequest -> Result HttpWireResponse HttpWireResponse
+get-blobs: VerifiedRepo -> HttpWireRequest -> Answer
 get-blobs source request = do
+  _ <-? expect-did source request
   _ <-? whole-only request "Incremental blob listing unavailable"
   let limit-text = from-option "500" (req-query-param request "limit")
   limit <-? option-to-result (invalid "Invalid blob listing parameters") (parse-limit 1000 limit-text)
   Ok (reply 200 (list-blobs source limit (req-query-param request "cursor")))
 
-sync-query: VerifiedRepo -> HttpWireRequest -> Result HttpWireResponse HttpWireResponse -> Result HttpWireResponse HttpWireResponse
-sync-query source request response = do
+get-latest: VerifiedRepo -> HttpWireRequest -> Answer
+get-latest source request = do
   _ <-? expect-did source request
-  response
+  Ok (reply 200 (commit-json source))
 
--- | Answer a query from the repository alone.
-repository-query: VerifiedRepo -> HttpWireRequest -> HttpWireResponse
-repository-query source request = settle (case req-path request of
-  "/xrpc/com.atproto.repo.getRecord" -> get-record source request
-  "/xrpc/com.atproto.repo.listRecords" -> get-records source request
-  "/xrpc/com.atproto.sync.getBlocks" -> sync-query source request (get-blocks source request)
-  "/xrpc/com.atproto.sync.getRecord" -> sync-query source request (get-proof source request)
-  "/xrpc/com.atproto.sync.getLatestCommit" -> sync-query source request (Ok (reply 200 (commit-json source)))
-  "/xrpc/com.atproto.sync.listBlobs" -> sync-query source request (get-blobs source request)
-  "/xrpc/com.atproto.sync.getRepo" -> sync-query source request (do
-    _ <-? whole-only request "Incremental sync unavailable"
-    Ok (car (repo/archive source)))
-  _ -> Err (invalid "Unknown method"))
+get-repo: VerifiedRepo -> HttpWireRequest -> Answer
+get-repo source request = do
+  _ <-? expect-did source request
+  _ <-? whole-only request "Incremental sync unavailable"
+  Ok (car (repo/archive source))
 
-blob-query: VerifiedRepo -> HttpWireRequest -> [IO] HttpWireResponse
-blob-query source request = settle (do
+-- | The queries that a repository alone can answer.
+data RepoQuery
+  | GetRecord
+  | ListRecords
+  | GetBlocks
+  | GetProof
+  | GetLatestCommit
+  | GetRepo
+  | ListBlobs
+
+repository-query: RepoQuery -> VerifiedRepo -> HttpWireRequest -> Answer
+repository-query query source request = case query of
+  GetRecord -> get-record source request
+  ListRecords -> get-records source request
+  GetBlocks -> get-blocks source request
+  GetProof -> get-proof source request
+  GetLatestCommit -> get-latest source request
+  GetRepo -> get-repo source request
+  ListBlobs -> get-blobs source request
+
+blob-query: VerifiedRepo -> HttpWireRequest -> [IO] Answer
+blob-query source request = do
   actor <-? require request "did" "Expected did and cid"
   text <-? require request "cid" "Expected did and cid"
   _ <-? expect (actor == render-did (repo/owner source)) not-found
@@ -128,7 +144,23 @@ blob-query source request = settle (do
   cid <-? option-to-result missing (parse-cid text)
   found <- retrieve source cid
   (mime, body) <-? option-to-result missing found
-  Ok (resp-with-header (http-response-bytes 200 mime body) "X-Content-Type-Options" "nosniff"))
+  Ok (resp-with-header (http-response-bytes 200 mime body) "X-Content-Type-Options" "nosniff")
+
+status-query: Did -> Status -> HttpWireRequest -> Answer
+status-query owner status request = do
+  let did = render-did owner
+  _ <-? expect (req-query-param request "did" == Some did) not-found
+  let state = case status of
+        Active -> [("active", JBool True)]
+        Deactivated -> [("active", JBool False), ("status", JStr "deactivated")]
+  Ok (reply 200 (object (("did", JStr did) : state)))
+
+-- | The account's handle and DID document, if the two agree.
+published: Identity -> [IO] Result HttpWireResponse (Handle, Json)
+published identity = do
+  name <-? option-to-result (invalid "No configured handle") local-handle
+  document <-? option-to-result (invalid "Local DID and handle do not match") (web-document identity name)
+  Ok (name, document)
 
 -- | The public ways to resolve this account.
 data Lookup
@@ -136,38 +168,25 @@ data Lookup
   | DidDocument
   | ResolveHandle
   | ResolveDid
-  | DescribeRepo
 
-parse-lookup: String -> Option Lookup
-parse-lookup route = case route of
-  "/.well-known/atproto-did" -> Some HandleDid
-  "/.well-known/did.json" -> Some DidDocument
-  "/xrpc/com.atproto.identity.resolveHandle" -> Some ResolveHandle
-  "/xrpc/com.atproto.identity.resolveDid" -> Some ResolveDid
-  "/xrpc/com.atproto.repo.describeRepo" -> Some DescribeRepo
-  _ -> None
-
-identity-query: Lookup -> Identity -> VerifiedRepo -> HttpWireRequest -> [IO] HttpWireResponse
-identity-query lookup identity source request = settle (do
+identity-query: Lookup -> Identity -> HttpWireRequest -> [IO] Answer
+identity-query lookup identity request = do
   let did = render-did identity.did
-  name <-? option-to-result (invalid "No configured handle") local-handle
-  doc <-? option-to-result (invalid "Local DID and handle do not match") (web-document identity name)
-  let asks = \param expected -> req-query-param request param == Some expected
+  (name, document) <-? published identity
   case lookup of
     HandleDid -> Ok (http-response-bytes 200 "text/plain" (string-to-bytes did))
-    DidDocument -> Ok (reply 200 doc)
-    ResolveHandle ->
-      if asks "handle" (render-handle name) then Ok (reply 200 (object [("did", JStr did)]))
-      else Err (problem 400 "HandleNotFound" "Unknown handle")
-    ResolveDid ->
-      if asks "did" did then Ok (reply 200 (object [("didDoc", doc)]))
-      else Err (problem 400 "DidNotFound" "Unknown DID")
-    DescribeRepo ->
-      if asks "repo" did || asks "repo" (render-handle name) then Ok (reply 200 (describe-repo source name doc))
-      else Err (invalid "Unknown repository"))
+    DidDocument -> Ok (reply 200 document)
+    ResolveHandle -> do
+      _ <-? expect (req-query-param request "handle" == Some (render-handle name)) (problem 400 "HandleNotFound" "Unknown handle")
+      Ok (reply 200 (object [("did", JStr did)]))
+    ResolveDid -> do
+      _ <-? expect (req-query-param request "did" == Some did) (problem 400 "DidNotFound" "Unknown DID")
+      Ok (reply 200 (object [("didDoc", document)]))
 
-status-query: Did -> List (String, Json) -> HttpWireRequest -> HttpWireResponse
-status-query owner status request =
-  if req-query-param request "did" == Some (render-did owner)
-  then reply 200 (object (("did", JStr (render-did owner)) : status))
-  else not-found
+-- | Describe the repository to a client that names it by DID or handle.
+description-query: Identity -> VerifiedRepo -> HttpWireRequest -> [IO] Answer
+description-query identity source request = do
+  (name, document) <-? published identity
+  let actor = from-option "" (req-query-param request "repo")
+  _ <-? expect (elem actor [render-did identity.did, render-handle name]) (invalid "Unknown repository")
+  Ok (reply 200 (describe-repo source name document))

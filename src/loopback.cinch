@@ -1,4 +1,6 @@
+-- Requests to other services on this host.
 import check
+import clock (deadline-in)
 import data/bytes
 import data/bytes/build (bytes-concat)
 import data/list
@@ -7,29 +9,41 @@ import data/nat
 import data/option
 import data/result
 import data/string
-import effect/clock (clock-monotonic-ns)
 import effect/net
 import text/http
-import text/show (nat-to-string)
+import text/strconv (parse-uint)
 
-export loopback-get, monotonic-deadline
+export Port, parse-port, loopback-get
 
--- | A monotonic instant the given number of nanoseconds from now.
-monotonic-deadline: I64 -> [IO] I64
-monotonic-deadline delay = do
-  now <- clock-monotonic-ns
-  saturating-add-i64 (saturating-u64-to-i64 now) delay
+-- | A TCP port that something can listen on, so never zero.
+data Port
+  | Port U64
 
--- Request Connection: close, then parse exactly one bounded response.
+parse-port: String -> Option Port
+parse-port text = do
+  number <-? result-to-option (parse-uint text 10 16)
+  _ <-? ensure (number > 0)
+  Some (Port number)
+
+max-header-bytes: Nat
+max-header-bytes = 16384
+
+max-response-bytes: Nat
+max-response-bytes = 2000000
+
+-- The request asks for `Connection: close`, so the response ends with the
+-- connection and must fill it exactly.
 #[diverges]
 receive: Socket -> I64 -> Nat -> List Bytes -> [IO] Option HttpWireResponse
 receive sock deadline size parts = do
   chunk <-? result-to-option (net-read-deadline sock 16384 deadline)
   let total = size + bytes-len chunk
-  _ <-? ensure (total <= 2000000)
+  _ <-? ensure (total <= max-response-bytes)
   if bytes-len chunk /= 0 then receive sock deadline total (chunk : parts) else do
-    (response, used) <-? result-to-option (http-parse-response-limit "GET" 16384 2000000 (bytes-concat (reverse parts)))
-    if used == size then Some response else None
+    (response, used) <-? result-to-option
+      (http-parse-response-limit "GET" max-header-bytes max-response-bytes (bytes-concat (reverse parts)))
+    _ <-? ensure (used == size)
+    Some response
 
 exchange: Socket -> I64 -> Bytes -> [IO] Option HttpWireResponse
 exchange sock deadline request = do
@@ -39,13 +53,13 @@ exchange sock deadline request = do
 
 -- | One GET to a port on this host, within three seconds. The token, if
 -- any, becomes the Authorization header.
-loopback-get: U64 -> String -> Option String -> [IO] Option HttpWireResponse
-loopback-get port target token = do
-  deadline <- monotonic-deadline 3000000000
-  let host = string-concat "127.0.0.1:" (nat-to-string (u32-to-nat (wrapping-u64-to-u32 port)))
+loopback-get: Port -> String -> Option String -> [IO] Option HttpWireResponse
+loopback-get (Port port) target token = do
+  deadline <- deadline-in 3000
+  let host = string-concat "127.0.0.1:" (string-from-u64 port)
   let request = req-with-header (req-with-host (http-new-request "GET" target (bytes-new 0)) host) "Connection" "close"
   let authorised = maybe request (req-with-header request "Authorization") token
   sock <-? result-to-option (net-connect-deadline "127.0.0.1" port deadline)
-  result <- exchange sock deadline (http-render-request authorised)
+  response <- exchange sock deadline (http-render-request authorised)
   _ <- ignore (net-close sock)
-  result
+  response

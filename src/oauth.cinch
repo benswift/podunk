@@ -4,7 +4,6 @@ import authorize
 import clients
 import clock
 import config (local-handle)
-import credentials
 import data/json
 import data/list
 import data/option
@@ -21,9 +20,9 @@ import text/http
 import text/url (UrlValues)
 import tokens
 
-export Route, parse-route, oauth-request, granted-collection
+export Endpoint (..), oauth-request, granted-collection
 
-data Route
+data Endpoint
   | ServerMetadata
   | ResourceMetadata
   | Authorize
@@ -33,30 +32,17 @@ data Route
   -- | The one session method that takes an OAuth token.
   | Profile
 
-parse-route: HttpWireRequest -> Option Route
-parse-route request = case req-path request of
-  "/.well-known/oauth-authorization-server" -> Some ServerMetadata
-  "/.well-known/oauth-protected-resource" -> Some ResourceMetadata
-  "/oauth/authorize" -> Some Authorize
-  "/oauth/par" -> Some PushRequest
-  "/oauth/token" -> Some Token
-  "/oauth/revoke" -> Some Revoke
-  "/xrpc/com.atproto.server.getSession" -> case credential request of
-    DPoP _ -> Some Profile
-    _ -> None
-  _ -> None
-
-oauth-request: String -> Did -> Route -> HttpWireRequest -> [IO] HttpWireResponse
-oauth-request origin owner route request = case now-seconds of
+oauth-request: String -> Did -> Endpoint -> HttpWireRequest -> [IO] HttpWireResponse
+oauth-request origin owner endpoint request = case now-seconds of
   None -> unavailable
   Some now ->
     let context = Context { origin, owner, now }
-    in case handle-route context route request of
+    in case handle-endpoint context endpoint request of
       Ok response -> response
       Err failure -> failure-response context failure
 
-handle-route: Context -> Route -> HttpWireRequest -> [IO] Result Failure HttpWireResponse
-handle-route context route request = case (req-method request, route) of
+handle-endpoint: Context -> Endpoint -> HttpWireRequest -> [IO] Result Failure HttpWireResponse
+handle-endpoint context endpoint request = case (req-method request, endpoint) of
   ("GET", ServerMetadata) -> Ok (private-reply 200 (server-metadata context.origin))
   ("GET", ResourceMetadata) -> Ok (private-reply 200 (resource-metadata context.origin))
   ("GET", Authorize) -> show context request

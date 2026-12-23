@@ -1,14 +1,14 @@
 -- OAuth clients: who they are, what they can ask for and which ones this
 -- server accepts.
 import check
-import config (setting, parse-port)
+import config (setting)
 import data/bytes
 import data/json
 import data/list
 import data/option
 import data/string
 import json (field, text-field, texts, parse)
-import loopback (loopback-get)
+import loopback (loopback-get, parse-port)
 import model (record-from-json)
 import relation/eq
 import strings (cut, strip-prefix)

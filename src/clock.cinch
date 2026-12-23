@@ -1,12 +1,12 @@
--- The wall clock in the units the protocol uses.
+-- Wall-clock time in the units the protocol uses, and deadlines.
 import data/machine
 import data/nat
 import data/option
-import effect/clock (clock-wall-ns)
+import effect/clock (clock-monotonic-ns, clock-wall-ns)
 import numbers
 import syntax
 
-export now-seconds, revision-now
+export now-seconds, revision-now, deadline-in
 
 -- | Time since 1970 in units of the given number of nanoseconds.
 clock-in: { unit: U64 | unit /= 0 } -> [IO] Option Nat
@@ -22,3 +22,9 @@ revision-now: [IO] Option Tid
 revision-now = do
   micros <-? clock-in 1000
   tid-at micros 0
+
+-- | The monotonic instant this many milliseconds from now.
+deadline-in: I64 -> [IO] I64
+deadline-in milliseconds = do
+  now <- clock-monotonic-ns
+  saturating-add-i64 (saturating-u64-to-i64 now) (wrapping-mul-i64 milliseconds 1000000)

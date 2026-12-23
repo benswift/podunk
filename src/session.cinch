@@ -1,6 +1,7 @@
 -- App-password sessions. Tokens are signed JWTs, and SQLite holds a digest
 -- of each one that can still be used.
 import buffer (hold)
+import category/functor ((<$>))
 import check
 import clock
 import config (read-file, local-handle)
@@ -21,7 +22,7 @@ import json (object, text-field, parse)
 import jwt
 import syntax
 
-export Parties (..), SessionAction (..), SessionError (..), Granted (..)
+export Parties (..), SessionAction (..), SessionError (..)
 export session-request, is-live
 
 -- | The server that issues a token and the account it is for.
@@ -38,10 +39,6 @@ data SessionError
   | WrongCredentials
   | InvalidToken
   | SessionUnavailable
-
-data Granted
-  | Session Json
-  | LoggedOut
 
 data TokenKind
   | AccessToken
@@ -132,14 +129,14 @@ mint secret parties now kind = do
   attach input (hmac-sha256-once secret (string-to-bytes input))
 
 -- | Mint a token pair and store it with the given statement.
-issue: Parties -> Handle -> Nat -> (Pair -> Statement) -> [IO] Result SessionError Granted
+issue: Parties -> Handle -> Nat -> (Pair -> Statement) -> [IO] Result SessionError Json
 issue parties name now store = do
   secret <-? option-to-result SessionUnavailable (read-file "session.key")
   _ <-? expect (bytes-len secret == 32) SessionUnavailable
   access <- mint secret parties now AccessToken
   refresh <- mint secret parties now RefreshToken
   _ <-? run (store (Pair { access = digest access, refresh = digest refresh })) now
-  Ok (Session (object (("accessJwt", JStr access) : ("refreshJwt", JStr refresh) : profile parties.owner name)))
+  Ok (object (("accessJwt", JStr access) : ("refreshJwt", JStr refresh) : profile parties.owner name))
 
 -- | The longest login body.
 max-login-bytes: Nat
@@ -154,22 +151,23 @@ check-login owner name body = do
   matched <-? option-to-result SessionUnavailable (matches-secret "app-password" password)
   expect (matched && (user == render-handle name || user == render-did owner)) WrongCredentials
 
-session-request: Parties -> SessionAction -> Credential -> Bytes -> [IO] Result SessionError Granted
+-- | Carry out an action. The result is the JSON to answer with, if any.
+session-request: Parties -> SessionAction -> Credential -> Bytes -> [IO] Result SessionError (Option Json)
 session-request parties action presented body = do
   name <-? option-to-result SessionUnavailable local-handle
   now <-? option-to-result SessionUnavailable now-seconds
   case action of
     Login -> do
       _ <-? check-login parties.owner name body
-      issue parties name now Open
+      Some <$> issue parties name now Open
     Refresh -> do
       previous <-? presented-digest presented
-      issue parties name now (Rotate previous)
+      Some <$> issue parties name now (Rotate previous)
     Inspect -> do
       token <-? presented-digest presented
       _ <-? run (FindAccess token) now
-      Ok (Session (object (profile parties.owner name)))
+      Ok (Some (object (profile parties.owner name)))
     Logout -> do
       token <-? presented-digest presented
       _ <-? run (Remove token) now
-      Ok LoggedOut
+      Ok None

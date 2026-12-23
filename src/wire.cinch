@@ -1,4 +1,7 @@
+-- The server's side of a WebSocket (RFC 6455) that carries repository events.
+import category/functor ((<$>))
 import check
+import clock (deadline-in)
 import data/bytes
 import data/bytes/build (bytes-concat)
 import data/list
@@ -8,26 +11,20 @@ import data/option
 import data/result
 import data/string
 import effect/net
-import loopback (monotonic-deadline)
-import net/http/web-socket/frame (ws-compute-accept)
+import net/http/web-socket/frame (ws-compute-accept, ws-op-binary, ws-op-close, ws-op-ping, ws-op-pong, ws-close-normal, ws-close-protocol-error)
+import numbers
+import reply (single-header)
 import text/base64 (base64-decode, base64-encode)
-import text/binary
 import text/http
 import text/scan (string-downcase-ascii, string-split-on, string-strip)
-import text/strconv (parse-uint)
 import text/url (url-values-get-all)
 
-export Start (..), parse-start, upgrade, send-event, Peer (..), poll-control, finish
+export Start (..), parse-start, upgrade, send-event, poll-control, finish
 
 -- | Where a subscriber wants to begin.
 data Start
   | Live
   | After Nat
-
-data Peer
-  | Connected
-  | Gone
-  deriving (Eq)
 
 parse-start: HttpWireRequest -> Option Start
 parse-start request = do
@@ -36,9 +33,7 @@ parse-start request = do
     [] -> Some Live
     [raw] -> do
       text <-? string-from-bytes raw
-      seq <-? result-to-option (parse-uint text 10 53)
-      signed <-? checked-u64-to-i64 seq
-      map-option (\n -> After n) (checked-nat-from-i64 signed)
+      (\seq -> After seq) <$> parse-nat 53 text
     _ -> None
 
 upgrade-token: String -> Bool
@@ -48,13 +43,11 @@ upgrade-token token = string-downcase-ascii (string-strip token) == "upgrade"
 upgrade: HttpWireRequest -> Option Bytes
 upgrade request = do
   _ <-? ensure (req-method request == "GET" && req-proto request == "HTTP/1.1" && bytes-len (req-body request) == 0)
-  _ <-? ensure (req-header-values request "Sec-WebSocket-Version" == ["13"])
+  _ <-? ensure (single-header request "Sec-WebSocket-Version" == Some "13")
   protocol <-? req-header request "Upgrade"
   tokens <-? req-header request "Connection"
   _ <-? ensure (string-downcase-ascii protocol == "websocket" && any upgrade-token (string-split-on "," tokens))
-  key <-? case req-header-values request "Sec-WebSocket-Key" of
-    [value] -> Some value
-    _ -> None
+  key <-? single-header request "Sec-WebSocket-Key"
   nonce <-? result-to-option (base64-decode key)
   _ <-? ensure (bytes-len nonce == 16 && base64-encode nonce == key)
   Some (string-to-bytes (string-concat-all [
@@ -62,74 +55,90 @@ upgrade request = do
     ws-compute-accept key,
     "\r\n\r\n"]))
 
-send: Socket -> Bytes -> [IO] Peer
-send sock bytes = case net-write sock bytes of
-  Ok n | wrapping-u64-to-i64 n == bytes-len-i64 bytes -> Connected
-  _ -> Gone
+-- | The bit of a frame's first byte that marks the end of a message.
+final-bit: U8
+final-bit = 128
 
--- | Send one unfragmented binary message.
-send-event: Socket -> Bytes -> [IO] Peer
-send-event sock payload =
+-- | A whole message or control frame. Servers do not mask their frames.
+frame: U8 -> Bytes -> Bytes
+frame opcode payload =
   let
-    size = bytes-len-i64 payload
-    header =
-      if size <= 125 then [bytes-from-list [130], bytes-from-u8s [wrapping-i64-to-u8 size]]
-      else if size <= 65535 then [bytes-from-list [130, 126], binary-u16 BigEndian (wrapping-i64-to-u16 size)]
-      else [bytes-from-list [130, 127], binary-u64 BigEndian (wrapping-i64-to-u64 size)]
-  in send sock (bytes-concat (append-list header [payload]))
+    size = bytes-len payload
+    length =
+      if size <= 125 then big-endian 1 size
+      else if size <= 65535 then bytes-concat [big-endian 1 126, big-endian 2 size]
+      else bytes-concat [big-endian 1 127, big-endian 8 size]
+  in bytes-concat [bytes-from-u8s [bit-or-u8 final-bit opcode], length, payload]
+
+-- Sending and polling give None once the subscriber has gone.
+
+send: Socket -> Bytes -> [IO] Option Unit
+send sock bytes = do
+  written <-? result-to-option (net-write sock bytes)
+  ensure (wrapping-u64-to-i64 written == bytes-len-i64 bytes)
+
+send-event: Socket -> Bytes -> [IO] Option Unit
+send-event sock payload = send sock (frame ws-op-binary payload)
+
+close: Socket -> U16 -> [IO] Unit
+close sock code = ignore (send sock (frame ws-op-close (big-endian 2 (u16-to-nat code))))
 
 -- | Close normally.
-finish: Socket -> [IO] Peer
-finish sock = do
-  _ <- send sock (bytes-from-list [136, 2, 3, 232])
-  Gone
-
-protocol-error: Socket -> [IO] Peer
-protocol-error sock = do
-  _ <- send sock (bytes-from-list [136, 2, 3, 234])
-  Gone
-
--- The payload of a masked control frame: two header bytes, a four-byte
--- mask, then the masked payload.
-unmask: Bytes -> Nat -> List U8
-unmask frame i =
-  if i + 6 < bytes-len frame && 2 + nat-rem i 4 < bytes-len frame then
-    bit-xor-u8 (bytes-get-u8 frame (i + 6)) (bytes-get-u8 frame (2 + nat-rem i 4)) : unmask frame (i + 1)
-  else []
+finish: Socket -> [IO] Unit
+finish sock = close sock ws-close-normal
 
 -- | Answer a control frame if one is waiting. An idle poll uses the socket's
 -- read timeout. Once a frame starts, the rest must arrive by one deadline, so
 -- a trickled frame cannot hold the only thread.
-poll-control: Socket -> [IO] Peer
+poll-control: Socket -> [IO] Option Unit
 poll-control sock = case net-read-timeout sock 2 of
-  Err NetTimedOut -> Connected
-  Err _ -> Gone
-  Ok chunk -> if bytes-len chunk == 0 then Gone else do
-    deadline <- monotonic-deadline 500000000
-    control-frame sock deadline chunk
+  Err NetTimedOut -> Some ()
+  Err _ -> None
+  Ok start -> do
+    _ <-? ensure (bytes-len start > 0)
+    deadline <- deadline-in 500
+    header <-? read-up-to sock deadline 2 start
+    case control-header header of
+      None -> do
+        close sock ws-close-protocol-error
+        None
+      Some (opcode, size) -> do
+        whole <-? read-up-to sock deadline (size + 6) header
+        answer sock opcode (unmask whole 0)
 
--- Only masked control messages are valid from a subscriber.
+-- | Add to `start` until it has this many bytes.
 #[diverges]
-control-frame: Socket -> I64 -> Bytes -> [IO] Peer
-control-frame sock deadline frame =
-  if 2 <= bytes-len frame then
-    let
-      opcode = unrefine (bytes-get frame 0)
-      masked-size = unrefine (bytes-get frame 1)
-    in if not (elem opcode [136, 137, 138]) || masked-size < 128 || masked-size > 253 then protocol-error sock
-    else if bytes-len frame < masked-size - 122 then read-more sock deadline frame (masked-size - 122 - bytes-len frame)
-    else case opcode of
-      136 -> finish sock
-      137 ->
-        let payload = bytes-from-u8s (unmask frame 0)
-        in send sock (bytes-concat [bytes-from-list [138], bytes-from-u8s [wrapping-i64-to-u8 (bytes-len-i64 payload)], payload])
-      _ -> Connected
-  else read-more sock deadline frame (2 - bytes-len frame)
+read-up-to: Socket -> I64 -> Nat -> Bytes -> [IO] Option Bytes
+read-up-to sock deadline size start =
+  if size <= bytes-len start then Some start else do
+    missing <-? checked-nat-to-i64 (size - bytes-len start)
+    chunk <-? result-to-option (net-read-deadline sock (wrapping-i64-to-u64 missing) deadline)
+    _ <-? ensure (bytes-len chunk > 0)
+    read-up-to sock deadline size (bytes-concat [start, chunk])
 
-#[diverges]
-read-more: Socket -> I64 -> Bytes -> Nat -> [IO] Peer
-read-more sock deadline frame missing = case checked-nat-to-i64 missing of
-  None -> Gone
-  Some n -> case net-read-deadline sock (wrapping-i64-to-u64 n) deadline of
-    Err _ -> Gone
-    Ok chunk -> if bytes-len chunk == 0 then Gone else control-frame sock deadline (bytes-concat [frame, chunk])
+-- | The opcode and payload size of a masked control frame, which is all that
+-- a subscriber may send.
+control-header: Bytes -> Option (U8, Nat)
+control-header header =
+  if 2 <= bytes-len header then do
+    let opcode = bit-xor-u8 (bytes-get-u8 header 0) final-bit
+    let masked-size = unrefine (bytes-get header 1)
+    _ <-? ensure (elem opcode [ws-op-close, ws-op-ping, ws-op-pong])
+    if 128 <= masked-size && masked-size <= 253 then Some (opcode, masked-size - 128) else None
+  else None
+
+-- | The payload behind a two-byte header and a four-byte mask, from the
+-- given position.
+unmask: Bytes -> Nat -> List U8
+unmask whole i =
+  if i + 6 < bytes-len whole && 2 + nat-rem i 4 < bytes-len whole then
+    bit-xor-u8 (bytes-get-u8 whole (i + 6)) (bytes-get-u8 whole (2 + nat-rem i 4)) : unmask whole (i + 1)
+  else []
+
+answer: Socket -> U8 -> List U8 -> [IO] Option Unit
+answer sock opcode payload =
+  if opcode == ws-op-ping then send sock (frame ws-op-pong (bytes-from-u8s payload))
+  else if opcode == ws-op-close then do
+    finish sock
+    None
+  else Some ()

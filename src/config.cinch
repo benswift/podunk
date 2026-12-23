@@ -1,19 +1,14 @@
-import check
+-- Settings and secrets, one to a file. The working directory is the
+-- operator's private account directory.
 import data/bytes
-import data/char
-import data/list
 import data/option
 import data/path (path-from-string)
 import data/result
 import data/string
 import effect/fs (fs-read)
 import syntax
-import text/strconv (parse-uint)
-import data/machine
 
-export read-file, setting, parse-port, local-handle
-
--- The working directory is the operator's private account directory.
+export read-file, setting, local-handle
 
 read-file: String -> [IO] Option Bytes
 read-file name = result-to-option (fs-read (path-from-string name))
@@ -23,12 +18,6 @@ setting: String -> [IO] Option String
 setting name = do
   raw <-? read-file name
   string-from-bytes raw
-
-parse-port: String -> Option U64
-parse-port text = do
-  _ <-? ensure (all is-ascii-digit (unpack text))
-  port <-? result-to-option (parse-uint text 10 16)
-  if port > 0 then Some port else None
 
 local-handle: [IO] Option Handle
 local-handle = do

@@ -1,0 +1,213 @@
+-- What the server does for each route.
+import account
+import appview (view-query)
+import batch
+import blobs
+import check
+import credentials
+import data/bytes
+import data/json
+import data/list
+import data/option
+import data/result
+import data/string
+import formats (parse-datetime)
+import head
+import identity
+import json (object, parse)
+import lexicon (Catalog)
+import model
+import oauth
+import origin (trusted-host)
+import queries
+import reply
+import repository (VerifiedRepo)
+import routes
+import session
+import syntax
+import text/http
+import writes
+
+export Transport (..), Account (..), Site (..), Server (..), respond
+
+data Transport
+  | Plain
+  -- | TLS with a post-quantum key exchange.
+  | Hybrid
+
+data Account = { identity: Identity, transport: Transport, catalog: Catalog }
+
+-- | What a server process answers for.
+data Site
+  -- | One verified archive, or nothing but the server's own description.
+  | ReadOnly (Option VerifiedRepo)
+  -- | The writable account in the working directory.
+  | Local Account
+
+-- | The server's own DID and its loopback HTTP origin.
+data Server = { service: Did, origin: String, site: Site }
+
+respond: Server -> HttpWireRequest -> [IO] HttpWireResponse
+respond server request = settle (case server.site of
+  ReadOnly source -> do
+    route <-? parse-route request
+    case (route, source) of
+      (DescribeServer, _) -> Ok (describe-server server.service)
+      (Read query, Some repo) -> repository-query query repo request
+      _ -> Err unknown-method
+  Local account -> do
+    trusted <- trusted-host request
+    _ <-? expect trusted (invalid "Unrecognised host")
+    route <-? parse-route request
+    _ <-? charge (budget route request)
+    status <-? option-to-result (internal "Account state unavailable") account-status
+    _ <-? expect (status == Active || stays-open route) (problem 400 "RepoDeactivated" "Account is deactivated")
+    account-response server account status route request)
+
+account-response: Server -> Account -> Status -> Route -> HttpWireRequest -> [IO] Answer
+account-response server account status route request =
+  let
+    identity = account.identity
+    owner = identity.did
+  in case route of
+    DescribeServer -> Ok (describe-server server.service)
+    GetRepoStatus -> status-query owner status request
+    GetAttestation -> do
+      head <-? stored identity
+      Ok (http-response-bytes 200 "application/octet-stream" head.snapshot.attestation)
+    GetBlob -> do
+      head <-? stored identity
+      blob-query head.repo request
+    DescribeRepo -> do
+      head <-? stored identity
+      description-query identity head.repo request
+    Read query -> do
+      head <-? stored identity
+      repository-query query head.repo request
+    Resolve lookup -> identity-query lookup identity request
+    View method -> view-response owner method request
+    Session action -> session-response (Parties { service = server.service, owner }) action request
+    OAuth endpoint -> case account.transport of
+      Plain -> Ok (oauth-request server.origin owner endpoint request)
+      Hybrid -> Err (invalid "Loopback OAuth only")
+    UploadBlob -> do
+      allowed <-? authority server account request
+      upload-response allowed request
+    WriteRecords procedure -> do
+      allowed <-? authority server account request
+      head <-? stored identity
+      write-response account head allowed procedure request
+    ChangeStatus wanted -> change-status identity wanted request
+
+-- | The stored repository, verified again for each request that reads it.
+stored: Identity -> [IO] Result HttpWireResponse Head
+stored identity = option-to-result (internal "Cannot verify stored repository") (current identity)
+
+charge: Budget -> [IO] Result HttpWireResponse Unit
+charge budget = case spend budget of
+  Allowed -> Ok ()
+  Exhausted -> Err (resp-with-header (problem 429 "RateLimitExceeded" "Request budget exhausted") "Retry-After" "60")
+  BudgetUnavailable -> Err (problem 503 "InternalServerError" "Rate limit unavailable")
+
+describe-server: Did -> HttpWireResponse
+describe-server service = reply 200 (object [("did", JStr (render-did service)), ("availableUserDomains", JArrEnd)])
+
+-- | A success with nothing to say.
+empty: HttpWireResponse
+empty = http-response-bytes 200 "application/octet-stream" (bytes-new 0)
+
+unauthenticated: String -> HttpWireResponse
+unauthenticated message = problem 401 "AuthenticationRequired" message
+
+view-response: Did -> String -> HttpWireRequest -> [IO] Answer
+view-response owner method request = do
+  live <- is-live (credential request)
+  _ <-? expect live (unauthenticated "Session required")
+  option-to-result (problem 502 "UpstreamFailure" "AppView unavailable") (view-query owner method (req-raw-query request))
+
+session-response: Parties -> SessionAction -> HttpWireRequest -> [IO] Answer
+session-response parties action request = do
+  let typed = case action of
+        Login -> json-input request
+        Inspect -> True
+        Refresh -> True
+        Logout -> True
+  _ <-? expect typed (invalid "Expected JSON")
+  granted <-? map-err session-problem (session-request parties action (credential request) (req-body request))
+  Ok (maybe empty (private-reply 200) granted)
+
+session-problem: SessionError -> HttpWireResponse
+session-problem error = case error of
+  BadLogin -> invalid "Expected identifier and password"
+  WrongCredentials -> unauthenticated "Invalid credentials"
+  InvalidToken -> problem 401 "InvalidToken" "Invalid or expired session"
+  SessionUnavailable -> internal "Session unavailable"
+
+-- | What the caller's credentials allow.
+authority: Server -> Account -> HttpWireRequest -> [IO] Result HttpWireResponse Authority
+authority server account request =
+  let presented = credential request
+  in case (presented, account.transport) of
+    (DPoP _, Hybrid) -> Err (problem 401 "InvalidToken" "Loopback OAuth only")
+    (DPoP _, Plain) -> do
+      collection <-? granted-collection server.origin account.identity.did request
+      Ok (CreateIn collection)
+    _ -> do
+      allowed <- (if is-operator presented then True else is-live presented)
+      _ <-? expect allowed (unauthenticated "Expected access token")
+      Ok FullAccess
+
+outside-grant: HttpWireResponse
+outside-grant = problem 403 "insufficient_scope" "Only post creation is allowed"
+
+upload-response: Authority -> HttpWireRequest -> [IO] Answer
+upload-response allowed request = do
+  _ <-? (case allowed of
+    FullAccess -> Ok ()
+    CreateIn _ -> Err outside-grant)
+  mime <-? option-to-result (invalid "Expected media type") (req-header request "Content-Type")
+  blob <-? map-err upload-problem (upload mime (req-body request))
+  Ok (reply 200 (object [("blob", to-json (blob-value blob))]))
+
+upload-problem: UploadError -> HttpWireResponse
+upload-problem error = case error of
+  UnsupportedImage -> invalid "Expected a supported image up to 1000000 bytes"
+  StorageFailed -> internal "Cannot store image"
+
+write-response: Account -> Head -> Authority -> Procedure -> HttpWireRequest -> [IO] Answer
+write-response account head allowed procedure request = do
+  _ <-? expect (json-input request) (invalid "Expected JSON")
+  written <-? map-err write-problem (write-records account.catalog account.identity head allowed procedure (req-body request))
+  Ok (reply 200 written)
+
+write-problem: WriteError -> HttpWireResponse
+write-problem error = case error of
+  InvalidWrite -> invalid "Invalid write"
+  OutsideGrant -> outside-grant
+  SwapConflict -> problem 400 "InvalidSwap" "Repository or record changed"
+  WriteUnavailable -> internal "Cannot commit repository"
+
+-- | Activate or deactivate the account. An account becomes active only if
+-- its repository still verifies.
+change-status: Identity -> Status -> HttpWireRequest -> [IO] Answer
+change-status identity wanted request = do
+  operator <- is-operator (credential request)
+  _ <-? expect operator (unauthenticated "Operator token required")
+  let body = req-body request
+  let valid = case wanted of
+        Active -> bytes-len body == 0
+        Deactivated -> json-input request && valid-advice body
+  _ <-? expect valid (invalid "Invalid account request")
+  _ <-? (case wanted of
+    Active -> map-result (\_ -> ()) (stored identity)
+    Deactivated -> Ok ())
+  changed <- set-status wanted
+  _ <-? expect changed (internal "Account transition failed")
+  Ok empty
+
+-- | The optional `deleteAfter` advice. It is checked and not acted on.
+valid-advice: Bytes -> Bool
+valid-advice body = bytes-len body <= 4096 && (case parse body of
+  Some JObjEnd -> True
+  Some (JObj "deleteAfter" (JStr text) JObjEnd) -> is-some (parse-datetime text)
+  _ -> False)

@@ -1,0 +1,103 @@
+-- Every endpoint that the server answers. `stream` takes subscriptions to
+-- com.atproto.sync.subscribeRepos before they get here.
+import account
+import appview (view-method)
+import batch
+import credentials
+import data/option
+import data/result
+import data/string
+import oauth
+import queries
+import reply
+import session
+import text/http
+
+export Route (..), parse-route, budget, stays-open
+
+data Route
+  | DescribeServer
+  | GetRepoStatus
+  | GetAttestation
+  | GetBlob
+  | DescribeRepo
+  -- | A question that the repository alone can answer.
+  | Read RepoQuery
+  | Resolve Lookup
+  -- | Forward a read to the AppView method with this name.
+  | View String
+  | Session SessionAction
+  | OAuth Endpoint
+  | UploadBlob
+  | WriteRecords Procedure
+  | ChangeStatus Status
+
+parse-route: HttpWireRequest -> Result HttpWireResponse Route
+parse-route request = case (req-method request, req-path request) of
+  ("GET", "/xrpc/com.atproto.server.describeServer") -> Ok DescribeServer
+  ("GET", "/xrpc/com.atproto.repo.describeRepo") -> Ok DescribeRepo
+  ("GET", "/xrpc/com.atproto.repo.getRecord") -> Ok (Read GetRecord)
+  ("GET", "/xrpc/com.atproto.repo.listRecords") -> Ok (Read ListRecords)
+  ("GET", "/xrpc/com.atproto.sync.getBlocks") -> Ok (Read GetBlocks)
+  ("GET", "/xrpc/com.atproto.sync.getRecord") -> Ok (Read GetProof)
+  ("GET", "/xrpc/com.atproto.sync.getLatestCommit") -> Ok (Read GetLatestCommit)
+  ("GET", "/xrpc/com.atproto.sync.getRepo") -> Ok (Read GetRepo)
+  ("GET", "/xrpc/com.atproto.sync.listBlobs") -> Ok (Read ListBlobs)
+  ("GET", "/xrpc/com.atproto.sync.getBlob") -> Ok GetBlob
+  ("GET", "/xrpc/com.atproto.sync.getRepoStatus") -> Ok GetRepoStatus
+  ("GET", "/local/archive.mldsa65") -> Ok GetAttestation
+
+  ("GET", "/.well-known/atproto-did") -> Ok (Resolve HandleDid)
+  ("GET", "/.well-known/did.json") -> Ok (Resolve DidDocument)
+  ("GET", "/xrpc/com.atproto.identity.resolveHandle") -> Ok (Resolve ResolveHandle)
+  ("GET", "/xrpc/com.atproto.identity.resolveDid") -> Ok (Resolve ResolveDid)
+
+  ("POST", "/xrpc/com.atproto.repo.uploadBlob") -> Ok UploadBlob
+  ("POST", "/xrpc/com.atproto.repo.createRecord") -> Ok (WriteRecords CreateRecord)
+  ("POST", "/xrpc/com.atproto.repo.putRecord") -> Ok (WriteRecords PutRecord)
+  ("POST", "/xrpc/com.atproto.repo.deleteRecord") -> Ok (WriteRecords DeleteRecord)
+  ("POST", "/xrpc/com.atproto.repo.applyWrites") -> Ok (WriteRecords ApplyWrites)
+
+  ("POST", "/xrpc/com.atproto.server.activateAccount") -> Ok (ChangeStatus Active)
+  ("POST", "/xrpc/com.atproto.server.deactivateAccount") -> Ok (ChangeStatus Deactivated)
+
+  ("POST", "/xrpc/com.atproto.server.createSession") -> Ok (Session Login)
+  ("POST", "/xrpc/com.atproto.server.refreshSession") -> Ok (Session Refresh)
+  ("POST", "/xrpc/com.atproto.server.deleteSession") -> Ok (Session Logout)
+  ("GET", "/xrpc/com.atproto.server.getSession") ->
+    Ok (if has-dpop request then OAuth Profile else Session Inspect)
+
+  -- `oauth` checks these methods itself, because its errors have their own form.
+  (_, "/.well-known/oauth-authorization-server") -> Ok (OAuth ServerMetadata)
+  (_, "/.well-known/oauth-protected-resource") -> Ok (OAuth ResourceMetadata)
+  (_, "/oauth/par") -> Ok (OAuth PushRequest)
+  (_, "/oauth/authorize") -> Ok (OAuth Authorize)
+  (_, "/oauth/token") -> Ok (OAuth Token)
+  (_, "/oauth/revoke") -> Ok (OAuth Revoke)
+
+  ("GET", path) -> maybe (Err unknown-method) (\method -> Ok (View method)) (view-method path)
+  ("POST", _) -> Err unknown-method
+  _ -> Err (invalid "Expected GET or POST")
+
+has-dpop: HttpWireRequest -> Bool
+has-dpop request = case credential request of
+  DPoP _ -> True
+  Bearer _ -> False
+  Anonymous -> False
+
+-- | The request budget that a route draws on.
+budget: Route -> HttpWireRequest -> Budget
+budget route request = case route of
+  OAuth _ -> OAuthRequests
+  ChangeStatus _ -> StatusChanges
+  -- A login that is not JSON fails before any credential check.
+  Session Login | json-input request -> Logins
+  _ -> if has-dpop request then OAuthRequests else Unmetered
+
+-- | Whether a route still answers while the account is deactivated.
+stays-open: Route -> Bool
+stays-open route = case route of
+  DescribeServer -> True
+  GetRepoStatus -> True
+  ChangeStatus _ -> True
+  _ -> False

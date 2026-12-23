@@ -1,15 +1,9 @@
-import account
-import appview
-import batch
-import blobs
+-- The server's command line and its listening socket.
 import catalog
-import category/functor ((<$>))
 import check
 import config (read-file)
 import content
-import credentials
 import crypto/tls (TlsConfig, tls-load-x509-key-pair, tls-config-server-default, tls-config-with-curves, tls-config-with-certificate, CurveX25519MlKem768)
-import data/bytes
 import data/json
 import data/list
 import data/machine
@@ -21,265 +15,55 @@ import effect/fs (fs-read)
 import effect/http/server
 import effect/net
 import effect/process
-import formats (parse-datetime)
+import handlers
 import head
 import identity
-import json (object, parse)
-import lexicon (Catalog, parse-catalog)
+import json (parse)
+import lexicon (parse-catalog)
 import migration
-import model
-import oauth
-import origin (trusted-host)
-import queries
 import recovery
-import reply
-import repository (VerifiedRepo, verify-repo)
-import repository as repo
-import session
-import stream (serve-local, http-limits)
+import repository (verify-repo)
+import stream (Service, serve-local, http-limits)
 import strings (strip-prefix)
 import syntax
-import text/http
 import text/strconv (parse-uint)
-import writes
 
-data Transport
-  | Plain
-  | Hybrid
-  deriving (Eq)
+-- | Why a command stopped.
+data Failure
+  | NetworkFailed
+  | BadArguments
+  | FileMissing
+  | InvalidData
+  | TlsUnavailable
+  | NotImported ImportError
+  | NotRecovered RecoveryError
 
-data Account = { identity: Identity, transport: Transport, catalog: Catalog }
+-- | Exit codes are part of the operator interface. Codes from 5 are specific
+-- to a command.
+exit-code: Failure -> Int
+exit-code failure = case failure of
+  NetworkFailed -> 1
+  BadArguments -> 2
+  FileMissing -> 3
+  InvalidData -> 4
+  TlsUnavailable -> 5
+  NotImported BadArchive -> 4
+  NotImported ImportFailed -> 5
+  NotImported HeadExists -> 6
+  NotImported ClockBehind -> 7
+  NotImported MissingBlob -> 8
+  NotRecovered BackupMissing -> 3
+  NotRecovered BackupInvalid -> 4
+  NotRecovered GrantsNotCleared -> 5
+  NotRecovered BlobMissing -> 8
 
--- | What this process serves.
-data Site
-  -- | No repository, for the unauthenticated probes.
-  | Bare
-  -- | One read-only archive from a file.
-  | Fixture VerifiedRepo
-  -- | The writable account in the working directory.
-  | Local Account
-
--- | The server's own DID and its loopback HTTP origin.
-data Server = { service: Did, origin: String }
-
-expected-get: HttpWireResponse
-expected-get = invalid "Expected GET"
-
-unknown-method: HttpWireResponse
-unknown-method = invalid "Unknown method"
-
-empty: HttpWireResponse
-empty = http-response-bytes 200 "application/octet-stream" (bytes-new 0)
-
-internal: String -> HttpWireResponse
-internal message = problem 500 "InternalServerError" message
-
-describe-route: String
-describe-route = "/xrpc/com.atproto.server.describeServer"
-
-describe-server: Did -> HttpWireResponse
-describe-server service = reply 200 (object [("did", JStr (render-did service)), ("availableUserDomains", JArrEnd)])
-
--- | Requests that need no account state.
-public-request: Did -> (HttpWireRequest -> HttpWireResponse) -> HttpWireRequest -> HttpWireResponse
-public-request service query request =
-  if req-method request /= "GET" then expected-get
-  else if req-path request == describe-route then describe-server service
-  else query request
-
-parse-session: HttpWireRequest -> Option SessionAction
-parse-session request = case (req-method request, req-path request) of
-  ("GET", "/xrpc/com.atproto.server.getSession") -> Some Inspect
-  ("POST", "/xrpc/com.atproto.server.createSession") -> Some Login
-  ("POST", "/xrpc/com.atproto.server.refreshSession") -> Some Refresh
-  ("POST", "/xrpc/com.atproto.server.deleteSession") -> Some Logout
-  _ -> None
-
-session-problem: SessionError -> HttpWireResponse
-session-problem error = case error of
-  BadLogin -> invalid "Expected identifier and password"
-  WrongCredentials -> problem 401 "AuthenticationRequired" "Invalid credentials"
-  InvalidToken -> problem 401 "InvalidToken" "Invalid or expired session"
-  SessionUnavailable -> internal "Session unavailable"
-
-session-response: Parties -> SessionAction -> HttpWireRequest -> [IO] HttpWireResponse
-session-response parties action request =
-  let typed = case action of
-        Login -> json-input request
-        Inspect -> True
-        Refresh -> True
-        Logout -> True
-  in if not typed then invalid "Expected JSON"
-  else case session-request parties action (credential request) (req-body request) of
-    Ok (Session json) -> private-reply 200 json
-    Ok LoggedOut -> empty
-    Err error -> session-problem error
-
--- | What a POST to the repository asks for.
-data Action
-  | UploadBlob
-  | WriteRecords Procedure
-
-parse-action: String -> Option Action
-parse-action route = case route of
-  "/xrpc/com.atproto.repo.uploadBlob" -> Some UploadBlob
-  "/xrpc/com.atproto.repo.createRecord" -> Some (WriteRecords CreateRecord)
-  "/xrpc/com.atproto.repo.putRecord" -> Some (WriteRecords PutRecord)
-  "/xrpc/com.atproto.repo.deleteRecord" -> Some (WriteRecords DeleteRecord)
-  "/xrpc/com.atproto.repo.applyWrites" -> Some (WriteRecords ApplyWrites)
-  _ -> None
-
--- | What the caller's credentials allow.
-authority: Server -> Account -> HttpWireRequest -> [IO] Result HttpWireResponse Authority
-authority server account request = case (credential request, account.transport) of
-  (DPoP _, Hybrid) -> Err (problem 401 "InvalidToken" "Loopback OAuth only")
-  (DPoP _, Plain) -> CreateIn <$> granted-collection server.origin account.identity.did request
-  (presented, _) -> do
-    allowed <- (if is-operator presented then True else is-live presented)
-    _ <-? expect allowed (problem 401 "AuthenticationRequired" "Expected access token")
-    Ok FullAccess
-
-outside-grant: HttpWireResponse
-outside-grant = problem 403 "insufficient_scope" "Only post creation is allowed"
-
-upload-problem: UploadError -> HttpWireResponse
-upload-problem error = case error of
-  UnsupportedImage -> invalid "Expected a supported image up to 1000000 bytes"
-  StorageFailed -> internal "Cannot store image"
-
-write-problem: WriteError -> HttpWireResponse
-write-problem error = case error of
-  InvalidWrite -> invalid "Invalid write"
-  OutsideGrant -> outside-grant
-  SwapConflict -> problem 400 "InvalidSwap" "Repository or record changed"
-  WriteUnavailable -> internal "Cannot commit repository"
-
-run-action: Head -> Account -> Authority -> Action -> HttpWireRequest -> [IO] Result HttpWireResponse HttpWireResponse
-run-action head account authority action request = case action of
-  UploadBlob -> do
-    _ <-? (case authority of
-      FullAccess -> Ok ()
-      CreateIn _ -> Err outside-grant)
-    mime <-? option-to-result (invalid "Expected media type") (req-header request "Content-Type")
-    stored <- upload mime (req-body request)
-    blob <-? map-err upload-problem stored
-    Ok (reply 200 (object [("blob", to-json (blob-value blob))]))
-  WriteRecords procedure -> do
-    _ <-? expect (json-input request) (invalid "Expected JSON")
-    result <- write-records account.catalog account.identity head authority procedure (req-body request)
-    written <-? map-err write-problem result
-    Ok (reply 200 written)
-
-action-response: Server -> Head -> Account -> HttpWireRequest -> [IO] HttpWireResponse
-action-response server head account request = settle (do
-  action <-? option-to-result unknown-method (parse-action (req-path request))
-  allowed <-? authority server account request
-  run-action head account allowed action request)
-
-view-response: Did -> String -> HttpWireRequest -> [IO] HttpWireResponse
-view-response owner method request = settle (do
-  _ <-? expect (req-method request == "GET") expected-get
-  allowed <- is-live (credential request)
-  _ <-? expect allowed (problem 401 "AuthenticationRequired" "Session required")
-  answer <- view-query owner method (req-raw-query request)
-  option-to-result (problem 502 "UpstreamFailure" "AppView unavailable") answer)
-
--- | Requests against the stored repository, which is verified first.
-repository-request: Server -> Account -> HttpWireRequest -> [IO] HttpWireResponse
-repository-request server account request = case current account.identity of
-  None -> internal "Cannot verify stored repository"
-  Some head -> case (req-method request, req-path request) of
-    ("POST", _) -> action-response server head account request
-    ("GET", "/xrpc/com.atproto.sync.getRepoStatus") -> status-query account.identity.did [("active", JBool True)] request
-    ("GET", "/xrpc/com.atproto.sync.getBlob") -> blob-query head.repo request
-    ("GET", "/local/archive.mldsa65") -> http-response-bytes 200 "application/octet-stream" head.snapshot.attestation
-    (method, route) -> case (method, parse-lookup route, view-method route) of
-      ("GET", Some lookup, _) -> identity-query lookup account.identity head.repo request
-      (_, _, Some view) -> view-response account.identity.did view request
-      _ -> public-request server.service (repository-query head.repo) request
-
-active-request: Server -> Account -> HttpWireRequest -> [IO] HttpWireResponse
-active-request server account request = case (parse-route request, account.transport, parse-session request) of
-  (Some route, Plain, _) -> oauth-request server.origin account.identity.did route request
-  (Some _, Hybrid, _) -> invalid "Loopback OAuth only"
-  (None, _, Some action) -> session-response (Parties { service = server.service, owner = account.identity.did }) action request
-  (None, _, None) -> repository-request server account request
-
-deactivated-request: Server -> Account -> HttpWireRequest -> HttpWireResponse
-deactivated-request server account request = case (req-method request, req-path request) of
-  ("GET", "/xrpc/com.atproto.sync.getRepoStatus") ->
-    status-query account.identity.did [("active", JBool False), ("status", JStr "deactivated")] request
-  (_, "/xrpc/com.atproto.server.describeServer") ->
-    public-request server.service (\_ -> unknown-method) request
-  _ -> problem 400 "RepoDeactivated" "Account is deactivated"
-
--- | The optional `deleteAfter` advice. It is checked and not acted on.
-valid-advice: Bytes -> Bool
-valid-advice body = bytes-len body <= 4096 && (case parse body of
-  Some JObjEnd -> True
-  Some (JObj "deleteAfter" (JStr text) JObjEnd) -> is-some (parse-datetime text)
-  _ -> False)
-
-change-status: Status -> HttpWireRequest -> [IO] HttpWireResponse
-change-status status request = settle (do
-  operator <- is-operator (credential request)
-  _ <-? expect operator (problem 401 "AuthenticationRequired" "Operator token required")
-  let valid = case status of
-        Active -> bytes-len (req-body request) == 0
-        Deactivated -> json-input request && valid-advice (req-body request)
-  _ <-? expect valid (invalid "Invalid account request")
-  changed <- set-status status
-  _ <-? expect changed (internal "Account transition failed")
-  Ok empty)
-
-account-request: Server -> Account -> HttpWireRequest -> [IO] HttpWireResponse
-account-request server account request = case (req-method request, req-path request) of
-  ("POST", "/xrpc/com.atproto.server.deactivateAccount") -> change-status Deactivated request
-  ("POST", "/xrpc/com.atproto.server.activateAccount") -> case current account.identity of
-    None -> internal "Cannot verify stored repository"
-    Some _ -> change-status Active request
-  _ -> case account-status of
-    Some Active -> active-request server account request
-    Some Deactivated -> deactivated-request server account request
-    None -> internal "Account state unavailable"
-
-has-dpop: HttpWireRequest -> Bool
-has-dpop request = case credential request of
-  DPoP _ -> True
-  _ -> False
-
--- | The request budget a request draws on.
-request-budget: HttpWireRequest -> Budget
-request-budget request = case (req-method request, req-path request) of
-  -- A login that is not JSON fails before any credential check.
-  ("POST", "/xrpc/com.atproto.server.createSession") -> if json-input request then Logins else Unmetered
-  _ | is-some (parse-route request) || has-dpop request -> OAuthRequests
-  (_, "/xrpc/com.atproto.server.activateAccount") -> StatusChanges
-  (_, "/xrpc/com.atproto.server.deactivateAccount") -> StatusChanges
-  _ -> Unmetered
-
-local-request: Server -> Account -> HttpWireRequest -> [IO] HttpWireResponse
-local-request server account request = do
-  trusted <- trusted-host request
-  if not trusted then invalid "Unrecognised host" else do
-    allowance <- spend (request-budget request)
-    case allowance of
-      Allowed -> account-request server account request
-      Exhausted -> resp-with-header (problem 429 "RateLimitExceeded" "Request budget exhausted") "Retry-After" "60"
-      BudgetUnavailable -> problem 503 "InternalServerError" "Rate limit unavailable"
-
-site-request: Server -> Site -> HttpWireRequest -> [IO] HttpWireResponse
-site-request server site request = case site of
-  Bare -> public-request server.service (\_ -> unknown-method) request
-  Fixture source -> public-request server.service (repository-query source) request
-  Local account -> local-request server account request
-
--- The standard TLS accept loop sets no socket timeouts, so one silent
--- connection would stop the server.
+-- | Serve one TLS connection at a time until the listener fails. The
+-- standard TLS accept loop sets no socket timeouts, so one silent connection
+-- would stop the server.
 #[diverges]
-accept-tls: TlsConfig -> Listener -> HttpHandler -> [IO] Int
+accept-tls: TlsConfig -> Listener -> HttpHandler -> [IO] Unit
 accept-tls tls listener hdl = case net-accept listener of
-  Err _ -> 1
+  Err _ -> ()
   Ok sock -> do
     _ <- (do
       _ <-? result-to-option (net-set-read-timeout sock 5000)
@@ -295,117 +79,92 @@ load-tls = do
   pair <-? result-to-option (tls-load-x509-key-pair chain secret)
   Some (tls-config-with-curves [CurveX25519MlKem768] (tls-config-with-certificate pair tls-config-server-default))
 
+-- | Print the URL, which tells whoever started the server that it is ready.
 announce: String -> String -> [IO] Unit
 announce scheme address = ioWrite (string-to-bytes (string-concat-all [scheme, "://", address, "\n"]))
 
-serve: Site -> Listener -> String -> Did -> [IO] Int
-serve site listener address service =
-  let
-    server = Server { service, origin = string-concat "http://" address }
-    hdl = http-handler-func (site-request server site)
-  in case site of
-    Local account -> case account.transport of
-      Hybrid -> case load-tls of
-        None -> 5
-        Some tls -> do
-          announce "https" address
-          accept-tls tls listener hdl
-      Plain -> do
-        announce "http" address
-        serve-local listener hdl account.identity
-    Bare -> serve-reads listener address hdl
-    Fixture _ -> serve-reads listener address hdl
-
-serve-reads: Listener -> String -> HttpHandler -> [IO] Int
-serve-reads listener address hdl = do
-  announce "http" address
-  case http-serve-listener-n http-limits listener 0 hdl of
-    Ok _ -> 0
-    Err _ -> 1
-
+-- | A loopback server names itself by its port.
 service-did: String -> Option Did
 service-did address = do
   port <-? strip-prefix "127.0.0.1:" address
   parse-did (string-concat "did:web:localhost%3A" port)
 
-listen: Site -> U64 -> [IO] Int
-listen site port = case net-listen "127.0.0.1" port of
-  Err _ -> 1
-  Ok listener -> do
-    status <- (case net-listener-addr listener of
-      Err _ -> 1
-      Ok address -> case service-did address of
-        None -> 2
-        Some service -> serve site listener address service)
-    closed <- net-listener-close listener
-    case closed of
-      Ok _ -> status
-      Err _ -> 1
+serve: Site -> Listener -> [IO] Result Failure Unit
+serve site listener = do
+  address <-? map-err (\_ -> NetworkFailed) (net-listener-addr listener)
+  service <-? option-to-result BadArguments (service-did address)
+  let server = Server { service, origin = string-concat "http://" address, site }
+  let hdl = http-handler-func (respond server)
+  case site of
+    ReadOnly _ -> do
+      announce "http" address
+      _ <-? map-err (\_ -> NetworkFailed) (http-serve-listener-n http-limits listener 0 hdl)
+      Ok ()
+    Local account -> case account.transport of
+      Plain -> do
+        announce "http" address
+        serve-local (Service { listener, hdl, identity = account.identity })
+        Err NetworkFailed
+      Hybrid -> do
+        tls <-? option-to-result TlsUnavailable load-tls
+        announce "https" address
+        accept-tls tls listener hdl
+        Err NetworkFailed
 
--- Exit codes are part of the operator interface: 0 success, 1 network
--- failure, 2 usage, 3 missing file, 4 invalid data. Codes from 5 are
--- specific to a command.
+-- | Serve a site on a loopback port. Port zero takes any free one.
+listen: Site -> U64 -> [IO] Result Failure Unit
+listen site port = do
+  listener <-? map-err (\_ -> NetworkFailed) (net-listen "127.0.0.1" port)
+  served <- serve site listener
+  _ <-? map-err (\_ -> NetworkFailed) (net-listener-close listener)
+  served
 
-import-status: Result ImportError Unit -> Int
-import-status result = case result of
-  Ok _ -> 0
-  Err BadArchive -> 4
-  Err ImportFailed -> 5
-  Err HeadExists -> 6
-  Err ClockBehind -> 7
-  Err MissingBlob -> 8
+parse-owner: String -> Result Failure Did
+parse-owner text = option-to-result BadArguments (parse-did text)
 
-recovery-status: Result RecoveryError Unit -> Int
-recovery-status result = case result of
-  Ok _ -> 0
-  Err BackupMissing -> 3
-  Err BackupInvalid -> 4
-  Err GrantsNotCleared -> 5
-  Err BlobMissing -> 8
+parse-listen-port: String -> Result Failure U64
+parse-listen-port text = map-err (\_ -> BadArguments) (parse-uint text 10 16)
 
-run-local: Transport -> String -> U64 -> [IO] Result Int Int
+run-local: Transport -> String -> U64 -> [IO] Result Failure Unit
 run-local transport did port = do
-  owner <-? option-to-result 2 (parse-did did)
-  ready <- startup Serve owner
-  identity <-? option-to-result 4 ready
-  schemas <-? option-to-result 4 (parse (string-to-bytes catalog-text))
-  catalog <-? option-to-result 4 (parse-catalog schemas)
-  Ok (listen (Local (Account { identity, transport, catalog })) port)
+  owner <-? parse-owner did
+  identity <-? option-to-result InvalidData (startup Serve owner)
+  schemas <-? option-to-result InvalidData (parse (string-to-bytes catalog-text))
+  catalog <-? option-to-result InvalidData (parse-catalog schemas)
+  listen (Local (Account { identity, transport, catalog })) port
 
-run-upgrade: String -> [IO] Result Int Int
+run-upgrade: String -> [IO] Result Failure Unit
 run-upgrade did = do
-  owner <-? option-to-result 2 (parse-did did)
-  ready <- startup Upgrade owner
-  _ <-? option-to-result 4 ready
-  Ok 0
+  owner <-? parse-owner did
+  _ <-? option-to-result InvalidData (startup Upgrade owner)
+  Ok ()
 
-run-recover: String -> String -> String -> [IO] Result Int Int
+run-recover: String -> String -> String -> [IO] Result Failure Unit
 run-recover did head pin = do
-  owner <-? option-to-result 2 (parse-did did)
-  expected <-? option-to-result 2 (parse-cid head)
-  Ok (recovery-status (recover-account owner expected pin))
+  owner <-? parse-owner did
+  expected <-? option-to-result BadArguments (parse-cid head)
+  map-err NotRecovered (recover-account owner expected pin)
 
-run-import: String -> String -> String -> String -> [IO] Result Int Int
+read-archive: String -> [IO] Result Failure Bytes
+read-archive file = map-err (\_ -> FileMissing) (fs-read (path-from-string file))
+
+run-import: String -> String -> String -> String -> [IO] Result Failure Unit
 run-import did did-key head file = do
-  signer <-? option-to-result 2 (parse-identity did did-key)
-  archive <-? map-err (\_ -> 3) (fs-read (path-from-string file))
-  expected <-? option-to-result 4 (parse-cid head)
-  Ok (import-status (import-archive signer expected archive))
+  signer <-? option-to-result BadArguments (parse-identity did did-key)
+  archive <-? read-archive file
+  expected <-? option-to-result InvalidData (parse-cid head)
+  map-err NotImported (import-archive signer expected archive)
 
-run-fixture: String -> String -> String -> [IO] Result Int Int
+run-fixture: String -> String -> String -> [IO] Result Failure Unit
 run-fixture did did-key file = do
-  identity <-? option-to-result 2 (parse-identity did did-key)
-  archive <-? map-err (\_ -> 3) (fs-read (path-from-string file))
-  loaded <- verify-repo identity archive
-  source <-? option-to-result 4 loaded
-  Ok (listen (Fixture source) 0)
+  identity <-? option-to-result BadArguments (parse-identity did did-key)
+  archive <-? read-archive file
+  source <-? option-to-result InvalidData (verify-repo identity archive)
+  listen (ReadOnly (Some source)) 0
 
-parse-listen-port: String -> Result Int U64
-parse-listen-port text = map-err (\_ -> 2) (parse-uint text 10 16)
-
-run: List String -> [IO] Result Int Int
+run: List String -> [IO] Result Failure Unit
 run args = case args of
-  [] -> Ok (listen Bare 0)
+  [] -> listen (ReadOnly None) 0
   ["recover", did, head, pin] -> run-recover did head pin
   ["import", did, key, head, file] -> run-import did key head file
   ["upgrade", did] -> run-upgrade did
@@ -418,11 +177,11 @@ run args = case args of
     port <-? parse-listen-port text
     run-local Hybrid did port
   [did, key, file] -> run-fixture did key file
-  _ -> Err 2
+  _ -> Err BadArguments
 
 main: [IO] Int
 main = case process-args of
-  Err _ -> 2
+  Err _ -> exit-code BadArguments
   Ok args -> case run args of
-    Ok status -> status
-    Err status -> status
+    Ok _ -> 0
+    Err failure -> exit-code failure
