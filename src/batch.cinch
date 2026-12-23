@@ -5,7 +5,6 @@ import check
 import content
 import data/json
 import data/list
-import data/nat
 import data/option
 import data/string
 import json (field, text-field)
@@ -16,7 +15,7 @@ import relation/eq
 import syntax
 
 export Procedure (..), Request (..), Changes (..), parse-request
-export Write (..), write-path, Expectation (..), holds
+export Write (..), write-path, Expectation, holds
 export Validation (..), apply-writes
 
 data Procedure

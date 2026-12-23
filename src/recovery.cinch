@@ -4,8 +4,6 @@ import blobs
 import check
 import config (read-file)
 import content
-import data/bytes
-import data/option
 import data/path (path-from-string)
 import data/result
 import data/string

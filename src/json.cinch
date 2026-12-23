@@ -1,7 +1,6 @@
 -- Building and taking apart raw JSON. Records use the types in `model`.
 import category/functor ((<$>))
 import category/traversable
-import data/bytes
 import data/json
 import data/list
 import data/option

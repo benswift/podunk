@@ -2,8 +2,6 @@
 import check
 import clock
 import config
-import data/bytes
-import data/int
 import data/json
 import data/nat
 import data/option

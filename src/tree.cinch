@@ -5,10 +5,8 @@ import check
 import content
 import data/bytes
 import data/list
-import data/machine
 import data/nat
 import data/option
-import data/ordering
 import data/string
 import model
 import mst

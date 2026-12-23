@@ -2,7 +2,6 @@
 import assemble
 import check
 import clock
-import data/bytes
 import data/option
 import identity
 import relation/eq

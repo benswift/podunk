@@ -1,12 +1,9 @@
 -- The server's command line and its listening socket.
 import catalog
-import check
 import config (read-file)
 import content
 import crypto/tls (TlsConfig, tls-load-x509-key-pair, tls-config-server-default, tls-config-with-curves, tls-config-with-certificate, CurveX25519MlKem768)
-import data/json
 import data/list
-import data/machine
 import data/option
 import data/path (path-from-string)
 import data/result

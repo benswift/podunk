@@ -1,7 +1,7 @@
+-- Which hosts and browsers the server trusts.
 import config (local-handle)
 import data/list
 import data/option
-import data/string
 import strings (cut)
 import syntax
 import text/http

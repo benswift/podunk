@@ -1,7 +1,6 @@
 -- Extended grapheme clusters, counted by ICU.
 import buffer (hold)
 import data/bytes
-import data/machine
 import data/nat
 import data/option
 import data/string

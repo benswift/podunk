@@ -4,7 +4,6 @@ import crypto/ecdsa (ecdsa-verify)
 import crypto/p256 (P256PublicKey, p256-public-key)
 import data/bytes
 import data/bytes/build (bytes-concat)
-import data/int
 import data/json
 import data/list
 import data/option

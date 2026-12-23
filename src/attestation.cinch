@@ -1,7 +1,8 @@
+-- A detached ML-DSA-65 signature over each stored archive. It is local to
+-- this server and separate from the signature in the commit.
 import config (read-file)
 import check
 import crypto/ml-dsa
-import data/bytes
 import data/option
 import data/result
 import data/string

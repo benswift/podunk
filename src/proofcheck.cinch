@@ -1,8 +1,5 @@
 -- Command-line driver for the DPoP differential test.
-import data/bytes
 import data/list
-import data/option
-import data/result
 import data/string
 import dpop
 import effect/process

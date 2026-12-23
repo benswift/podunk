@@ -1,9 +1,7 @@
 -- The AT Protocol data model and its JSON spelling.
 import category/functor ((<$>))
-import check
 import content
 import json (object, array)
-import data/bytes
 import data/json
 import data/list
 import data/machine

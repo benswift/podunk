@@ -1,7 +1,6 @@
 -- The signed version 3 commit at the root of every repository.
 import cbor (encode)
 import content
-import data/bytes
 import data/list
 import data/option
 import data/string

@@ -1,12 +1,8 @@
+-- Command-line driver for the detached ML-DSA signature.
 import attestation
 import config (read-file)
-import data/bytes
 import data/list
-import data/option
-import data/result
 import effect/process
-
--- Command-line driver for the detached ML-DSA signature.
 
 main: [IO] Int
 main = case process-args of

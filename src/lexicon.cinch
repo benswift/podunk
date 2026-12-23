@@ -4,7 +4,6 @@ import category/functor ((<$>))
 import category/traversable
 import check
 import data/bytes
-import data/int
 import data/json
 import data/list
 import data/nat

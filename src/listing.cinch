@@ -5,7 +5,6 @@ import check
 import content
 import data/json
 import data/list
-import data/nat
 import data/option
 import data/string
 import json (object, array, strings)

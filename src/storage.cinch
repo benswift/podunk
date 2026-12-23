@@ -5,7 +5,6 @@ import check
 import config (read-file)
 import data/bytes
 import data/bytes/build (bytes-concat)
-import data/machine
 import data/nat
 import data/option
 

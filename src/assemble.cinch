@@ -3,7 +3,6 @@ import car
 import cbor (encode)
 import commit
 import content
-import data/bytes
 import data/list
 import data/option
 import model

@@ -6,7 +6,6 @@ import config (read-file)
 import content
 import data/bytes
 import data/list
-import data/machine
 import data/option
 import data/path (path-from-string)
 import data/result

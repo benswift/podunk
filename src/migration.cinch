@@ -5,13 +5,11 @@ import check
 import clock
 import content
 import data/bytes
-import data/option
 import data/result
 import identity
 import repository (verify-repo)
 import repository as repo
 import storage
-import syntax
 
 export ImportError (..), import-archive
 

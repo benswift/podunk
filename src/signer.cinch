@@ -2,7 +2,6 @@
 -- signature cross back into Cinch.
 import buffer (hold, slice)
 import data/bytes
-import data/machine
 import data/option
 import data/string
 import signatures

@@ -1,7 +1,6 @@
 -- BCP 47 language tags (RFC 5646).
 import data/char
 import data/list
-import data/nat
 import data/option
 import data/string
 import strings (split)

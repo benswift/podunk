@@ -9,10 +9,8 @@ import credentials
 import crypto/hmac (hmac-sha256-once)
 import data/bytes
 import data/bytes/build (bytes-concat)
-import data/int
 import data/json
 import data/list
-import data/machine
 import data/nat
 import data/option
 import data/result

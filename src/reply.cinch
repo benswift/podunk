@@ -1,5 +1,4 @@
 -- HTTP responses, and the request checks that most handlers share.
-import data/bytes
 import data/json
 import data/list
 import data/option

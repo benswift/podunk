@@ -2,7 +2,6 @@
 -- ticket's name, never the name itself.
 import buffer
 import data/bytes
-import data/machine
 import data/nat
 import data/option
 import data/result

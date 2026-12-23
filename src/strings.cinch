@@ -1,6 +1,5 @@
 -- String and Base64 helpers that the standard library does not cover.
 import check
-import data/bytes
 import data/bytes/view
 import data/list
 import data/option

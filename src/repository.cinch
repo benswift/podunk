@@ -7,7 +7,6 @@ import cbor (decode)
 import check
 import commit
 import content
-import data/bytes
 import data/hash-map
 import data/list
 import data/option

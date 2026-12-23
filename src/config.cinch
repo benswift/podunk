@@ -1,6 +1,5 @@
 -- Settings and secrets, one to a file. The working directory is the
 -- operator's private account directory.
-import data/bytes
 import data/option
 import data/path (path-from-string)
 import data/result

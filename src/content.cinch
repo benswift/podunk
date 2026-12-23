@@ -1,6 +1,5 @@
 -- Content addresses and the blocks they name.
 import buffer
-import category/functor ((<$>))
 import check
 import data/bytes
 import data/bytes/build (bytes-clone, bytes-concat)

@@ -1,13 +1,14 @@
 -- Command-line driver for the repository, signature and event tests. The
 -- exit codes are 0 for success, 1 for invalid data and 2 for bad usage.
 import assemble
+import category/functor ((<$>))
+import category/traversable
 import check
 import config (read-file)
 import content
 import data/bytes
 import data/json
 import data/list
-import data/machine
 import data/option
 import data/result
 import data/string
@@ -65,24 +66,16 @@ parse-records text = do
   json <-? parse (string-to-bytes text)
   value <-? record-from-json json
   case value of
-    Fields members -> keyed members
+    Fields members -> traverse (\(name, item) -> (\path -> (path, item)) <$> parse-path name) members
     _ -> None
-
-keyed: List (String, Value) -> Option (List (RepoPath, Value))
-keyed members = case members of
-  [] -> Some []
-  (name, value) : rest -> do
-    path <-? parse-path name
-    others <-? keyed rest
-    Some ((path, value) : others)
 
 slice: String -> String -> String -> String -> [IO] Result Failure Bytes
 slice did did-key previous current = do
   identity <-? usage (parse-identity did did-key)
-  old <-? option-to-result Usage (read-file previous)
-  new <-? option-to-result Usage (read-file current)
-  before <-? option-to-result Usage (verify-repo identity old)
-  after <-? option-to-result Usage (verify-repo identity new)
+  old <-? usage (read-file previous)
+  new <-? usage (read-file current)
+  before <-? usage (verify-repo identity old)
+  after <-? usage (verify-repo identity new)
   changed <-? invalid (commit-slice before after)
   Ok (string-to-bytes (nat-to-string (bytes-len changed.car)))
 
@@ -93,8 +86,8 @@ event did did-key sequence stamp previous current = do
   time <-? usage (parse-datetime stamp)
   old <-? base64 previous
   new <-? base64 current
-  before <-? option-to-result BadData (verify-repo identity old)
-  after <-? option-to-result BadData (verify-repo identity new)
+  before <-? invalid (verify-repo identity old)
+  after <-? invalid (verify-repo identity new)
   invalid (commit-frame (Stamp { seq, time }) before after)
 
 did-key: String -> String -> String -> Result Failure Bytes
@@ -112,7 +105,7 @@ init name did revision text = do
   rev <-? usage (parse-tid revision)
   records <-? usage (parse-records text)
   curve <-? invalid (parse-algorithm name)
-  built <-? option-to-result BadData (once-repo curve owner rev records)
+  built <-? invalid (once-repo curve owner rev records)
   Ok (string-to-bytes (print-json (object [
     ("publicKey", JStr (base64-encode (key-point built.public))),
     ("car", JStr (base64-encode built.archive))])))
@@ -122,7 +115,7 @@ inspect did algorithm key-did multibase input = do
   owner <-? usage (parse-did did)
   key <-? usage (parse-public-key algorithm key-did multibase)
   archive <-? base64 input
-  source <-? option-to-result BadData (verify-repo (Identity { did = owner, key }) archive)
+  source <-? invalid (verify-repo (Identity { did = owner, key }) archive)
   Ok (string-to-bytes (print-json (repo-json source)))
 
 check-signature: String -> String -> String -> String -> String -> [IO] Result Failure Bytes

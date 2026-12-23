@@ -4,9 +4,7 @@ import cbor (decode)
 import buffer
 import check
 import content
-import data/bytes
 import data/list
-import data/machine
 import data/nat
 import data/option
 import data/string

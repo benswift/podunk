@@ -4,8 +4,6 @@ import clock (deadline-in)
 import data/bytes
 import data/bytes/build (bytes-concat)
 import data/list
-import data/machine
-import data/nat
 import data/option
 import data/result
 import data/string

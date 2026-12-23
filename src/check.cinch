@@ -1,3 +1,4 @@
+-- Conditions as steps of an `Option` or `Result` block.
 import data/option
 import data/result
 

@@ -5,7 +5,6 @@ import car (write-blocks)
 import check
 import config (local-handle)
 import content
-import data/bytes
 import data/json
 import data/list
 import data/option

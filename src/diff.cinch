@@ -8,7 +8,7 @@ import edits (Index)
 import model
 import path
 
-export Change (..), changes, changed-path, operations
+export Change, changes, changed-path, operations
 
 data Change
   | Created RepoPath Cid

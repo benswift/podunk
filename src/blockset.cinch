@@ -3,7 +3,6 @@ import category/functor ((<$>))
 import content
 import data/hash-map
 import data/list
-import data/nat
 import data/option
 
 export BlockSet, block-set, take-block, find-block, block-cids

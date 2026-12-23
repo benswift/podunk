@@ -4,7 +4,6 @@ import category/functor ((<$>))
 import category/traversable
 import cbor (encode, decode)
 import content
-import data/bytes
 import data/json
 import data/list
 import data/option
@@ -14,7 +13,7 @@ import diff (changes, operations)
 import edits
 import effect/process
 import formats
-import json (object, strings, field, parse)
+import json (object, strings, field, items, members, texts, parse)
 import language
 import model
 import mst
@@ -42,13 +41,16 @@ input-bytes text = result-to-option (base64-decode text)
 
 -- | An object of record CIDs, with keys read by the given parser.
 entries: forall k. (String -> Option k) -> Json -> Option (List (k, Cid))
-entries parse-name json = case json of
-  JObj name (JStr text) rest -> do
+entries parse-name json = do
+  named <-? members json
+  traverse (entry parse-name) named
+
+entry: forall k. (String -> Option k) -> (String, Json) -> Option (k, Cid)
+entry parse-name (name, value) = case value of
+  JStr text -> do
     key <-? parse-name name
     cid <-? parse-cid text
-    others <-? entries parse-name rest
-    Some ((key, cid) : others)
-  JObjEnd -> Some []
+    Some (key, cid)
   _ -> None
 
 tree-input: String -> Option (List (TreeKey, Cid))
@@ -71,19 +73,13 @@ diff-operations text = do
   new <-? entries parse-path after
   Some (print-json (to-json (operations (changes old new))))
 
-string-items: Json -> Option (List String)
-string-items json = case json of
-  JArr (JStr text) rest -> (\others -> text : others) <$> string-items rest
-  JArrEnd -> Some []
-  _ -> None
-
 proof-car: String -> Option String
 proof-car text = do
   json <-? parse (string-to-bytes text)
   index <-? field "index" json
   names <-? field "keys" json
   items <-? entries tree-key index
-  listed <-? string-items names
+  listed <-? texts names
   keys <-? traverse tree-key listed
   (root, children) <-? covering-proof items keys
   Some (base64-encode (write-car root children))
@@ -113,23 +109,23 @@ parse-edit json = case json of
       _ -> None
   _ -> None
 
--- | The tree root after each edit, starting from an empty repository.
-roots: Index -> Json -> Option (List String)
-roots index items = case items of
-  JArrEnd -> Some []
-  JArr item rest -> do
-    edit <-? parse-edit item
+-- | The tree root after each edit to an index.
+roots: Index -> List Edit -> Option (List String)
+roots index edits = case edits of
+  [] -> Some []
+  edit : rest -> do
     next <-? apply-edit edit index
     root <-? tree-root (map (\(path, cid) -> (record-key path, cid)) next)
     others <-? roots next rest
     Some (render-cid root : others)
-  _ -> None
 
 history: String -> Option String
 history text = do
   json <-? parse (string-to-bytes text)
-  items <-? field "edits" json
-  found <-? roots [] items
+  listed <-? field "edits" json
+  steps <-? items listed
+  edits <-? traverse parse-edit steps
+  found <-? roots [] edits
   Some (print-json (strings found))
 
 -- | The outer Option is None for a usage error.

@@ -1,5 +1,4 @@
 -- The account status and the request budgets, both kept in SQLite.
-import data/machine
 import data/option
 
 export Status (..), account-status, set-status
