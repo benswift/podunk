@@ -74,8 +74,8 @@
 - [x] 9. Review secrets, limits, backups, deployment, performance and security for isolated use.
 - [x] 9. Index blocks by CID so that verification scales linearly with record count.
 - [x] 9. Keep records and tree indexes in typed values from decoding to response. Match 168 responses against the previous server.
-- [ ] 9. Review the full implementation for clear structure and full use of the type system.
-- [ ] 9. After that review, post the three [drafted Cinch reports](docs/upstream/README.md).
+- [x] 9. Review the full implementation for clear structure and full use of the type system.
+- [ ] 9. Post the three [drafted Cinch reports](docs/upstream/README.md).
 - [ ] 9. Move the compiler pin once the [SHA-512 build failure](CINCH.md#sha-512-on-later-revisions) is fixed upstream.
 - [x] 9. Bound slow clients, control frames and silent TLS connections. Reject foreign hosts and browser WebSockets.
 - [ ] 9. Serve requests concurrently or cache the verified repository. Support several subscribers.

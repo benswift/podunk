@@ -1,8 +1,7 @@
 # Upstream reports
 
 These are drafts of issues for [iand675/cinch](https://github.com/iand675/cinch/issues).
-Nothing has been posted. Hold them until the review of our own Cinch code is
-finished, in case it changes what we ask for.
+Nothing has been posted.
 
 | Draft | Title |
 | --- | --- |
