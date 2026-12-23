@@ -10,8 +10,7 @@ import data/result
 import data/string
 import json (object, field, text-field, parse)
 import jwt (url-hash)
-import strings (cut, raw-base64url)
-import text/base64/encoding (base64-raw-url-encoding, base64-decode-bytes)
+import strings (cut, decode-base64url)
 import text/json (print-json)
 
 export Expected (..), Proof (..), proof-nonce, verify-proof
@@ -25,15 +24,9 @@ data Proof = { thumbprint: String, id: String }
 
 data Parts = { header: Json, claims: Json, signed: String, sig: Bytes }
 
-decode: String -> Option Bytes
-decode text = do
-  raw <-? result-to-option (base64-decode-bytes base64-raw-url-encoding (string-to-bytes text))
-  _ <-? ensure (raw-base64url raw == text)
-  Some raw
-
 json-part: String -> Option Json
 json-part text = do
-  raw <-? decode text
+  raw <-? decode-base64url text
   parse raw
 
 split: String -> Option Parts
@@ -43,7 +36,7 @@ split jwt = do
   (p, s) <-? cut "." rest
   header <-? json-part h
   claims <-? json-part p
-  sig <-? decode s
+  sig <-? decode-base64url s
   Some (Parts { header, claims, signed = string-concat-all [h, ".", p], sig })
 
 absent: String -> Json -> Bool
@@ -55,7 +48,7 @@ has json name expected = maybe False (_ == expected) (text-field name json)
 coordinate: String -> Json -> Option (String, Bytes)
 coordinate name jwk = do
   text <-? text-field name jwk
-  raw <-? decode text
+  raw <-? decode-base64url text
   _ <-? ensure (bytes-len raw == 32)
   Some (text, raw)
 

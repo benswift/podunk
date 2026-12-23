@@ -1,4 +1,6 @@
+-- Content addresses and the blocks they name.
 import buffer
+import category/functor ((<$>))
 import check
 import data/bytes
 import data/bytes/build (bytes-clone, bytes-concat)
@@ -22,11 +24,7 @@ data Codec
 
 -- | A CIDv1 with a SHA-256 digest. `bytes` stays private to this module
 -- because Bytes is mutable.
-data Cid = { codec: Codec, bytes: Bytes }
-
-instance Eq_Cid: Eq Cid
-  (==) a b = bytes-content-eq a.bytes b.bytes
-  (/=) a b = not (bytes-content-eq a.bytes b.bytes)
+data Cid = { codec: Codec, bytes: Bytes } deriving (Eq)
 
 instance Hash_Cid: Hash Cid
   hash cid = hash cid.bytes
@@ -51,7 +49,7 @@ parse-binary-cid: Bytes -> Option Cid
 parse-binary-cid input = do
   _ <-? ensure (bytes-len input == 36)
   start <-? try-slice input 0 4
-  codec <-? find (\codec -> bytes-content-eq start (prefix codec)) [Raw, DagCbor]
+  codec <-? find (\codec -> prefix codec == start) [Raw, DagCbor]
   Some (Cid { codec, bytes = bytes-clone input })
 
 render-cid: Cid -> String

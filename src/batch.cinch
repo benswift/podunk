@@ -1,17 +1,17 @@
+-- Parsing repository writes and applying them to a list of records.
 import catalog
-import cbor (encode)
+import category/functor ((<$>))
+import cbor (encode, decode)
 import check
 import data/json
 import data/list
 import data/nat
 import data/option
 import data/string
-import decode (decode)
 import json (field, text-field, parse)
 import lexicon (record-ok)
 import model
 import path
-import storage (generated-key)
 import syntax
 
 export Operation (..), Validation (..), parse-validation, single-write, batch-writes, Write (..), apply-writes
@@ -40,13 +40,13 @@ parse-validation input = case field "validate" input of
 -- A create may omit its key, which then comes from the revision.
 parse-write: Operation -> Tid -> Nat -> String -> Json -> Option Write
 parse-write operation rev position record-field item = do
-  collection <-? text-field "collection" item
+  name <-? text-field "collection" item
+  collection <-? parse-nsid name
   key <-? case field "rkey" item of
-    Some (JStr key) -> Some key
-    None -> if operation == Create then Some (generated-key rev position) else None
+    Some (JStr key) -> parse-key key
+    None -> if operation == Create then tid-key <$> tid-beside rev position else None
     Some _ -> None
-  path <-? parse-path (string-concat-all [collection, "/", key])
-  Some (Write { operation, path, record = field record-field item })
+  Some (Write { operation, path = RepoPath { collection, key }, record = field record-field item })
 
 single-write: Operation -> Tid -> Json -> Option Write
 single-write operation rev input = parse-write operation rev 0 "record" input
@@ -85,8 +85,8 @@ schema-allows: Bool -> RepoPath -> Json -> [IO] Bool
 schema-allows unknown path record = case parse (string-to-bytes catalog-text) of
   None -> False
   Some schemas ->
-    if is-none (field (render-nsid (path-collection path)) schemas) then unknown
-    else record-ok schemas (render-key (path-key path)) record
+    if is-none (field (render-nsid path.collection) schemas) then unknown
+    else record-ok schemas (render-key path.key) record
 
 apply-write: Validation -> List (RepoPath, Value) -> Write -> [IO] Option (List (RepoPath, Value))
 apply-write validation records write = do
@@ -96,7 +96,7 @@ apply-write validation records write = do
     _ <-? ensure (write.operation == Put || not present)
     record <-? write.record
     tag <-? text-field "$type" record
-    _ <-? ensure (tag == render-nsid (path-collection write.path))
+    _ <-? ensure (tag == render-nsid write.path.collection)
     allowed <- record-allowed validation write.path record
     _ <-? ensure allowed
     parsed <-? record-from-json record

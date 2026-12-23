@@ -1,5 +1,6 @@
-import config
 import check
+import clock
+import config
 import data/bytes
 import data/int
 import data/json
@@ -11,7 +12,6 @@ import json (object)
 import jwt
 import loopback (loopback-get)
 import signer (sign-local)
-import storage (now-seconds)
 import strings (strip-prefix)
 import syntax
 import data/list

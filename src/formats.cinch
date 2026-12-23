@@ -1,3 +1,5 @@
+-- Lexicon string formats that are not identifiers. Each type keeps the exact
+-- input text.
 import check
 import data/char
 import data/list

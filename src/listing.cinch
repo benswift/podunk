@@ -53,12 +53,12 @@ record-json source item = object [
   ("value", to-json item.value)]
 
 key-of: Record -> String
-key-of item = render-key (path-key item.path)
+key-of item = render-key item.path.key
 
 list-records: VerifiedRepo -> Nsid -> Nat -> Order -> Option String -> Json
 list-records source collection limit order cursor =
   let
-    listed = \item -> path-collection item.path == collection && after order cursor (key-of item)
+    listed = \item -> item.path.collection == collection && after order cursor (key-of item)
     -- The tree yields records in key order.
     found = filter listed (repo/records source)
     page = take limit (if order == Ascending then found else reverse found)
@@ -73,4 +73,4 @@ list-blobs source limit cursor =
 
 -- | Each collection with at least one record.
 collections: VerifiedRepo -> List String
-collections source = distinct (map (\item -> render-nsid (path-collection item.path)) (repo/records source))
+collections source = distinct (map (\item -> render-nsid (item.path.collection)) (repo/records source))

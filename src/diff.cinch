@@ -1,3 +1,4 @@
+-- The changes between two versions of a repository.
 import content
 import data/hash-map
 import data/list

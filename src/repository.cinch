@@ -1,6 +1,6 @@
 import blockset
 import car
-import cbor (encode)
+import cbor (encode, decode)
 import check
 import commit
 import content
@@ -10,7 +10,6 @@ import data/list
 import category/traversable
 import data/option
 import data/string
-import decode (decode)
 import edits (Index)
 import model
 import path

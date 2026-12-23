@@ -1,3 +1,5 @@
+-- Single edits to an index of records.
+import category/functor ((<$>))
 import content
 import data/list
 import data/option
@@ -17,7 +19,7 @@ data Edit
 apply-edit: Edit -> Index -> Option Index
 apply-edit edit index = case edit of
   Insert path cid -> if is-some (lookup path index) then None else Some ((path, cid) : index)
-  Replace path cid -> map-option (\rest -> (path, cid) : rest) (without path index)
+  Replace path cid -> (\rest -> (path, cid) : rest) <$> without path index
   Remove path -> without path index
 
 without: RepoPath -> Index -> Option Index

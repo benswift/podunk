@@ -1,3 +1,5 @@
+-- Blocks indexed by CID.
+import category/functor ((<$>))
 import content
 import data/hash-map
 import data/list
@@ -23,7 +25,7 @@ add found block =
   in hash-map-insert cid (block, count + 1) found
 
 find-block: Cid -> BlockSet -> Option Block
-find-block cid (BlockSet found) = map-option (\(block, _) -> block) (hash-map-lookup cid found)
+find-block cid (BlockSet found) = (\(block, _) -> block) <$> hash-map-lookup cid found
 
 take-block: Cid -> BlockSet -> Option (Block, BlockSet)
 take-block cid (BlockSet found) = do

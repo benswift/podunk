@@ -1,40 +1,33 @@
+-- Repository paths and `at://` URIs.
+import category/functor ((<$>))
 import check
 import data/option
 import data/string
 import relation/eq
-import syntax
 import strings (cut, strip-prefix)
+import syntax
 
-export RepoPath, parse-path, render-path, path-collection, path-key
+export RepoPath (..), repo-path, parse-path, render-path
 export AtUri, parse-uri, render-uri
 
-data RepoPath = { collection: Nsid, key: RecordKey }
+data RepoPath = { collection: Nsid, key: RecordKey } deriving (Eq)
 
 data AtUri
   | Repository AtIdentifier
   | Collection AtIdentifier Nsid
   | RecordUri AtIdentifier RepoPath
 
-instance Eq_RepoPath: Eq RepoPath
-  (==) a b = same a b
-  (/=) a b = not (same a b)
-
-same: RepoPath -> RepoPath -> Bool
-same a b = render-key a.key == render-key b.key && render-nsid a.collection == render-nsid b.collection
-
-path-collection: RepoPath -> Nsid
-path-collection path = path.collection
-
-path-key: RepoPath -> RecordKey
-path-key path = path.key
+-- | Parse the two halves of a path separately.
+repo-path: String -> String -> Option RepoPath
+repo-path nsid rkey = do
+  collection <-? parse-nsid nsid
+  key <-? parse-key rkey
+  Some (RepoPath { collection, key })
 
 parse-path: String -> Option RepoPath
 parse-path text = do
-  _ <-? ensure (string-byte-length text <= 830)
-  (prefix, suffix) <-? cut "/" text
-  collection <-? parse-nsid prefix
-  key <-? parse-key suffix
-  Some (RepoPath { collection, key })
+  (nsid, rkey) <-? cut "/" text
+  repo-path nsid rkey
 
 render-path: RepoPath -> String
 render-path path = string-concat-all [render-nsid path.collection, "/", render-key path.key]
@@ -44,12 +37,10 @@ parse-uri text = do
   _ <-? ensure (string-byte-length text <= 8192)
   rest <-? strip-prefix "at://" text
   case cut "/" rest of
-    None -> map-option (\owner -> Repository owner) (parse-identifier rest)
+    None -> Repository <$> parse-identifier rest
     Some (authority, target) -> do
       owner <-? parse-identifier authority
-      or-else
-        (map-option (\nsid -> Collection owner nsid) (parse-nsid target))
-        (map-option (\path -> RecordUri owner path) (parse-path target))
+      or-else (Collection owner <$> parse-nsid target) (RecordUri owner <$> parse-path target)
 
 render-uri: AtUri -> String
 render-uri uri = string-concat "at://" (case uri of

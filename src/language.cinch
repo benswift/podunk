@@ -1,8 +1,10 @@
+-- BCP 47 language tags (RFC 5646).
 import data/char
 import data/list
 import data/nat
 import data/option
 import data/string
+import strings (split)
 
 export Language, parse-language, render-language
 
@@ -11,11 +13,6 @@ data Language
 
 render-language: Language -> String
 render-language (Language text) = text
-
-subtags: List Char -> List Char -> List (List Char)
-subtags current chars = case chars of
-  [] -> [reverse current]
-  c : rest -> if c == '-' then reverse current : subtags [] rest else subtags (c : current) rest
 
 sized: Int -> (Char -> Bool) -> List Char -> Bool
 sized size matches part = length part == size && all matches part
@@ -81,5 +78,5 @@ valid parts = case parts of
 
 parse-language: String -> Option Language
 parse-language text =
-  let parts = subtags [] (unpack text)
+  let parts = split '-' text
   in if all part-ok parts && (irregular text || valid parts) then Some (Language text) else None

@@ -4,17 +4,14 @@ import buffer
 import check
 import data/bytes
 import data/bytes/build (bytes-concat)
-import data/list
 import data/machine
 import data/nat
 import data/option
 import data/string
-import effect/clock (clock-wall-ns)
-import syntax
 
 export Snapshot (..), load-snapshot, load-packed, open-snapshot
 export SaveResult (..), create-head, replace-head, clear-restored-grants
-export authorised, now-seconds, revision-now, generated-key
+export authorised
 
 -- | A stored head: the signed CAR and its detached ML-DSA signature.
 -- `packed` holds the exact stored bytes, which guard the next write.
@@ -89,33 +86,3 @@ clear-restored-grants: Bytes -> [IO] Bool
 clear-restored-grants packed = do
   status <- hold packed (clear-grants-raw (bytes-data packed) (bytes-len-i64 packed))
   status == 1
-
--- | The wall clock in units of the given number of nanoseconds.
-clock-in: { unit: U64 | unit /= 0 } -> [IO] Option Nat
-clock-in unit = do
-  now <- clock-wall-ns
-  signed <-? checked-u64-to-i64 (div-u64 now unit)
-  checked-nat-from-i64 signed
-
-now-seconds: [IO] Option Nat
-now-seconds = clock-in 1000000000
-
-alphabet: List Char
-alphabet = unpack "234567abcdefghijklmnopqrstuvwxyz"
-
-digits: Nat -> Nat -> List Char -> List Char
-digits width n acc =
-  if width == 0 then acc
-  else digits (width - 1) (nat-div n 32) (append-list (take 1 (drop (nat-rem n 32) alphabet)) acc)
-
--- | A TID for the current microsecond with clock identifier zero.
-revision-now: [IO] Option Tid
-revision-now = do
-  micros <-? clock-in 1000
-  parse-tid (pack (digits 13 (micros * 1024) []))
-
--- | A record key for one write in a batch. The local clock leaves ten low
--- bits free and batches are capped at 200.
-generated-key: Tid -> Nat -> String
-generated-key rev position =
-  pack (append-list (take 11 (unpack (render-tid rev))) (digits 2 position []))

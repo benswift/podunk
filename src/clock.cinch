@@ -1,0 +1,24 @@
+-- The wall clock in the units the protocol uses.
+import data/machine
+import data/nat
+import data/option
+import effect/clock (clock-wall-ns)
+import numbers
+import syntax
+
+export now-seconds, revision-now
+
+-- | Time since 1970 in units of the given number of nanoseconds.
+clock-in: { unit: U64 | unit /= 0 } -> [IO] Option Nat
+clock-in unit = do
+  now <- clock-wall-ns
+  checked-u64-to-nat (div-u64 now unit)
+
+now-seconds: [IO] Option Nat
+now-seconds = clock-in 1000000000
+
+-- | A TID for the current microsecond with clock identifier zero.
+revision-now: [IO] Option Tid
+revision-now = do
+  micros <-? clock-in 1000
+  tid-at micros 0

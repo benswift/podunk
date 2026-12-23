@@ -1,16 +1,16 @@
+-- CAR v1 archives.
 import buffer
-import cbor (encode)
+import cbor (encode, decode)
 import check
 import content
 import data/bytes
 import data/bytes/build (bytes-concat)
 import data/list
 import data/machine
-import data/nat
 import data/option
 import data/result
-import decode (decode)
 import model
+import numbers
 import text/binary
 
 export write-car, write-blocks, read-car
@@ -23,7 +23,7 @@ section block = frame (bytes-concat [cid-bytes (block-cid block), block-bytes bl
 
 archive: List Cid -> List Block -> Bytes
 archive roots blocks =
-  let header = Fields [("roots", Items (map (\cid -> Link cid) roots)), ("version", Integer 1)]
+  let header = Fields [("roots", Items (map Link roots)), ("version", Integer 1)]
   in bytes-concat (frame (encode header) : map section blocks)
 
 -- | A CAR v1 archive with the first block as its root.
@@ -37,8 +37,7 @@ write-blocks blocks = archive [] blocks
 read-frame: Bytes -> Nat -> Option (Bytes, Nat)
 read-frame input pos = do
   (size, width) <-? result-to-option (binary-read-uvarint input pos)
-  signed <-? checked-u64-to-i64 size
-  n <-? checked-nat-from-i64 signed
+  n <-? checked-u64-to-nat size
   _ <-? ensure (n > 0 && bytes-len (binary-uvarint size) == width)
   bytes <-? try-slice input (pos + width) n
   Some (bytes, pos + width + n)

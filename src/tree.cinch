@@ -1,3 +1,4 @@
+-- The Merkle search tree over a repository's records.
 import buffer
 import cbor (encode)
 import check

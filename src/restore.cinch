@@ -1,4 +1,6 @@
+-- Reading a record tree back out of its blocks.
 import blockset
+import cbor (decode)
 import buffer
 import check
 import content
@@ -8,11 +10,15 @@ import data/machine
 import data/nat
 import data/option
 import data/string
-import decode (decode)
 import model
 import tree
 
 export restore-tree, restore-index
+
+-- | A key has at most 128 pairs of leading zero bits, so no valid tree has
+-- more layers than this.
+max-layers: Nat
+max-layers = 129
 
 -- | Blocks not yet reached and the entries found so far, last key first.
 data Walk = { blocks: BlockSet, found: List (TreeKey, Cid) }
@@ -53,7 +59,7 @@ visit-entries depth previous entries walk = case entries of
 -- rebuilt root must match, so the tree is canonical.
 restore-index: Cid -> BlockSet -> Option (List (TreeKey, Cid), BlockSet)
 restore-index root blocks = do
-  walk <-? visit 129 (Link root) (Walk { blocks, found = [] })
+  walk <-? visit max-layers (Link root) (Walk { blocks, found = [] })
   let index = reverse walk.found
   rebuilt <-? tree-root index
   if rebuilt == root then Some (index, walk.blocks) else None

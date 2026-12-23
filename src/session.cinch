@@ -1,6 +1,7 @@
 import config (read-file, local-handle)
 import buffer (hold)
 import check
+import clock
 import crypto/constant-time (constant-bytes-equal)
 import crypto/hmac (hmac-sha256-once)
 import data/bytes
@@ -16,7 +17,6 @@ import data/string
 import effect/random (random-hex)
 import json (object, text-field, parse)
 import jwt
-import storage (now-seconds)
 import strings (strip-prefix)
 import syntax
 

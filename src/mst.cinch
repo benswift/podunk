@@ -1,3 +1,4 @@
+-- The two calculations that shape a Merkle search tree.
 import data/bytes
 import data/nat
 

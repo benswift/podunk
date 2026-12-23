@@ -1,3 +1,5 @@
+-- The AT Protocol data model and its JSON spelling.
+import category/functor ((<$>))
 import check
 import content
 import json (object, array)
@@ -6,10 +8,8 @@ import data/json
 import data/list
 import data/machine
 import data/option
-import data/result
 import data/string
-import strings (raw-base64)
-import text/base64/encoding (base64-decode-bytes, base64-raw-standard-encoding)
+import strings (encode-base64, decode-base64)
 
 export Value (..), fields, member, record-from-json, to-json
 
@@ -29,18 +29,6 @@ member: String -> Value -> Option Value
 member key value = case value of
   Fields members -> lookup key members
   _ -> None
-
-text-member: String -> Value -> Option String
-text-member key value = case member key value of
-  Some (Text text) -> Some text
-  _ -> None
-
--- | Unpadded Base64 in its canonical spelling.
-decode-base64: String -> Option Bytes
-decode-base64 text = do
-  bytes <-? result-to-option (base64-decode-bytes base64-raw-standard-encoding (string-to-bytes text))
-  _ <-? ensure (raw-base64 bytes == text)
-  Some bytes
 
 blob-ok: Value -> Bool
 blob-ok value = case (member "ref" value, member "mimeType" value, member "size" value) of
@@ -64,15 +52,15 @@ from-json json = case json of
   JNull -> Some Null
   JBool flag -> Some (Boolean flag)
   JStr text -> Some (Text text)
-  JNum n -> map-option (\i -> Integer i) (checked-int-to-i64 n)
+  JNum n -> Integer <$> checked-int-to-i64 n
   JFloat f -> do
     n <-? checked-f64-to-i64 f
     if feq-f64 f (i64-to-f64 n) then Some (Integer n) else None
-  JObj "$link" (JStr text) JObjEnd -> map-option (\cid -> Link cid) (parse-cid text)
-  JObj "$bytes" (JStr text) JObjEnd -> map-option (\bytes -> Binary bytes) (decode-base64 text)
+  JObj "$link" (JStr text) JObjEnd -> Link <$> parse-cid text
+  JObj "$bytes" (JStr text) JObjEnd -> Binary <$> decode-base64 text
   JObj _ _ _ -> members-from-json json
   JObjEnd -> members-from-json json
-  JArr _ _ -> map-option (\items -> Items items) (items-from-json json)
+  JArr _ _ -> Items <$> items-from-json json
   JArrEnd -> Some (Items [])
 
 items-from-json: Json -> Option (List Value)
@@ -110,7 +98,7 @@ to-json value = case value of
   Boolean flag -> JBool flag
   Integer n -> JNum (int-from-i64 n)
   Text text -> JStr text
-  Binary bytes -> object [("$bytes", JStr (raw-base64 bytes))]
+  Binary bytes -> object [("$bytes", JStr (encode-base64 bytes))]
   Link cid -> object [("$link", JStr (render-cid cid))]
   Items items -> array (map to-json items)
   Fields members -> object (map (\(key, item) -> (key, to-json item)) members)

@@ -1,5 +1,6 @@
 import check
 import clientmeta
+import clock
 import config (local-handle, parse-port)
 import data/bytes
 import data/char
@@ -15,7 +16,7 @@ import effect/random (random-hex)
 import json (object, strings, text-field, parse)
 import jwt (url-hash)
 import reply (settle)
-import storage (authorised, now-seconds)
+import storage (authorised)
 import strings (cut, strip-prefix)
 import syntax
 import text/html (html-escape)

@@ -1,38 +1,107 @@
+-- Canonical DAG-CBOR, the subset of RFC 8949 that records, tree nodes and
+-- commits use. `decode` accepts only bytes that `encode` can produce.
+import buffer
+import check
 import content
 import data/bytes
 import data/bytes/build (bytes-concat)
+import data/int
 import data/list
 import data/machine
 import data/nat
+import data/option
 import data/ordering
 import data/string
 import model
+import numbers
+import relation/eq
 import relation/ord
 
-export encode
+export encode, decode
 
-octet: Nat -> InRange 0 255 Nat
-octet n = nat-rem n 256
+-- Limits on one document, which bound the work an archive can cause.
 
-big-endian: Nat -> Nat -> List (InRange 0 255 Nat) -> List (InRange 0 255 Nat)
-big-endian width n rest =
-  if width == 0 then rest else big-endian (width - 1) (nat-div n 256) (Cons (octet n) rest)
+max-depth: Nat
+max-depth = 64
 
-prefixed: InRange 0 255 Nat -> Nat -> Nat -> Bytes
-prefixed first width n = bytes-from-list (Cons first (big-endian width n []))
+max-entries: Nat
+max-entries = 1024
+
+-- | The start of an item: its major type with the number, length or count
+-- that goes with it.
+data Head
+  | Unsigned Nat
+  -- | Stands for `-1 - n`.
+  | Negative Nat
+  | ByteString Nat
+  | TextString Nat
+  | ArrayOf Nat
+  | MapOf Nat
+  | Tag Nat
+  | Simple Nat
+
+write-head: Head -> Bytes
+write-head head = case head of
+  Unsigned n -> shortest 0 n
+  Negative n -> shortest 32 n
+  ByteString n -> shortest 64 n
+  TextString n -> shortest 96 n
+  ArrayOf n -> shortest 128 n
+  MapOf n -> shortest 160 n
+  Tag n -> shortest 192 n
+  Simple n -> shortest 224 n
 
 -- | A major type, already shifted into the top three bits, and its argument
 -- in the shortest form.
-header: InRange 0 224 Nat -> Nat -> Bytes
-header major n = case n of
-  _ | n < 24 -> prefixed (major + nat-rem n 24) 0 0
-  _ | n < 256 -> prefixed (major + 24) 1 n
-  _ | n < 65536 -> prefixed (major + 25) 2 n
-  _ | n < 4294967296 -> prefixed (major + 26) 4 n
-  _ -> prefixed (major + 27) 8 n
+shortest: InRange 0 224 Nat -> Nat -> Bytes
+shortest major n = case n of
+  _ | n < 24 -> bytes-from-list [major + nat-rem n 24]
+  _ | n < 256 -> bytes-concat [bytes-from-list [major + 24], big-endian 1 n]
+  _ | n < 65536 -> bytes-concat [bytes-from-list [major + 25], big-endian 2 n]
+  _ | n < 4294967296 -> bytes-concat [bytes-from-list [major + 26], big-endian 4 n]
+  _ -> bytes-concat [bytes-from-list [major + 27], big-endian 8 n]
+
+-- | The head at a position and the position after it.
+read-head: Bytes -> Nat -> Option (Head, Nat)
+read-head input pos =
+  if pos < bytes-len input then do
+    let first = bytes-get input pos
+    (n, next) <-? argument input (pos + 1) (nat-rem first 32)
+    let head = case nat-div first 32 of
+          0 -> Unsigned n
+          1 -> Negative n
+          2 -> ByteString n
+          3 -> TextString n
+          4 -> ArrayOf n
+          5 -> MapOf n
+          6 -> Tag n
+          _ -> Simple n
+    Some (head, next)
+  else None
+
+argument: Bytes -> Nat -> Nat -> Option (Nat, Nat)
+argument input pos code = case code of
+  _ | code < 24 -> Some (code, pos)
+  24 -> wide input pos 1
+  25 -> wide input pos 2
+  26 -> wide input pos 4
+  27 -> wide input pos 8
+  _ -> None
+
+wide: Bytes -> Nat -> Nat -> Option (Nat, Nat)
+wide input pos width = do
+  bytes <-? try-slice input pos width
+  Some (from-big-endian bytes, pos + width)
+
+-- Inside tag 42 a CID follows the head of a 37-byte string and a zero byte.
+link-prefix: Bytes
+link-prefix = bytes-from-list [88, 37, 0]
 
 text: String -> Bytes
-text value = bytes-concat [header 96 (string-byte-length value), string-to-bytes value]
+text value = bytes-concat [write-head (TextString (string-byte-length value)), string-to-bytes value]
+
+integer: I64 -> Head
+integer n = if 0 <= n then Unsigned (nat-from-i64 n) else Negative (nat-from-int (-1 - int-from-i64 n))
 
 -- Shorter keys sort first, then bytewise.
 compare-keys: forall a. (String, a) -> (String, a) -> Ordering
@@ -42,23 +111,84 @@ compare-keys (a, _) (b, _) =
     n = string-byte-length b
   in if m < n || (m == n && a < b) then LT else if a == b then EQ else GT
 
-integer: I64 -> Bytes
-integer n =
-  if 0 <= n then header 0 (nat-from-i64 n)
-  else header 32 (nat-from-int (-1 - int-from-i64 n))
-
--- | Canonical DAG-CBOR.
 encode: Value -> Bytes
 encode value = case value of
-  Null -> bytes-from-list [246]
-  Boolean flag -> bytes-from-list [if flag then 245 else 244]
-  Integer n -> integer n
+  Null -> write-head (Simple 22)
+  Boolean flag -> write-head (Simple (if flag then 21 else 20))
+  Integer n -> write-head (integer n)
   Text body -> text body
-  Binary bytes -> bytes-concat [header 64 (bytes-len bytes), bytes]
-  Link cid -> bytes-concat [bytes-from-list [216, 42, 88, 37, 0], cid-bytes cid]
-  Items items -> bytes-concat (header 128 (list-length items) : map encode items)
+  Binary bytes -> bytes-concat [write-head (ByteString (bytes-len bytes)), bytes]
+  Link cid -> bytes-concat [write-head (Tag 42), link-prefix, cid-bytes cid]
+  Items items -> bytes-concat (write-head (ArrayOf (list-length items)) : map encode items)
   Fields members ->
     -- Encode before sorting. The checker cannot see that sorted members are
     -- still part of `value`.
     let encoded = sort-by compare-keys (map (\(key, item) -> (key, encode item)) members)
-    in bytes-concat (header 160 (list-length members) : concat-map (\(key, item) -> [text key, item]) encoded)
+    in bytes-concat (write-head (MapOf (list-length members)) : concat-map (\(key, item) -> [text key, item]) encoded)
+
+-- | Decode one canonical top-level map and nothing after it.
+decode: Bytes -> Option Value
+decode input = case value-at input 0 (max-depth + 1) of
+  Some (Fields members, end) ->
+    let value = Fields members
+    in if end == bytes-len input && encode value == input then Some value else None
+  _ -> None
+
+value-at: Bytes -> Nat -> Nat -> Option (Value, Nat)
+value-at input pos depth = if depth == 0 then None else do
+  (head, next) <-? read-head input pos
+  case head of
+    Unsigned n -> do
+      size <-? checked-nat-to-i64 n
+      Some (Integer size, next)
+    Negative n -> do
+      size <-? checked-nat-to-i64 n
+      Some (Integer (wrapping-sub-i64 (wrapping-neg-i64 size) 1), next)
+    ByteString n -> do
+      bytes <-? try-slice input next n
+      Some (Binary bytes, next + n)
+    TextString n -> do
+      bytes <-? try-slice input next n
+      body <-? string-from-bytes bytes
+      Some (Text body, next + n)
+    ArrayOf n -> do
+      _ <-? ensure (n <= max-entries)
+      (items, end) <-? items-at input next (depth - 1) n
+      Some (Items items, end)
+    MapOf n -> do
+      _ <-? ensure (n <= max-entries)
+      (members, end) <-? members-at input next (depth - 1) n
+      value <-? fields members
+      Some (value, end)
+    Tag 42 -> link-at input next
+    Tag _ -> None
+    Simple 20 -> Some (Boolean False, next)
+    Simple 21 -> Some (Boolean True, next)
+    Simple 22 -> Some (Null, next)
+    Simple _ -> None
+
+link-at: Bytes -> Nat -> Option (Value, Nat)
+link-at input pos = do
+  prefix <-? try-slice input pos 3
+  _ <-? ensure (prefix == link-prefix)
+  raw <-? try-slice input (pos + 3) 36
+  cid <-? parse-binary-cid raw
+  Some (Link cid, pos + 39)
+
+items-at: Bytes -> Nat -> Nat -> Nat -> Option (List Value, Nat)
+items-at input pos depth left =
+  if left == 0 then Some ([], pos) else do
+    (item, next) <-? value-at input pos depth
+    (items, end) <-? items-at input next depth (left - 1)
+    Some (item : items, end)
+
+members-at: Bytes -> Nat -> Nat -> Nat -> Option (List (String, Value), Nat)
+members-at input pos depth left =
+  if left == 0 then Some ([], pos) else case value-at input pos depth of
+    Some (Text key, after-key) -> do
+      (item, next) <-? value-at input after-key depth
+      (members, end) <-? members-at input next depth (left - 1)
+      -- Re-encoding catches other duplicates, since those are out of order.
+      _ <-? ensure (maybe True (\(name, _) -> name /= key) (head members))
+      Some ((key, item) : members, end)
+    _ -> None

@@ -1,22 +1,23 @@
+-- Compact JWTs.
 import data/bytes
 import data/json
 import data/string
-import strings (raw-base64url)
+import strings (encode-base64url)
 import text/json (print-json)
 
 export signing-input, attach, url-hash
 
 encode-part: Json -> String
-encode-part json = raw-base64url (string-to-bytes (print-json json))
+encode-part json = encode-base64url (string-to-bytes (print-json json))
 
 -- | The header and claims of a compact JWT, as covered by its signature.
 signing-input: Json -> Json -> String
 signing-input header claims = string-concat-all [encode-part header, ".", encode-part claims]
 
 attach: String -> Bytes -> String
-attach input sig = string-concat-all [input, ".", raw-base64url sig]
+attach input sig = string-concat-all [input, ".", encode-base64url sig]
 
 -- | SHA-256 in unpadded URL-safe Base64, as used by PKCE, `ath` and JWK
 -- thumbprints.
 url-hash: String -> String
-url-hash text = raw-base64url (sha256-bytes (string-to-bytes text))
+url-hash text = encode-base64url (sha256-bytes (string-to-bytes text))
