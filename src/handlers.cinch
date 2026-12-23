@@ -96,8 +96,7 @@ account-response server account status route request =
       upload-response allowed request
     WriteRecords procedure -> do
       allowed <-? authority server account request
-      head <-? stored identity
-      write-response account head allowed procedure request
+      write-response account allowed procedure request
     ChangeStatus wanted -> change-status identity wanted request
 
 -- | The stored repository, verified again for each request that reads it.
@@ -183,9 +182,11 @@ upload-problem error = case error of
   UnsupportedImage -> invalid "Expected a supported image up to 1000000 bytes"
   StorageFailed -> internal "Cannot store image"
 
-write-response: Account -> Head -> Authority -> Procedure -> HttpWireRequest -> [IO] Answer
-write-response account head allowed procedure request = do
+write-response: Account -> Authority -> Procedure -> HttpWireRequest -> [IO] Answer
+write-response account allowed procedure request = do
+  _ <-? expect (may-call allowed procedure) outside-grant
   _ <-? expect (json-input request) (invalid "Expected JSON")
+  head <-? stored account.identity
   written <-? map-err write-problem (write-records account.catalog account.identity head allowed procedure (req-body request))
   Ok (reply 200 written)
 

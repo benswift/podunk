@@ -26,7 +26,7 @@ import repository as repo
 import storage
 import syntax
 
-export Authority (..), write-records
+export Authority (..), may-call, write-records
 
 -- | What a caller may do.
 data Authority
@@ -37,8 +37,8 @@ data Authority
 max-request-bytes: Nat
 max-request-bytes = 65536
 
--- | Whether a caller may use a procedure at all. This comes before anything
--- in the body is read.
+-- | Whether a caller may use a procedure at all. It lets the server answer
+-- before it reads the body. `permits` checks the request itself.
 may-call: Authority -> Procedure -> Bool
 may-call authority procedure = case (authority, procedure) of
   (FullAccess, _) -> True
@@ -100,7 +100,6 @@ persist identity head rev records = do
 
 write-records: Catalog -> Identity -> Head -> Authority -> Procedure -> Bytes -> [IO] Result WriteError Json
 write-records catalog identity head authority procedure body = do
-  _ <-? expect (may-call authority procedure) OutsideGrant
   _ <-? expect (bytes-len body <= max-request-bytes) InvalidWrite
   input <-? option-to-result InvalidWrite (parse body)
   rev <-? option-to-result WriteUnavailable revision-now

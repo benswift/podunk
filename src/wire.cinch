@@ -1,7 +1,7 @@
 -- The server's side of a WebSocket (RFC 6455) that carries repository events.
 import category/functor ((<$>))
 import check
-import clock (deadline-in)
+import clock (Deadline, deadline-in)
 import data/bytes
 import data/bytes/build (bytes-concat)
 import data/list
@@ -108,7 +108,7 @@ poll-control sock = case net-read-timeout sock 2 of
 
 -- | Add to `start` until it has this many bytes.
 #[diverges]
-read-up-to: Socket -> I64 -> Nat -> Bytes -> [IO] Option Bytes
+read-up-to: Socket -> Deadline -> Nat -> Bytes -> [IO] Option Bytes
 read-up-to sock deadline size start =
   if size <= bytes-len start then Some start else do
     missing <-? checked-nat-to-i64 (size - bytes-len start)

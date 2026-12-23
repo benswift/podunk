@@ -1,6 +1,6 @@
 -- Requests to other services on this host.
 import check
-import clock (deadline-in)
+import clock (Deadline, deadline-in)
 import data/bytes
 import data/bytes/build (bytes-concat)
 import data/list
@@ -33,7 +33,7 @@ max-response-bytes = 2000000
 -- The request asks for `Connection: close`, so the response ends with the
 -- connection and must fill it exactly.
 #[diverges]
-receive: Socket -> I64 -> Nat -> List Bytes -> [IO] Option HttpWireResponse
+receive: Socket -> Deadline -> Nat -> List Bytes -> [IO] Option HttpWireResponse
 receive sock deadline size parts = do
   chunk <-? result-to-option (net-read-deadline sock 16384 deadline)
   let total = size + bytes-len chunk
@@ -44,7 +44,7 @@ receive sock deadline size parts = do
     _ <-? ensure (used == size)
     Some response
 
-exchange: Socket -> I64 -> Bytes -> [IO] Option HttpWireResponse
+exchange: Socket -> Deadline -> Bytes -> [IO] Option HttpWireResponse
 exchange sock deadline request = do
   written <-? result-to-option (net-write-deadline sock request deadline)
   _ <-? ensure (wrapping-u64-to-i64 written == bytes-len-i64 request)

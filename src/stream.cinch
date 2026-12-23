@@ -1,6 +1,6 @@
 -- The accept loop, which serves one event subscriber between requests.
 import check
-import clock (deadline-in)
+import clock (Deadline, deadline-in)
 import data/bytes
 import data/bytes/build (bytes-concat)
 import data/list
@@ -86,7 +86,7 @@ dispatch service sock slot raw request =
     None
 
 #[diverges]
-receive: Service -> Socket -> Slot -> I64 -> Bytes -> [IO] Option Subscription
+receive: Service -> Socket -> Slot -> Deadline -> Bytes -> [IO] Option Subscription
 receive service sock slot deadline pending = do
   chunk <-? result-to-option (net-read-deadline sock 16384 deadline)
   _ <-? ensure (bytes-len chunk > 0)

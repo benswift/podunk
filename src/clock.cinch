@@ -5,7 +5,7 @@ import effect/clock (clock-monotonic-ns, clock-wall-ns)
 import numbers
 import syntax
 
-export now-seconds, revision-now, deadline-in
+export now-seconds, revision-now, Deadline, deadline-in
 
 -- | Time since 1970 in units of the given number of nanoseconds.
 clock-in: { unit: U64 | unit /= 0 } -> [IO] Option Nat
@@ -22,8 +22,11 @@ revision-now = do
   micros <-? clock-in 1000
   tid-at micros 0
 
--- | The monotonic instant this many milliseconds from now.
-deadline-in: I64 -> [IO] I64
+-- | An instant on the monotonic clock in nanoseconds, as sockets take it.
+type Deadline = I64
+
+-- | The instant this many milliseconds from now.
+deadline-in: I64 -> [IO] Deadline
 deadline-in milliseconds = do
   now <- clock-monotonic-ns
   saturating-add-i64 (saturating-u64-to-i64 now) (wrapping-mul-i64 milliseconds 1000000)

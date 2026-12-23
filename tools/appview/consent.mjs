@@ -44,7 +44,7 @@ const form = (path, data, headers) =>
     body: new URLSearchParams(data).toString(),
   })
 
-async function signed(path, body, access) {
+async function signed(path, body, access, type = 'application/json') {
   const url = origin + path
   const call = (proof) => {
     const headers = proof ? { DPoP: proof } : {}
@@ -54,7 +54,7 @@ async function signed(path, body, access) {
       headers: {
         ...headers,
         Authorization: 'DPoP ' + access,
-        'Content-Type': 'application/json',
+        'Content-Type': type,
       },
       body: JSON.stringify(body),
     })
@@ -306,8 +306,8 @@ async function workflow() {
     createdAt: new Date().toISOString(),
   }
   const input = { repo: did, collection, record, rkey: '3jzfcijpj2z2a' }
-  const write = (method, data) =>
-    signed('/xrpc/com.atproto.repo.' + method, data, next.access_token)
+  const write = (method, data, type) =>
+    signed('/xrpc/com.atproto.repo.' + method, data, next.access_token, type)
   assert.equal(
     (await write('createRecord', { ...input, validate: false })).status,
     403,
@@ -325,6 +325,8 @@ async function workflow() {
     'uploadBlob',
   ]) {
     assert.equal((await write(method, input)).status, 403)
+    // The scope decides first, whatever the media type.
+    assert.equal((await write(method, input, 'text/plain')).status, 403)
   }
   assert.equal(
     (
