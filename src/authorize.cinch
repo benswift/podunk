@@ -80,21 +80,33 @@ scope-label scope = case scope of
   Identity -> "Read account identity"
   CreatePosts -> "Read account identity and create posts"
 
+-- | A paragraph of text. The text is escaped here.
+paragraph: String -> String
+paragraph text = string-concat-all ["<p>", html-escape text, "</p>"]
+
+-- | A form field that the browser sends back. The value is escaped here.
+hidden: String -> String -> String
+hidden name value = string-concat-all ["<input type=hidden name=", name, " value='", html-escape value, "'>"]
+
 consent-page: Context -> String -> Pending -> HttpWireResponse
 consent-page context uri item =
   let
-    client = html-escape (render-client item.client)
-    redirect = html-escape item.redirect
+    client = render-client item.client
     page = string-concat-all [
-      "<!doctype html><html lang=en><meta charset=utf-8><title>Authorise access</title><h1>Authorise access</h1><p>Account: ",
-      html-escape (render-did context.owner),
-      "</p><p>Client: ", client,
-      "</p><p>Callback: ", redirect,
-      "</p><p>", scope-label item.scope,
-      "</p><form method=post action=/oauth/authorize><input type=hidden name=request_uri value='", html-escape uri,
-      "'><input type=hidden name=client_id value='", client,
-      "'><input type=hidden name=redirect_uri value='", redirect,
-      "'><label>One-time approval code <input name=approval type=password autocomplete=off></label><button name=decision value=allow>Allow</button><button name=decision value=deny>Deny</button></form></html>"]
+      "<!doctype html><html lang=en><meta charset=utf-8>",
+      "<title>Authorise access</title><h1>Authorise access</h1>",
+      paragraph (string-concat "Account: " (render-did context.owner)),
+      paragraph (string-concat "Client: " client),
+      paragraph (string-concat "Callback: " item.redirect),
+      paragraph (scope-label item.scope),
+      "<form method=post action=/oauth/authorize>",
+      hidden "request_uri" uri,
+      hidden "client_id" client,
+      hidden "redirect_uri" item.redirect,
+      "<label>One-time approval code <input name=approval type=password autocomplete=off></label>",
+      "<button name=decision value=allow>Allow</button>",
+      "<button name=decision value=deny>Deny</button>",
+      "</form></html>"]
   in with-headers [
     ("Cache-Control", "no-store"),
     ("Referrer-Policy", "same-origin"),

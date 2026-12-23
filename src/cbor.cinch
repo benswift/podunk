@@ -79,6 +79,8 @@ read-head input pos =
     Some (head, next)
   else None
 
+-- | The number in a head, given the low five bits of its first byte and the
+-- position after that byte. Codes below 24 are the number itself.
 argument: Bytes -> Nat -> Nat -> Option (Nat, Nat)
 argument input pos code = case code of
   _ | code < 24 -> Some (code, pos)
@@ -88,6 +90,7 @@ argument input pos code = case code of
   27 -> wide input pos 8
   _ -> None
 
+-- | A big-endian number that fills `width` bytes.
 wide: Bytes -> Nat -> Nat -> Option (Nat, Nat)
 wide input pos width = do
   bytes <-? try-slice input pos width
@@ -134,6 +137,8 @@ decode input = case value-at input 0 (max-depth + 1) of
     in if end == bytes-len input && encode value == input then Some value else None
   _ -> None
 
+-- | The value at a position, nested at most `depth` deep. Like the readers
+-- below, it also returns the position after what it read.
 value-at: Bytes -> Nat -> Nat -> Option (Value, Nat)
 value-at input pos depth = if depth == 0 then None else do
   (head, next) <-? read-head input pos

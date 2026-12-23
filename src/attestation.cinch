@@ -16,11 +16,13 @@ proof-size = mldsa-signature-size MlDsa65
 domain: Bytes
 domain = string-to-bytes "cinch-pds/car-v1"
 
+-- | The public key for a 32-byte seed.
 public-bytes: Bytes -> Option Bytes
 public-bytes seed = do
   key <-? result-to-option (mldsa-key-from-seed MlDsa65 seed)
   Some (mldsa-public-key-bytes (mldsa-public-key-of key))
 
+-- | Whether a public key verifies a signature over an archive.
 authentic: Bytes -> Bytes -> Bytes -> Bool
 authentic public archive sig = case mldsa-public-key MlDsa65 public of
   Err _ -> False

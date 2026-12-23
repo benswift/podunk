@@ -1,7 +1,9 @@
 #include <openssl/core_names.h>
 #include <openssl/ec.h>
 #include <openssl/evp.h>
+#include <openssl/pem.h>
 #include <stdint.h>
+#include <string.h>
 
 // Disposable signer for local round trips. Private material stays in OpenSSL.
 int64_t pds_ephemeral_key(int64_t curve) {
@@ -61,9 +63,7 @@ cleanup:
     return result;
 }
 
-#include <openssl/pem.h>
-#include <string.h>
-
+// Load the account's own key. Only P-256 is accepted.
 int64_t pds_local_key(void) {
     FILE *fp = fopen("signing.pem", "r");
     if (!fp) return 0;

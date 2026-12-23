@@ -142,7 +142,6 @@ done:
     return result;
 }
 
-
 // Query the retained sequence bounds without copying any archives.
 int64_t pds_bound(int64_t latest) {
     sqlite3 *db = open_store();
