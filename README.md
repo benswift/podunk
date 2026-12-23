@@ -6,14 +6,15 @@ records over XRPC, restart the server and export the signed repository from
 SQLite.
 
 The official TypeScript client can log in with a local app password and
-publish a post with an image. The Linux 0.1.0 package supports one
-WebSocket subscriber, replay across restarts and authenticated reads
-from a local AppView. Tests use two isolated accounts and an
-Indigo relay. The [development guide](docs/development.md) covers offline
-migration, a read-only Caddy endpoint and loopback OAuth. The operator can
-approve identity access or allow a pinned client to create posts.
-Keep this release on an isolated network with a disposable account. See the
-[security review and limits](docs/security.md).
+publish a post with an image. The server supports one WebSocket subscriber,
+replay across restarts and authenticated reads from a local AppView. Tests use
+two isolated accounts and an Indigo relay. The [development
+guide](docs/development.md) covers offline migration, a read-only Caddy
+endpoint and loopback OAuth. The operator can approve identity access or allow
+a pinned client to create posts.
+
+There is no published release. Run the server on an isolated network with
+a disposable account. See the [security review and limits](docs/security.md).
 
 ## Local test account
 
@@ -43,3 +44,5 @@ See the [test commands](docs/development.md), [conformance report](CONFORMANCE.m
 [architecture](ARCHITECTURE.md) and [Cinch notes](CINCH.md).
 
 [MIT licence](LICENSE). The [interop fixtures](vendor/interop/LICENSE-CC0) are CC0.
+The bundled record schemas come from [atproto](vendor/atproto/NOTICE), used under
+its MIT licence.
