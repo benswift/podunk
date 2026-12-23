@@ -21,15 +21,19 @@ from its own group or one above it.
 | HTTP | reply, origin, loopback, appview, queries |
 | OAuth | dpop, clients, forms, grants, possession, authorize, tokens, oauth |
 | Server | wire, stream, routes, handlers, server |
-| Test drivers | main, verify, lex, pq, proofcheck |
+| Operator tool | pq |
+| Test drivers | main, verify, lex, proofcheck |
 
-The programs are server and the five test drivers. The drivers read their
-input from arguments, so they cannot represent an embedded NUL.
+The programs are server, pq and the four test drivers. The package includes
+pq, which makes an account's ML-DSA public key and verifies a backup's
+signature. The drivers read their input from arguments, so they cannot
+represent an embedded NUL.
 
 ## A request
 
 1. `serve-local` in src/stream.cinch accepts a connection and reads one
-   request. It handles event subscriptions itself.
+   request. It handles event subscriptions itself. With TLS, `accept-tls` in
+   src/server.cinch accepts the connection.
 2. `respond` in src/handlers.cinch checks the Host header, finds the route,
    charges its request budget and checks the account status.
 3. `parse-route` in src/routes.cinch is the list of every endpoint. It turns
@@ -187,11 +191,11 @@ timeout or an invalid response gives HTTP 502.
 
 ## Request budgets
 
-There are three budgets for each 60 seconds: 12 logins, 180 OAuth requests
-and 20 status changes. Successful requests count. SQLite keeps the counters
-across restarts. A request over budget gets HTTP 429 with Retry-After. The
-budgets apply to all clients together and do not cover public reads or
-subscriptions.
+There are three budgets for each 60 seconds: 12 logins, 180 OAuth requests and
+20 status changes. Successful requests count, and any request with DPoP
+credentials is an OAuth request. SQLite keeps the counters across restarts. A
+request over budget gets HTTP 429 with Retry-After. The budgets apply to all
+clients together and do not cover public reads or subscriptions.
 
 ## Account status
 

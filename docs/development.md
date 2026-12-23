@@ -40,9 +40,9 @@ Run `mise run setup:integration` once, then `mise run test:integration` to launc
 
 1. Add a constructor to `Route` in src/routes.cinch, or to the type that one
    of its constructors holds, such as `RepoQuery`.
-2. Add its method and path to `parse-route`. A new route is unmetered and
-   closed while the account is deactivated. Change `budget` or `stays-open` if
-   it needs something else.
+2. Add its method and path to `parse-route`. A new route is closed while the
+   account is deactivated. It has no request budget, except for requests with
+   DPoP credentials. Change `stays-open` or `budget` if it needs something else.
 3. Run `mise exec -- cinch check src/server.cinch`. The compiler names the
    constructor that src/handlers.cinch does not cover yet.
 4. Write the handler. It returns an `Answer`, so an error response can stop it

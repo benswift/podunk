@@ -13,8 +13,9 @@ as `data/char`.
 
 - Parse input into a type once and pass that type on. `Value`, `RepoPath`,
   `TreeKey`, `Cid`, `Did` and `Tid` never go back through JSON.
-- Use a newtype or a refinement for a value with rules, and keep its
-  constructor private to the module that checks them.
+- Give a value with rules its own type: a refinement, or a `data` type with
+  one constructor that stays private to the module that checks the rules.
+  There is no `newtype`.
 - Use a data type for a mode or an outcome. Status codes from C become
   constructors in the module that declares the foreign import.
 - Define one error type per subsystem and map it to a response or an exit
@@ -37,9 +38,9 @@ as `data/char`.
 | To see | Read |
 | --- | --- |
 | a type that only its parser can make | `Nsid` in src/syntax.cinch |
-| a length proved in a type | `slice` in src/buffer.cinch, `Compact` in src/signatures.cinch |
+| a length or a limit proved in a type | `slice` in src/buffer.cinch, `ClockId` in src/syntax.cinch |
 | a type parameter that exists only for the checker | `Table` in src/tickets.cinch |
-| derived and hand-written JSON instances | src/grants.cinch |
+| JSON instances, derived and written by hand | `Grant` in src/grants.cinch, `Did` in src/syntax.cinch |
 | a linear resource that every path releases | `Lease` in src/signer.cinch |
 | a pure check inside a small effectful function | `record-ok` in src/lexicon.cinch |
 | early exit with one error type | `write-records` in src/writes.cinch |
@@ -65,6 +66,8 @@ as `data/char`.
   statement. Indent it further.
 - A `let` in a `do` block takes no type annotation and must be pure. Bind
   the result of an effectful block with `name <- (do …)`.
+- `_` as a placeholder works in an operator section such as `(x : _)`. In a
+  tuple it gives "typed holes are not supported in the bootstrap slice".
 - `<-?` binds a name or a tuple. It rejects a pattern with a constructor
   inside, even one that always matches. Bind the record, then take it apart
   with `let`.
@@ -84,7 +87,12 @@ as `data/char`.
 - `deriving` covers `Eq`, `ToJSON` and `FromJSON`. There is no `Ord` or `Hash`.
   A derived record encodes its fields in declaration order, with the same
   bytes as `print-json`. Decoding fails if a field is missing.
-- An instance can live in any module of the package.
+- An instance can live in any module of the package. Ours sit beside their
+  types.
+- `map`, `filter`, `any`, `traverse`, `maybe` and the folds take pure
+  functions. With an effectful one the compiler reports "effect rows do not
+  match". Write a short recursive function instead, as `blobs-valid` in
+  src/blobs.cinch does.
 - Only the defining module can read the fields of a type it exports without
   `(..)`. Export a function for each field that others need.
 - `Bytes` is mutable. A type that depends on its contents has to copy them
