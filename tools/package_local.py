@@ -3,7 +3,7 @@ from pathlib import Path
 from platform import machine, system
 from tarfile import open as tar_open
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 NAME = f"podunk-{VERSION}-{system().lower()}-{machine()}"
 ARCHIVE = Path(".work") / (NAME + ".tar.gz")
 

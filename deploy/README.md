@@ -1,4 +1,4 @@
-# podunk 0.1.0
+# podunk 0.1.1
 
 For isolated testing on Linux. Use a disposable identity. The server binds to
 127.0.0.1. Anyone on the host can read published records and linked images.
