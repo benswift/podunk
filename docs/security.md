@@ -85,7 +85,8 @@ outbound network access. Host firewall rules for Caddy are up to the operator.
 
 The packaged binaries use PIE and have a non-executable stack. They also
 contain [ELF text relocations](../CINCH.md#elf-text-relocations-on-linux-x86_64),
-so the unit cannot set MemoryDenyWriteExecute.
+so the unit leaves out MemoryDenyWriteExecute.
+[Issue 4](https://github.com/benswift/podunk/issues/4) describes the alternative.
 
 ## Backup trust
 

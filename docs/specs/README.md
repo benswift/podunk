@@ -8,7 +8,7 @@ The generated tests call upstream TypeScript validators unchanged at the revisio
 
 [NSIDs](https://atproto.com/specs/nsid) and [public AT URIs](https://atproto.com/specs/at-uri-scheme) use syntax/nsid_* and syntax/aturi_*. The parser covers the Lexicon path subset without fragments. The [repository](https://atproto.com/specs/repository) path parser requires a collection and record key. Generated cases compare both parts with the pinned TypeScript validators.
 
-NSID valid line 4 has a 283-character authority. The specification caps it at 253. TypeScript accepts this fixture and [Indigo's parser](https://github.com/bluesky-social/indigo/blob/1d18feb3822471dc3d2185a29e79d88bc8d4ae92/atproto/syntax/nsid.go) checks only the overall and per-label limits. Preserve the disagreement and the 253/254 boundary tests.
+NSID valid line 4 has a 283-character authority. The specification caps it at 253. TypeScript accepts this fixture and [Indigo's parser](https://github.com/bluesky-social/indigo/blob/1d18feb3822471dc3d2185a29e79d88bc8d4ae92/atproto/syntax/nsid.go) checks only the overall and per-label limits. Preserve the disagreement and the 253/254 boundary tests. See [issue 5](https://github.com/benswift/podunk/issues/5).
 
 [Data model CID profile](https://atproto.com/specs/data-model#link-and-cid-formats) uses CIDv1, SHA-256 and raw or DAG-CBOR. tools/test_content.py compares hashes of supplied CBOR bytes with data-model/data-model-fixtures.json and generated binary inputs with Python hashlib. The syntax/cid_* fixtures include general multibase strings and other codecs. The narrower AT link parser cannot establish general syntax conformance.
 
@@ -16,7 +16,7 @@ The data-model-valid and data-model-invalid arrays exercise JSON input validatio
 
 The data model makes `=` padding in `$bytes` optional and does not say how strict a decoder should be. src/strings.cinch accepts nonzero spare bits at the end, because the valid Lexicon record fixture holds `123`. It rejects line breaks, as [RFC 4648](https://www.rfc-editor.org/rfc/rfc4648#section-3.3) requires, although the published @atproto/lex-json skips whitespace. tools/test_content.py checks each spelling.
 
-A blob reference must link to a raw CID. The same Lexicon fixture links one to a DAG-CBOR CID, so src/lexicon.cinch checks only that the text could be a CID. The conversion to `Value` applies the stricter rule to every record before a write.
+A blob reference must link to a raw CID. The same Lexicon fixture links one to a DAG-CBOR CID, so src/lexicon.cinch checks only that the text could be a CID. The conversion to `Value` applies the stricter rule to every record before a write. See [issue 8](https://github.com/benswift/podunk/issues/8).
 
 For data-model-fixtures.json the harness encodes each JSON document, compares the decoded bytes against cbor_base64 and compares its derived CID. Generated comparisons also call the published @atproto/lex-cbor 0.1.13 encode and cidForLex functions with permuted object keys. These are separate from the official case counts.
 
@@ -50,8 +50,10 @@ In @atproto/repo 0.13.0, MST.newTree copies the old layer and trimTop
 only descends through a sole child. An empty tree has no such child.
 The retained layer can add a parent above the new leaf. The
 [repository specification](https://atproto.com/specs/repository)
-requires deterministic roots for identical contents. The test keeps
-the incremental comparison separate from the fixture totals.
+requires deterministic roots for identical contents. The official PDS
+signs the wrong root when one `applyWrites` batch makes these three
+edits. See [issue 6](https://github.com/benswift/podunk/issues/6).
+The test keeps the incremental comparison separate from the fixture totals.
 
 ## Local post-quantum extension
 
@@ -83,7 +85,8 @@ requires proof even for an absent record. The server includes the current
 signed commit, covering tree blocks and the record block when present.
 The [getBlocks handler](https://github.com/bluesky-social/atproto/blob/c359beb45a1565b88ccae524c5ba6215e45d2bff/packages/pds/src/api/com/atproto/sync/getBlocks.ts)
 uses a rootless CAR. A missing block fails the whole request. Cinch uses
-the declared BlockNotFound error where that handler uses InvalidRequest.
+the declared BlockNotFound error where that handler uses InvalidRequest
+([issue 7](https://github.com/benswift/podunk/issues/7)).
 Neither route queries retained snapshots. The normal single-root repository
 importer still rejects a rootless CAR.
 

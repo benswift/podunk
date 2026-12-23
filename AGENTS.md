@@ -17,4 +17,7 @@ the next increment.
   Never commit credentials.
 - Regenerate conformance results with `mise run conformance`. Update the roadmap
   and record significant compiler findings in [CINCH.md](CINCH.md).
+- File a possible Cinch or AT Protocol bug as an issue in this repository,
+  labelled `possible upstream bug`. Ben decides what to report upstream. Tell
+  him about a security bug privately instead of filing it.
 - Commit small increments locally with scoped subjects. Leave pushing to Ben.

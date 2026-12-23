@@ -149,7 +149,8 @@ inner one and loses the fact that the value is a tag. A branch that gives a
 bare constructor still works. A branch that gets its result from an `if` or
 a call crashes. `Bool` is unaffected, and so is a type where any constructor
 has a field. Upstream e5cec225 has the same bug. The self-hosted compiler
-from that revision runs an equivalent program correctly.
+from that revision runs an equivalent program correctly. See
+[issue 2](https://github.com/benswift/podunk/issues/2).
 
 To avoid the crash, put `#[noinline]` on the function that returns the enum.
 We compiled all six programs with a copy of the pinned compiler that reports
@@ -159,7 +160,7 @@ changing a function that returns an enum.
 
 ## SHA-512 on later revisions
 
-The pin is one merge behind upstream `main` as of 22 December 2026. The
+The pin is one merge behind upstream `main` as of 23 December 2026. The
 next revision, [e5cec225](https://github.com/iand675/cinch/commit/e5cec2255531d9e3b21e5fb053213d3e2272aa79),
 passes the server in `cinch check` and then fails to build it. Small
 programs that call `sha384-sum` or `sha512-sum` fail the same way. TLS uses
@@ -181,11 +182,12 @@ its `Bytes`. Code generation then gives every function in that recursive
 group a worker that takes 64-bit words, and the worker for `sha512-rounds`
 cannot take its `U128` parameters. Putting back the earlier value,
 `boundary.closed`, lets this program build. Build it before moving the pin.
+See [issue 1](https://github.com/benswift/podunk/issues/1).
 
 ## ELF text relocations on Linux x86_64
 
-The server and pq executables both set DT_TEXTREL. This small program
-reproduces it without project modules or native objects.
+All six executables set DT_TEXTREL. This small program reproduces it
+without project modules or native objects.
 
 ```cinch
 import data/list
@@ -199,9 +201,9 @@ Save it as `.work/textrel.cinch`. Run `mise exec -- cinch build
 .work/textrel.cinch -o .work/textrel` and `readelf -d .work/textrel`.
 The program exits successfully and readelf reports PIE and TEXTREL.
 seed/src/codegen.rs documents absolute addresses in ELF apply stubs for
-indirect tail calls. Its shared-library path disables this optimisation. A
-compiler option for position-independent executable stubs would help
-deployments that restrict text relocations.
+indirect tail calls. Its shared-library path disables this optimisation.
+Linking with `-no-pie` avoids the relocations and gives the executable a
+fixed address. See [issue 4](https://github.com/benswift/podunk/issues/4).
 
 ## Building
 
@@ -249,8 +251,9 @@ SQLITE_INCLUDE and SQLITE_ARCHIVE for a local unpacked development package.
 ### Data
 
 - `nub` in `data/list` removes repeats of the first element only, so
-  `nub ["a","b","b"]` has three elements. `distinct` in src/listing.cinch
-  sorts the input, then keeps the first of each group of equal strings.
+  `nub ["a","b","b"]` has three elements ([issue 3](https://github.com/benswift/podunk/issues/3)).
+  `distinct` in src/listing.cinch sorts the input, then keeps the first of
+  each group of equal strings.
 - `data/map` is an unbalanced tree, so sorted keys turn it into a list.
   `data/hash-map` balances on the digest. src/blockset.cinch uses it to find
   blocks by CID.

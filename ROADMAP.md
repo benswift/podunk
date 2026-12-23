@@ -10,7 +10,7 @@
 - [x] 2. Parse repository paths and strict public AT URIs without fragments.
 - [x] 2. Run every syntax fixture, including CID candidates, URIs, timestamps and language tags.
 - [x] 2. Pin the NSID fixture that exceeds the specified authority limit. The report still counts it as FAIL.
-- [ ] 2. Report the NSID fixture upstream. Check normalisation and fragment support.
+- [ ] 2. Check normalisation and fragment support.
 - [x] 3. Parse and generate canonical raw and DAG-CBOR content addresses from supplied bytes.
 - [x] 3. Check the upstream data-model cases and compare encoded CBOR and CIDs with TypeScript.
 - [x] 3. Decode canonical CBOR and test invalid lengths, map order and signed integer edges.
@@ -25,7 +25,6 @@
 - [x] 4. Compare every intermediate root of a 100-edit history with independently rebuilt trees.
 - [x] 4. Check all 100 roots against a single incremental Indigo tree across emptying and rebuilding.
 - [x] 4. Pin the @atproto/repo 0.13.0 discrepancy after emptying a tree to its exact edits.
-- [ ] 4. Report the empty-tree discrepancy upstream.
 - [x] 5. Persist one signed snapshot and test rollback, stale writes and restart.
 - [x] 5. Retain the last 64 signed snapshots in sequence and roll back failed history inserts.
 - [ ] 5. Add migrations, block storage, blob lifecycle and durable events.
@@ -75,7 +74,7 @@
 - [x] 9. Index blocks by CID so that verification scales linearly with record count.
 - [x] 9. Keep records and tree indexes in typed values from decoding to response. Match 168 responses against the previous server.
 - [x] 9. Review the full implementation for clear structure and full use of the type system.
-- [ ] 9. Post the three [drafted Cinch reports](docs/upstream/README.md).
+- [ ] 9. Investigate the [possible upstream bugs](https://github.com/benswift/podunk/issues?q=is%3Aissue%20label%3A%22possible%20upstream%20bug%22) and report the ones that aren't our mistake.
 - [ ] 9. Move the compiler pin once the [SHA-512 build failure](CINCH.md#sha-512-on-later-revisions) is fixed upstream.
 - [x] 9. Bound slow clients, control frames and silent TLS connections. Reject foreign hosts and browser WebSockets.
 - [ ] 9. Serve requests concurrently or cache the verified repository. Support several subscribers.
