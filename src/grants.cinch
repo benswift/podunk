@@ -12,7 +12,7 @@ import tickets
 
 export Context (..), Failure (..), Role (..)
 export Pending (..), Grant (..), requests, approvals, codes, accesses, refreshes
-export store, find-pending, find-grant
+export ticket-failure, store, find-issued
 
 -- | What every OAuth endpoint needs to know.
 data Context = { origin: String, owner: Did, now: Nat }
@@ -93,17 +93,21 @@ accesses = Table { prefix = "access-v2:", lifetime = 300 }
 refreshes: Table Grant
 refreshes = Table { prefix = "refresh-v2:", lifetime = 3600 }
 
+-- | What a ticket error means for a request, given the failure for a ticket
+-- that cannot be used. A client throws away a grant that it hears is
+-- invalid, so a storage failure is always `Unavailable`.
+ticket-failure: Failure -> TicketError -> Failure
+ticket-failure rejected error = case error of
+  Missing -> rejected
+  NotStored -> rejected
+  StoreFailed -> Unavailable
+
 store: forall a. (ToJSON a) => Context -> Table a -> String -> a -> [IO] Result Failure Unit
 store context table name value = map-err (\_ -> Unavailable) (issue table name value context.now)
 
-find-pending: Context -> Table Pending -> String -> [IO] Option Pending
-find-pending context table name = do
-  item <-? result-to-option (peek table name context.now)
-  _ <-? ensure (item.issuer == context.origin)
-  Some item
-
-find-grant: Context -> Table Grant -> String -> [IO] Option Grant
-find-grant context table name = do
-  grant <-? result-to-option (peek table name context.now)
-  _ <-? ensure (grant.issuer == context.origin)
-  Some grant
+-- | Read a ticket and check that it was issued under this origin.
+find-issued: forall a. (FromJSON a) => Context -> (a -> String) -> Failure -> Table a -> String -> [IO] Result Failure a
+find-issued context issuer rejected table name = do
+  item <-? map-err (ticket-failure rejected) (peek table name context.now)
+  _ <-? expect (issuer item == context.origin) rejected
+  Ok item

@@ -6,8 +6,9 @@ import content
 import data/json
 import data/list
 import data/option
+import data/result
 import data/string
-import json (field, text-field)
+import json (field, optional, text-field)
 import lexicon
 import model
 import path
@@ -16,7 +17,7 @@ import syntax
 
 export Procedure (..), Request (..), Changes (..), parse-request
 export Write (..), write-path, Expectation, holds
-export Validation (..), apply-writes
+export Validation (..), WriteError (..), apply-writes
 
 data Procedure
   | CreateRecord
@@ -31,7 +32,7 @@ data Write
   | Put RepoPath Json
   | Delete RepoPath
 
--- | What a client believes is there before its write.
+-- | What a client believes is at a path before its write.
 data Expectation
   | Anything
   | Absent
@@ -49,7 +50,14 @@ data Changes
   | One Write Expectation
   | Many (List Write)
 
-data Request = { actor: Did, validation: Validation, commit: Expectation, changes: Changes }
+-- | `commit` is the head that the client expects, if it named one.
+data Request = { actor: Did, validation: Validation, commit: Option Cid, changes: Changes }
+
+data WriteError
+  | InvalidWrite
+  | OutsideGrant
+  | SwapConflict
+  | WriteUnavailable
 
 -- | The most writes in one request.
 max-writes: Nat
@@ -67,12 +75,18 @@ holds expected actual = case expected of
   Absent -> is-none actual
   Exactly cid -> actual == Some cid
 
-parse-expectation: String -> Json -> Option Expectation
-parse-expectation name input = case field name input of
+cid-text: Json -> Option Cid
+cid-text json = case json of
+  JStr text -> parse-cid text
+  _ -> None
+
+-- | What `putRecord` expects to replace. Only it can say that there should
+-- be no record yet, with a null.
+parse-previous: Json -> Option Expectation
+parse-previous input = case field "swapRecord" input of
   None -> Some Anything
   Some JNull -> Some Absent
-  Some (JStr text) -> Exactly <$> parse-cid text
-  Some _ -> None
+  Some json -> Exactly <$> cid-text json
 
 parse-validation: Json -> Option Validation
 parse-validation input = case field "validate" input of
@@ -88,12 +102,16 @@ parse-request procedure rev input = do
   name <-? text-field "repo" input
   actor <-? parse-did name
   validation <-? parse-validation input
-  commit <-? parse-expectation "swapCommit" input
-  record <-? parse-expectation "swapRecord" input
+  commit <-? optional "swapCommit" cid-text input
   changes <-? case procedure of
-    CreateRecord -> (\write -> One write record) <$> parse-create rev 0 "record" input
-    PutRecord -> (\write -> One write record) <$> parse-put "record" input
-    DeleteRecord -> (\write -> One write record) <$> parse-delete input
+    CreateRecord -> (\write -> One write Anything) <$> parse-create rev 0 "record" input
+    PutRecord -> do
+      write <-? parse-put "record" input
+      One write <$> parse-previous input
+    DeleteRecord -> do
+      write <-? parse-delete input
+      previous <-? optional "swapRecord" cid-text input
+      Some (One write (maybe Anything Exactly previous))
     ApplyWrites -> do
       listed <-? field "writes" input
       Many <$> parse-writes rev 0 [] listed
@@ -146,41 +164,43 @@ parse-write rev position item = do
     "com.atproto.repo.applyWrites#delete" -> parse-delete item
     _ -> None
 
-record-allowed: Catalog -> Validation -> RepoPath -> Json -> [IO] Bool
-record-allowed catalog validation path record = case validation of
-  Skip -> True
-  KnownOnly | not (describes path.collection catalog) -> True
-  _ -> record-ok catalog path record
+-- | Run the Lexicon checks that the client asked for.
+validate: Catalog -> Validation -> RepoPath -> Json -> [IO] Result WriteError Unit
+validate catalog validation path record = case validation of
+  Skip -> Ok ()
+  KnownOnly | not (describes path.collection catalog) -> Ok ()
+  _ -> do
+    fits <-? option-to-result WriteUnavailable (record-ok catalog path record)
+    expect fits InvalidWrite
 
 -- | The value to store for a record that suits its collection.
-accept: Catalog -> Validation -> RepoPath -> Json -> [IO] Option Value
+accept: Catalog -> Validation -> RepoPath -> Json -> [IO] Result WriteError Value
 accept catalog validation path record = do
-  tag <-? text-field "$type" record
-  _ <-? ensure (tag == render-nsid path.collection)
-  allowed <- record-allowed catalog validation path record
-  _ <-? ensure allowed
-  value <-? record-from-json record
+  _ <-? expect (text-field "$type" record == Some (render-nsid path.collection)) InvalidWrite
+  _ <-? validate catalog validation path record
   -- Keep what a reader will decode. The decoder limits length and nesting,
   -- and a record past them could be signed but never read back.
-  decode (encode value)
+  option-to-result InvalidWrite (do
+    value <-? record-from-json record
+    decode (encode value))
 
-apply-write: Catalog -> Validation -> List (RepoPath, Value) -> Write -> [IO] Option (List (RepoPath, Value))
+apply-write: Catalog -> Validation -> List (RepoPath, Value) -> Write -> [IO] Result WriteError (List (RepoPath, Value))
 apply-write catalog validation records write =
   let others = filter (\(path, _) -> path /= write-path write) records
   in case write of
-    Delete _ -> Some others
+    Delete _ -> Ok others
     Put path record -> do
       value <-? accept catalog validation path record
-      Some ((path, value) : others)
+      Ok ((path, value) : others)
     Create path record -> do
-      _ <-? ensure (is-none (lookup path records))
+      _ <-? expect (is-none (lookup path records)) InvalidWrite
       value <-? accept catalog validation path record
-      Some ((path, value) : others)
+      Ok ((path, value) : others)
 
 -- | Apply every write or none of them.
-apply-writes: Catalog -> Validation -> List (RepoPath, Value) -> List Write -> [IO] Option (List (RepoPath, Value))
+apply-writes: Catalog -> Validation -> List (RepoPath, Value) -> List Write -> [IO] Result WriteError (List (RepoPath, Value))
 apply-writes catalog validation records writes = case writes of
-  [] -> Some records
+  [] -> Ok records
   write : rest -> do
     next <-? apply-write catalog validation records write
     apply-writes catalog validation next rest

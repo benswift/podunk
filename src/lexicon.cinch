@@ -257,21 +257,27 @@ describes nsid (Catalog documents) = any (\item -> item.id == nsid) documents
 -- | A string whose graphemes are still to be counted.
 data Count = { text: String, limits: Range }
 
--- | Check a record and its key against the schema for its collection.
-record-ok: Catalog -> RepoPath -> Json -> [IO] Bool
-record-ok catalog path record =
-  case find-definition (Reference { document = path.collection, part = "main" }) catalog of
-    Some (Record rule rules) | key-ok rule path.key -> (case check-object catalog max-depth rules record of
-      Some counts -> counts-ok counts
-      None -> False)
-    _ -> False
+-- | Whether a record and its key fit the schema for their collection. None
+-- means that ICU failed.
+record-ok: Catalog -> RepoPath -> Json -> [IO] Option Bool
+record-ok catalog path record = case check-record catalog path record of
+  Some counts -> counts-ok counts
+  None -> Some False
 
-counts-ok: List Count -> [IO] Bool
+-- | What is left to count in a record that otherwise fits its schema.
+check-record: Catalog -> RepoPath -> Json -> Option (List Count)
+check-record catalog path record = do
+  definition <-? find-definition (Reference { document = path.collection, part = "main" }) catalog
+  case definition of
+    Record rule rules | key-ok rule path.key -> check-object catalog max-depth rules record
+    _ -> None
+
+counts-ok: List Count -> [IO] Option Bool
 counts-ok counts = case counts of
-  [] -> True
-  count : rest -> case count-graphemes count.text of
-    Some n | within count.limits n -> counts-ok rest
-    _ -> False
+  [] -> Some True
+  count : rest -> do
+    n <-? count-graphemes count.text
+    if within count.limits n then counts-ok rest else Some False
 
 key-ok: KeyRule -> RecordKey -> Bool
 key-ok rule key = case rule of

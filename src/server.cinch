@@ -148,8 +148,8 @@ read-archive file = map-err (\_ -> FileMissing) (fs-read (path-from-string file)
 run-import: String -> String -> String -> String -> [IO] Result Failure Unit
 run-import did did-key head file = do
   signer <-? option-to-result BadArguments (parse-identity did did-key)
+  expected <-? option-to-result BadArguments (parse-cid head)
   archive <-? read-archive file
-  expected <-? option-to-result InvalidData (parse-cid head)
   map-err NotImported (import-archive signer expected archive)
 
 run-fixture: String -> String -> String -> [IO] Result Failure Unit

@@ -39,6 +39,8 @@ input from arguments, so they cannot represent an embedded NUL.
 
 Each subsystem has its own error type. src/handlers.cinch maps them to XRPC
 errors, src/oauth.cinch to OAuth errors and src/server.cinch to exit codes.
+A failure of the server's own storage gives a 5xx response, because a client
+signs out when a 4xx response calls its session or grant invalid.
 
 `trusted-host` accepts loopback names and the configured handle. WebSocket
 upgrades must also carry no Origin. Each socket operation has a timeout and

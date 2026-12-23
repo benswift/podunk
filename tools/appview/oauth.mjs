@@ -203,15 +203,36 @@ console.log(
   'Verified OAuth discovery, PAR, operator approval, PKCE, DPoP, replay rejection and refresh rotation',
 )
 
-async function newPair() {
+async function newCode() {
   const { response } = await request(par, { ...params, state: random() })
   assert.equal(response.status, 201)
   const { request_uri } = oauthParResponseSchema.parse(await response.json())
   const result = await send(approve, { ...consent, request_uri }, headers)
   assert.equal(result.status, 303)
-  const code = new URL(result.headers.get('Location')).searchParams.get('code')
-  return exchange({ ...grant, code })
+  return new URL(result.headers.get('Location')).searchParams.get('code')
 }
+
+async function newPair() {
+  return exchange({ ...grant, code: await newCode() })
+}
+
+// A client drops a grant that it hears is invalid. If the server cannot
+// spend a code, it must say so and leave the code usable.
+const code = await newCode()
+const failing = new DatabaseSync(join(dir, 'repo.sqlite'))
+try {
+  failing.exec(`
+    CREATE TRIGGER keep_code BEFORE DELETE ON ticket_v1
+    WHEN instr(CAST(OLD.value AS TEXT), '"pkce":') > 0
+    BEGIN SELECT RAISE(ABORT, 'interrupted'); END
+  `)
+  const attempt = await request(token, { ...grant, code })
+  assert.equal(attempt.response.status, 503)
+} finally {
+  failing.exec('DROP TRIGGER IF EXISTS keep_code')
+  failing.close()
+}
+await exchange({ ...grant, code })
 
 // Force a failure on the second deletion of a pair. The nonce and
 // proof are still single-use, but both credentials must remain valid.

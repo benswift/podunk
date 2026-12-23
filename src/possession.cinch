@@ -24,24 +24,30 @@ nonces = Table { prefix = "nonce:", lifetime = 120 }
 replays: Table String
 replays = Table { prefix = "jti:", lifetime = 120 }
 
--- | The key behind a valid proof that has not been used before. `access` is
--- the token that the proof must name, if there is one.
-bound-key: Context -> HttpWireRequest -> Option String -> [IO] Option Thumbprint
-bound-key context request access = do
+-- | The proof in a request, with the nonce it signs. `access` is the token
+-- that it must name, if there is one.
+presented: Context -> HttpWireRequest -> Option String -> Option (String, Proof)
+presented context request access = do
   jwt <-? single-header request "DPoP"
   nonce <-? proof-nonce jwt
-  let expected = Expected {
-        method = req-method request,
-        url = string-concat context.origin (req-path request),
-        nonce,
-        now = context.now,
-        access }
-  verified <-? verify-proof expected jwt
+  verified <-? verify-proof (Expected {
+    method = req-method request,
+    url = string-concat context.origin (req-path request),
+    nonce,
+    now = context.now,
+    access }) jwt
+  Some (nonce, verified)
+
+-- | The key behind a valid proof that has not been used before.
+bound-key: Context -> Role -> HttpWireRequest -> Option String -> [IO] Result Failure Thumbprint
+bound-key context role request access = do
+  let unproven = ProofNeeded role
+  (nonce, verified) <-? option-to-result unproven (presented context request access)
+  origin <-? map-err (ticket-failure unproven) (consume nonces nonce context.now)
+  _ <-? expect (origin == context.origin) unproven
   let (Thumbprint name) = verified.key
-  origin <-? result-to-option (consume nonces nonce context.now)
-  _ <-? ensure (origin == context.origin)
-  _ <-? result-to-option (issue replays (string-concat-all [name, ":", verified.id]) "seen" context.now)
-  Some verified.key
+  _ <-? map-err (ticket-failure unproven) (issue replays (string-concat-all [name, ":", verified.id]) "seen" context.now)
+  Ok verified.key
 
 -- | Ask for a proof with a new nonce.
 challenge: Context -> Role -> [IO] Option HttpWireResponse

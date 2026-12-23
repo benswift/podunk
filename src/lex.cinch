@@ -1,5 +1,4 @@
 -- Command-line driver for the Lexicon conformance fixtures.
-import check
 import data/json
 import data/list
 import data/option
@@ -9,7 +8,7 @@ import json (field, parse, text-field)
 import lexicon
 import path
 
--- | None is a usage error.
+-- | None is a usage error or a failure of ICU.
 validate: Json -> [IO] Option Bool
 validate input = case field "lexicon" input of
   Some document -> Some (is-some (parse-document document))
@@ -18,11 +17,12 @@ validate input = case field "lexicon" input of
     catalog <-? parse-catalog documents
     key <-? text-field "rkey" input
     record <-? field "data" input
-    Some (is-some (do
-      name <-? text-field "$type" record
-      path <-? repo-path name key
-      good <- record-ok catalog path record
-      ensure good))
+    let target = do
+          name <-? text-field "$type" record
+          repo-path name key
+    case target of
+      Some path -> record-ok catalog path record
+      None -> Some False
 
 main: [IO] Int
 main = case process-args of

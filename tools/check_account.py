@@ -49,6 +49,21 @@ def stream(url: str, account: Path, phase: str) -> None:
     run(["node", "tools/pds/stream.mjs", url, account, phase], check=True, timeout=20)
 
 
+def unreadable_sessions(url: str, account: Path, access: str) -> None:
+    """A client signs out after a 401, so a storage failure must not give one."""
+    post(url, "deleteRecord", "unknown", {}, 401)
+    with closing(sqlite3.connect(account / "repo.sqlite")) as db:
+        db.execute("ALTER TABLE session_v1 RENAME TO kept")
+        db.execute(
+            "CREATE VIEW session_v1 AS SELECT abs(-9223372036854775807 - 1) AS access,"
+            " access_exp, refresh, refresh_exp FROM kept"
+        )
+        post(url, "deleteRecord", access, {}, 500)
+        db.execute("DROP VIEW session_v1")
+        db.execute("ALTER TABLE kept RENAME TO session_v1")
+    post(url, "deleteRecord", access, {}, 400)
+
+
 def check() -> None:
     with TemporaryDirectory() as tmp:
         account = Path(tmp) / "account"
@@ -64,6 +79,7 @@ def check() -> None:
             session = procedure(url, "createSession", "", login, 200)
             access = session["accessJwt"]
             procedure(url, "deactivateAccount", access, {}, 401)
+            unreadable_sessions(url, account, access)
             post(
                 url,
                 "putRecord",

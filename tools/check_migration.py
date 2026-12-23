@@ -36,6 +36,8 @@ def check() -> None:
         expect([*args[:2], "did:web:other.test", *args[3:]], 4)
         expect([*args[:3], meta["unrelated"], *args[4:]], 4)
         expect([*args[:4], meta["cid"], str(archive)], 4)
+        # A malformed CID is a usage error, whatever the archive holds.
+        expect([*args[:4], "bafy", str(archive)], 2)
         damaged = root / "truncated.car"
         damaged.write_bytes(archive.read_bytes()[:-1])
         expect([*args[:-1], str(damaged)], 4)

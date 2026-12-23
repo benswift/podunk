@@ -51,7 +51,7 @@ parse-pushed context key form = do
 named-request: Context -> UrlValues -> [IO] Result Failure (String, Pending)
 named-request context params = do
   uri <-? option-to-result InvalidRequestUri (param params "request_uri")
-  item <-? option-to-result InvalidRequestUri (find-pending context requests uri)
+  item <-? find-issued context (.issuer) InvalidRequestUri requests uri
   Ok (uri, item)
 
 is-same-site: Context -> HttpWireRequest -> Bool
@@ -133,7 +133,7 @@ decide context request form = do
     (True, Unstated) | item.scope == Identity -> approve context uri
     (False, Allow) -> do
       code <-? option-to-result NotApproved (param form "approval")
-      approved <-? map-err (\_ -> NotApproved) (consume approvals code context.now)
+      approved <-? map-err (ticket-failure NotApproved) (consume approvals code context.now)
       _ <-? expect (approved == uri) NotApproved
       approve context uri
     (False, Deny) -> do
@@ -143,7 +143,7 @@ decide context request form = do
 
 -- | Take a request, so that nobody can decide on it again.
 spend: Context -> String -> [IO] Result Failure Pending
-spend context uri = map-err (\_ -> InvalidRequestUri) (consume requests uri context.now)
+spend context uri = map-err (ticket-failure InvalidRequestUri) (consume requests uri context.now)
 
 approve: Context -> String -> [IO] Result Failure HttpWireResponse
 approve context uri = do

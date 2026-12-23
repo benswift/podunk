@@ -50,10 +50,10 @@ exchange context key form = do
 exchange-code: Context -> Thumbprint -> Client -> UrlValues -> [IO] Result Failure HttpWireResponse
 exchange-code context key client form = do
   code <-? option-to-result InvalidGrant (param form "code")
-  item <-? option-to-result InvalidGrant (find-pending context codes code)
+  item <-? find-issued context (.issuer) InvalidGrant codes code
   let bound = item.client == client && item.key == key && param form "redirect_uri" == Some item.redirect
   _ <-? expect (bound && verifier-ok item form) InvalidGrant
-  _ <-? map-err (\_ -> InvalidGrant) (consume codes code context.now)
+  _ <-? map-err (ticket-failure InvalidGrant) (consume codes code context.now)
   mint context client item.scope key
 
 verifier-ok: Pending -> UrlValues -> Bool
@@ -64,9 +64,9 @@ verifier-ok item form = case param form "code_verifier" of
 exchange-refresh: Context -> Thumbprint -> Client -> UrlValues -> [IO] Result Failure HttpWireResponse
 exchange-refresh context key client form = do
   token <-? option-to-result InvalidGrant (param form "refresh_token")
-  grant <-? option-to-result InvalidGrant (find-grant context refreshes token)
+  grant <-? find-issued context (.issuer) InvalidGrant refreshes token
   _ <-? expect (grant.client == client && grant.key == key && grant.sub == context.owner) InvalidGrant
-  _ <-? map-err (\_ -> Unavailable) (consume-pair refreshes token grant context.now)
+  _ <-? map-err (ticket-failure InvalidGrant) (consume-pair refreshes token grant context.now)
   mint context client grant.scope key
 
 -- | Revoke a refresh or access token together with its pair. Unknown tokens
@@ -76,17 +76,17 @@ revoke context key form = do
   client <-? option-to-result InvalidRequest (client-param form)
   token <-? option-to-result InvalidRequest (param form "token")
   _ <-? expect (token /= "") InvalidRequest
-  _ <-? (case peek refreshes token context.now of
+  _ <-? case peek refreshes token context.now of
     Ok grant -> revoke-grant context key client refreshes token grant
-    Err StoreFailed -> Err Unavailable
-    Err Missing -> revoke-access context key client (url-hash token))
+    Err Missing -> revoke-access context key client (url-hash token)
+    Err _ -> Err Unavailable
   Ok (private-reply 200 (object []))
 
 revoke-access: Context -> Thumbprint -> Client -> String -> [IO] Result Failure Unit
 revoke-access context key client name = case peek accesses name context.now of
   Ok grant -> revoke-grant context key client accesses name grant
-  Err StoreFailed -> Err Unavailable
   Err Missing -> Ok ()
+  Err _ -> Err Unavailable
 
 revoke-grant: Context -> Thumbprint -> Client -> Table Grant -> String -> Grant -> [IO] Result Failure Unit
 revoke-grant context key client table name grant =
@@ -101,7 +101,7 @@ granted-scope context request = do
   token <-? case credential request of
     DPoP token | is-unreserved 64 64 token -> Ok token
     _ -> Err InvalidToken
-  grant <-? option-to-result InvalidToken (find-grant context accesses (url-hash token))
-  key <-? option-to-result (ProofNeeded ResourceServer) (bound-key context request (Some token))
+  grant <-? find-issued context (.issuer) InvalidToken accesses (url-hash token)
+  key <-? bound-key context ResourceServer request (Some token)
   _ <-? expect (key == grant.key && grant.sub == context.owner) InvalidToken
   Ok grant.scope

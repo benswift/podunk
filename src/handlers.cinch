@@ -121,8 +121,7 @@ unauthenticated message = problem 401 "AuthenticationRequired" message
 
 view-response: Did -> String -> HttpWireRequest -> [IO] Answer
 view-response owner method request = do
-  live <- is-live (credential request)
-  _ <-? expect live (unauthenticated "Session required")
+  _ <-? live-session request "Session required"
   option-to-result (problem 502 "UpstreamFailure" "AppView unavailable") (view-query owner method (req-raw-query request))
 
 session-response: Parties -> SessionAction -> HttpWireRequest -> [IO] Answer
@@ -143,6 +142,13 @@ session-problem error = case error of
   InvalidToken -> problem 401 "InvalidToken" "Invalid or expired session"
   SessionUnavailable -> internal "Session unavailable"
 
+-- | Let a live session through and answer anything else with this message.
+live-session: HttpWireRequest -> String -> [IO] Result HttpWireResponse Unit
+live-session request message = case check-live (credential request) of
+  Ok _ -> Ok ()
+  Err SessionUnavailable -> Err (session-problem SessionUnavailable)
+  Err _ -> Err (unauthenticated message)
+
 -- | What the caller's credentials allow.
 authority: Server -> Account -> HttpWireRequest -> [IO] Result HttpWireResponse Authority
 authority server account request =
@@ -153,8 +159,8 @@ authority server account request =
       collection <-? granted-collection server.origin account.identity.did request
       Ok (CreateIn collection)
     _ -> do
-      allowed <- (if is-operator presented then True else is-live presented)
-      _ <-? expect allowed (unauthenticated "Expected access token")
+      operator <- is-operator presented
+      _ <-? if operator then Ok () else live-session request "Expected access token"
       Ok FullAccess
 
 outside-grant: HttpWireResponse
@@ -162,9 +168,9 @@ outside-grant = problem 403 "insufficient_scope" "Only post creation is allowed"
 
 upload-response: Authority -> HttpWireRequest -> [IO] Answer
 upload-response allowed request = do
-  _ <-? (case allowed of
+  _ <-? case allowed of
     FullAccess -> Ok ()
-    CreateIn _ -> Err outside-grant)
+    CreateIn _ -> Err outside-grant
   mime <-? option-to-result (invalid "Expected media type") (req-header request "Content-Type")
   blob <-? map-err upload-problem (upload mime (req-body request))
   Ok (reply 200 (object [("blob", to-json (blob-value blob))]))
@@ -198,9 +204,9 @@ change-status identity wanted request = do
         Active -> bytes-len body == 0
         Deactivated -> json-input request && valid-advice body
   _ <-? expect valid (invalid "Invalid account request")
-  _ <-? (case wanted of
+  _ <-? case wanted of
     Active -> map-result (\_ -> ()) (stored identity)
-    Deactivated -> Ok ())
+    Deactivated -> Ok ()
   changed <- set-status wanted
   _ <-? expect changed (internal "Account transition failed")
   Ok empty

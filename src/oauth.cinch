@@ -68,7 +68,7 @@ handle-endpoint context endpoint request = case (req-method request, endpoint) o
 signed-form: Context -> HttpWireRequest -> [IO] Result Failure (Thumbprint, UrlValues)
 signed-form context request = do
   form <-? option-to-result InvalidRequest (parse-form request)
-  key <-? option-to-result (ProofNeeded AuthorizationServer) (bound-key context request None)
+  key <-? bound-key context AuthorizationServer request None
   Ok (key, form)
 
 -- | The collection that a request's access token may create records in.

@@ -427,6 +427,17 @@ def writes(expected: tuple[str, str]) -> None:
                     post(url, "putRecord", token, create | stale, 400)["error"]
                     == "InvalidSwap"
                 )
+            # The Lexicons allow null for swapRecord in putRecord alone.
+            for method, bad in [
+                ("putRecord", {"swapCommit": None}),
+                ("putRecord", {"swapCommit": "bafy"}),
+                ("putRecord", {"swapRecord": 1}),
+                ("deleteRecord", {"swapRecord": None}),
+            ]:
+                assert (
+                    post(url, method, token, create | bad, 400)["error"]
+                    == "InvalidRequest"
+                )
             updated = post(
                 url,
                 "putRecord",

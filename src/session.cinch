@@ -21,7 +21,7 @@ import jwt
 import syntax
 
 export Parties (..), SessionAction (..), SessionError (..)
-export session-request, is-live
+export session-request, check-live
 
 -- | The server that issues a token and the account it is for.
 data Parties = { service: Did, owner: Did }
@@ -99,12 +99,12 @@ presented-digest presented = case presented of
   DPoP _ -> Err InvalidToken
   Anonymous -> Err InvalidToken
 
--- | Whether this is the access token of a live session.
-is-live: Credential -> [IO] Bool
-is-live presented = is-ok (do
+-- | Check that this is the access token of a live session.
+check-live: Credential -> [IO] Result SessionError Unit
+check-live presented = do
   token <-? presented-digest presented
   now <-? option-to-result SessionUnavailable now-seconds
-  run (FindAccess token) now)
+  run (FindAccess token) now
 
 profile: Did -> Handle -> List (String, Json)
 profile owner name = [("did", JStr (render-did owner)), ("handle", JStr (render-handle name))]

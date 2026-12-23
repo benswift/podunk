@@ -15,7 +15,10 @@ export Table (..), TicketError (..), issue, peek, consume, consume-pair
 data Table a = { prefix: String, lifetime: Nat }
 
 data TicketError
+  -- | No unexpired ticket has this name.
   | Missing
+  -- | The name is taken, the table is full or the account is inactive.
+  | NotStored
   | StoreFailed
 
 data Operation
@@ -52,8 +55,9 @@ run operation table name buffer now = do
 -- | Store a value under a new name.
 issue: forall a. (ToJSON a) => Table a -> String -> a -> Nat -> [IO] Result TicketError Unit
 issue table name value now = case run Insert table name (string-to-bytes (encode-string value)) now of
-  Some 1 -> Ok ()
-  _ -> Err StoreFailed
+  Some 0 -> Err NotStored
+  Some _ -> Ok ()
+  None -> Err StoreFailed
 
 read-with: forall a. (FromJSON a) => Operation -> Table a -> String -> Nat -> [IO] Result TicketError a
 read-with operation table name now = do
@@ -75,6 +79,6 @@ consume table name now = read-with Take table name now
 -- | Delete a ticket and the other one that holds the same value.
 consume-pair: forall a. (ToJSON a) => Table a -> String -> a -> Nat -> [IO] Result TicketError Unit
 consume-pair table name value now = case run TakePair table name (string-to-bytes (encode-string value)) now of
-  Some 1 -> Ok ()
-  Some 2 -> Ok ()
-  _ -> Err StoreFailed
+  Some 0 -> Err Missing
+  Some _ -> Ok ()
+  None -> Err StoreFailed

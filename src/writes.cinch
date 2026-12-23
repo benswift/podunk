@@ -26,19 +26,13 @@ import repository as repo
 import storage
 import syntax
 
-export Authority (..), WriteError (..), write-records
+export Authority (..), write-records
 
 -- | What a caller may do.
 data Authority
   | FullAccess
   -- | Create records in one collection, with the Lexicon checks left on.
   | CreateIn Nsid
-
-data WriteError
-  | InvalidWrite
-  | OutsideGrant
-  | SwapConflict
-  | WriteUnavailable
 
 max-request-bytes: Nat
 max-request-bytes = 65536
@@ -59,7 +53,7 @@ permits authority request = case (authority, request.changes) of
 
 -- | Whether the repository is still as the client expects.
 unchanged: Request -> VerifiedRepo -> Bool
-unchanged request source = holds request.commit (Some (repo/head-cid source)) && (case request.changes of
+unchanged request source = maybe True (_ == repo/head-cid source) request.commit && (case request.changes of
   One write expected -> holds expected ((.cid) <$> repo/lookup-record (write-path write) source)
   Many _ -> True)
 
@@ -111,7 +105,6 @@ write-records catalog identity head authority procedure body = do
   _ <-? expect (request.actor == identity.did) InvalidWrite
   _ <-? expect (unchanged request head.repo) SwapConflict
   _ <-? expect (rev > repo/rev head.repo) WriteUnavailable
-  records <-? option-to-result InvalidWrite
-    (apply-writes catalog request.validation (repo/contents head.repo) (writes request.changes))
+  records <-? apply-writes catalog request.validation (repo/contents head.repo) (writes request.changes)
   next <-? persist identity head rev records
   Ok (response request.changes next)
