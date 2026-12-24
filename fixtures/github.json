@@ -1,0 +1,100 @@
+{
+  "merged": {
+    "total_count": 6,
+    "incomplete_results": false,
+    "items": [
+      {
+        "number": 67,
+        "title": "prim-verify: upgrade CDCL+LRAT with LBD/EMA/reduce_db and [Mut r] CSR Stage 3 parity",
+        "html_url": "https://github.com/iand675/cinch/pull/67",
+        "state": "closed",
+        "created_at": "2026-12-19T12:04:23Z",
+        "closed_at": "2026-12-23T21:55:51Z",
+        "pull_request": {
+          "merged_at": "2026-12-23T21:55:51Z"
+        }
+      },
+      {
+        "number": 334,
+        "title": "Drive Cinch CI with Buck2 and add NixOS hosting for Discourse",
+        "html_url": "https://github.com/iand675/cinch/pull/334",
+        "state": "closed",
+        "created_at": "2026-12-21T12:54:12Z",
+        "closed_at": "2026-12-23T21:55:51Z",
+        "pull_request": {
+          "merged_at": "2026-12-23T21:55:51Z"
+        }
+      },
+      {
+        "number": 343,
+        "title": "fix(stage4): reject unresolved targets before executable emission",
+        "html_url": "https://github.com/iand675/cinch/pull/343",
+        "state": "closed",
+        "created_at": "2026-12-22T04:52:27Z",
+        "closed_at": "2026-12-23T21:55:51Z",
+        "pull_request": {
+          "merged_at": "2026-12-23T21:55:51Z"
+        }
+      },
+      {
+        "number": 344,
+        "title": "fix(stage4): load transitive stdlib imports for standalone programs",
+        "html_url": "https://github.com/iand675/cinch/pull/344",
+        "state": "closed",
+        "created_at": "2026-12-22T04:52:30Z",
+        "closed_at": "2026-12-23T21:55:51Z",
+        "pull_request": {
+          "merged_at": "2026-12-23T21:55:51Z"
+        }
+      },
+      {
+        "number": 345,
+        "title": "fix(stage4): lower Bytes literals to mutable buffers instead of lists",
+        "html_url": "https://github.com/iand675/cinch/pull/345",
+        "state": "closed",
+        "created_at": "2026-12-22T04:52:32Z",
+        "closed_at": "2026-12-23T21:55:51Z",
+        "pull_request": {
+          "merged_at": "2026-12-23T21:55:51Z"
+        }
+      },
+      {
+        "number": 356,
+        "title": "Stage 4: integrate standalone imports and byte buffers with current lexer and check layout conflicts",
+        "html_url": "https://github.com/iand675/cinch/pull/356",
+        "state": "closed",
+        "created_at": "2026-12-23T20:27:14Z",
+        "closed_at": "2026-12-23T21:55:51Z",
+        "pull_request": {
+          "merged_at": "2026-12-23T21:55:51Z"
+        }
+      }
+    ]
+  },
+  "releases": [
+    {
+      "tag_name": "nightly-20261224-7a2ca7d54f6e-51543038534",
+      "name": "Cinch nightly 2026-12-24 (7a2ca7d5)",
+      "draft": false,
+      "prerelease": true,
+      "published_at": "2026-12-24T09:23:35Z",
+      "html_url": "https://github.com/iand675/cinch/releases/tag/nightly-20261224-7a2ca7d54f6e-51543038534"
+    },
+    {
+      "tag_name": "nightly-20261222-e5cec2255531-51054249989",
+      "name": "Cinch nightly 2026-12-22 (e5cec225)",
+      "draft": false,
+      "prerelease": true,
+      "published_at": "2026-12-22T12:31:29Z",
+      "html_url": "https://github.com/iand675/cinch/releases/tag/nightly-20261222-e5cec2255531-51054249989"
+    },
+    {
+      "tag_name": "nightly-20261221-65ea4eeaa34b-50750516552",
+      "name": "Cinch nightly 2026-12-21 (65ea4eea)",
+      "draft": false,
+      "prerelease": true,
+      "published_at": "2026-12-21T08:09:54Z",
+      "html_url": "https://github.com/iand675/cinch/releases/tag/nightly-20261221-65ea4eeaa34b-50750516552"
+    }
+  ]
+}

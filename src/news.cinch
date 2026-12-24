@@ -1,0 +1,152 @@
+-- What the bot says about Cinch. Titles come from strangers, so a post carries
+-- no facets, and nothing in a title can become a mention or a link.
+import algebra/semigroup ((<>))
+import category/functor ((<$>))
+import category/traversable (traverse)
+import check
+import data/list (concat)
+import data/nat as nat
+import data/option as option
+import data/string as string
+import data/time/date (Date)
+import data/time/date as date
+import data/time/date-time (date-part)
+import data/time/duration (from-seconds)
+import data/time/offset (timestamp-to-datetime, utc)
+import data/time/timestamp (Timestamp, saturating-sub)
+import identifiers
+import raw-json (boolean, integer, items, member, object, strings, text-field)
+import text/time/iso (date-to-string, timestamp-from-string, timestamp-to-string-precision)
+import text/time/strtime (date-strftime)
+import text/uri as uri
+
+export Post (..), due
+export Merged, merged-on, parse-merged, digest
+export Release, releases, parse-releases, released-on, announcement
+
+-- | A post and its record key. The key comes from the news, so a second attempt
+-- at the same post finds the first.
+data Post = { key: Tid, record: Json }
+
+project: String
+project = "iand675/cinch"
+
+-- | The day of an instant, in UTC.
+day-of: Timestamp -> Date
+day-of instant = date-part (timestamp-to-datetime utc instant)
+
+-- | The day whose news is due, which is the last one that ended an hour ago or
+-- more. GitHub's search can be a little behind.
+due: (now: Timestamp) -> Option Date
+due now = date/yesterday (day-of (saturating-sub now (from-seconds 3600)))
+
+-- | The most characters in a post. The limit is in graphemes, and each of those
+-- has at least one character.
+max-characters: Nat
+max-characters = 300
+
+-- | A post whose link card leads to a page on GitHub.
+linking: (now: Timestamp) -> (message: String) -> (title: String) -> (page: String) -> Json
+linking now message title page = object [
+  ("$type", JStr "app.bsky.feed.post"),
+  ("text", JStr message),
+  ("langs", strings ["en"]),
+  ("createdAt", JStr (timestamp-to-string-precision 3 now)),
+  ("embed", object [
+    ("$type", JStr "app.bsky.embed.external"),
+    ("external", object [
+      ("uri", JStr page),
+      ("title", JStr title),
+      ("description", JStr (project <> " on GitHub"))])])]
+
+-- | The pull requests merged on one day. GitHub lists at most a hundred titles.
+data Merged = { count: Nat, titles: List String }
+
+-- | A search for the pull requests merged on a day.
+query: Date -> String
+query day = "is:pr is:merged merged:" <> date-to-string day
+
+-- | Where GitHub's API gives the pull requests merged on a day, oldest first.
+merged-on: Date -> String
+merged-on day =
+  let search = uri/encode (string/concat-all ["repo:", project, " ", query day])
+  in string/concat-all ["/search/issues?q=", search, "&sort=created&order=asc&per_page=100"]
+
+parse-merged: Json -> Option Merged
+parse-merged json = do
+  -- GitHub gives part of the answer when a search takes too long.
+  incomplete <-? member "incomplete_results" boolean json
+  _ <-? ensure (not incomplete)
+  total <-? member "total_count" integer json
+  count <-? if 0 <= total then Some (nat/from-int total) else None
+  listed <-? member "items" items json
+  titles <-? traverse (text-field "title") listed
+  _ <-? ensure (length-nat titles <= count)
+  Some (Merged { count, titles })
+
+day-text: String -> Date -> String
+day-text format day = option/from (date-to-string day) (to-option (date-strftime format day))
+
+headline: Date -> Nat -> String
+headline day count =
+  let subject = if count == 1 then "1 pull request was" else nat-to-string count <> " pull requests were"
+  in string/concat-all [subject, " merged into Cinch on ", day-text "%-d %B" day, "."]
+
+-- | The number of pull requests, the titles that fit and how many are left out.
+digest-text: Date -> Merged -> String
+digest-text day merged =
+  let
+    text-with shown = string/join (headline day merged.count : (case shown of
+      [] -> []
+      _ -> concat [[""], map ("• " <> _) shown, left-out (nat/saturating-sub merged.count (length-nat shown))])) "\n"
+    add shown title =
+      let longer = append shown [title]
+      in if string/length (text-with longer) <= max-characters then longer else shown
+  in text-with (foldl add [] merged.titles)
+
+left-out: Nat -> List String
+left-out count = if count == 0 then [] else [string/concat-all ["and ", nat-to-string count, " more"]]
+
+-- | The post about a day's pull requests, unless there were none.
+digest: Date -> (now: Timestamp) -> Merged -> Option Post
+digest day now merged = do
+  _ <-? ensure (merged.count > 0)
+  start <-? to-option (timestamp-from-string (date-to-string day <> "T00:00:00Z"))
+  key <-? tid-at start 0
+  let page = string/concat-all ["https://github.com/", project, "/pulls?q=", uri/encode (query day)]
+  Some (Post { key, record = linking now (digest-text day merged) ("Pull requests merged on " <> day-text "%-d %B %Y" day) page })
+
+-- | A release that isn't a pre-release.
+data Release = { name: String, page: String, published: Timestamp }
+
+-- | Where GitHub's API gives the newest releases.
+releases: String
+releases = string/concat-all ["/repos/", project, "/releases?per_page=30"]
+
+parse-releases: Json -> Option (List Release)
+parse-releases json = do
+  listed <-? items json
+  cat-options <$> traverse parse-release listed
+
+-- | The inner `None` is a pre-release.
+parse-release: Json -> Option (Option Release)
+parse-release json = do
+  early <-? member "prerelease" boolean json
+  tag <-? text-field "tag_name" json
+  page <-? text-field "html_url" json
+  time <-? text-field "published_at" json
+  published <-? to-option (timestamp-from-string time)
+  -- The title is null if nobody wrote one.
+  let name = option/from tag (text-field "name" json)
+  Some (if early then None else Some (Release { name = if name == "" then tag else name, page, published }))
+
+released-on: Date -> Release -> Bool
+released-on day release = day-of release.published == day
+
+-- | The post about a release.
+announcement: (now: Timestamp) -> Release -> Option Post
+announcement now release = do
+  -- The clock identifier keeps this key apart from a digest's.
+  key <-? tid-at release.published 1
+  let message = pack (take max-characters (unpack ("New Cinch release: " <> release.name)))
+  Some (Post { key, record = linking now message release.name release.page })

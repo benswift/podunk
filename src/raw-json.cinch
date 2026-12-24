@@ -8,7 +8,7 @@ import text/parse (Failed, Parsed)
 
 export object, array, strings
 export parse, text, integer, boolean, items, texts, members, members-with
-export field, text-field, optional
+export field, member, text-field, optional
 export from-text
 
 -- | Build an object from its members, in the order given.
@@ -73,10 +73,14 @@ field key json = case json of
   JObj name value rest -> if name == key then Some value else field key rest
   _ -> None
 
-text-field: String -> Json -> Option String
-text-field key json = do
+-- | A member that must be there, read with a parser.
+member: forall a. String -> (Json -> Option a) -> Json -> Option a
+member key read json = do
   value <-? field key json
-  text value
+  read value
+
+text-field: String -> Json -> Option String
+text-field key json = member key text json
 
 -- | A member that may be absent. The outer `None` means that it is present
 -- and the parser rejects it.

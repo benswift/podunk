@@ -10,6 +10,7 @@ import offline/encodings as encodings
 import offline/exports as exports
 import offline/histories as histories
 import offline/identities as identities
+import offline/news as news
 import offline/proofs as proofs
 import offline/properties as properties
 import offline/repositories as repositories
@@ -26,8 +27,9 @@ all-cases = do
   proofs <- proofs/cases
   histories <- histories/cases
   identities <- identities/cases
+  news <- news/cases
   writes <- properties/write-cases
-  concat [spellings, identities, exports, encodings, trees, repositories, proofs, histories, properties/cases, writes]
+  concat [spellings, identities, news, exports, encodings, trees, repositories, proofs, histories, properties/cases, writes]
 
 main: [IO] Int
 main = case process/args of

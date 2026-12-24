@@ -78,6 +78,7 @@ data Nsid
 data AtIdentifier
   | ByDid Did
   | ByHandle Handle
+  deriving (Eq)
 
 -- | Handles are domain names, so case does not matter.
 instance Eq_Handle: Eq Handle

@@ -1,0 +1,114 @@
+-- Which posts the bot reposts: those that tag its account and that the curator
+-- likes. Each repost has the record key of the like it follows. Only `reposts`
+-- makes one, and it takes the posts that `posts-tagging` found.
+import algebra/semigroup ((<>))
+import category/functor ((<$>))
+import check
+import content
+import data/option as option
+import data/string as string
+import data/time/timestamp (Timestamp)
+import identifiers
+import raw-json (field, items, member, object, text-field)
+import repo-path
+import text/time/iso (timestamp-to-string-precision)
+import text/uri as uri
+
+export Like, parse-likes, parse-reposts, Changes (..), changes
+export views-of, posts-tagging, reposts, like-key
+
+-- | One version of a post.
+data Subject = { uri: AtUri, cid: Cid } deriving (Eq)
+
+data Like = { key: Tid, subject: Subject }
+
+like-key: Like -> Tid
+like-key like = like.key
+
+parse-subject: Json -> Option Subject
+parse-subject json = do
+  uri <-? member-uri json
+  spelling <-? text-field "cid" json
+  cid <-? parse-cid spelling
+  Some (Subject { uri, cid })
+
+member-uri: Json -> Option AtUri
+member-uri json = do
+  spelling <-? text-field "uri" json
+  parse-uri spelling
+
+-- | The key of a record in the answer to `listRecords`.
+record-key: Json -> Option Tid
+record-key json = do
+  uri <-? member-uri json
+  case uri of
+    RecordUri _ path -> parse-tid (render-key path.key)
+    _ -> None
+
+-- | The likes in the answer to `listRecords`, newest first.
+parse-likes: Json -> Option (List Like)
+parse-likes json = filter-map parse-like <$> member "records" items json
+
+-- | Leaves out a like that isn't of this shape, such as one with an odd key.
+parse-like: Json -> Option Like
+parse-like json = do
+  key <-? record-key json
+  value <-? field "value" json
+  subject <-? member "subject" parse-subject value
+  Some (Like { key, subject })
+
+-- | The keys of the reposts in the answer to `listRecords`.
+parse-reposts: Json -> Option (List Tid)
+parse-reposts json = filter-map record-key <$> member "records" items json
+
+-- | What would make the reposts match the likes. `unknown` holds likes that
+-- have no repost, perhaps because their posts don't tag the account.
+data Changes = { unknown: List Like, withdrawn: List Tid }
+
+-- | Compare a page of likes with the reposts. A repost from before the page
+-- stays, so an empty page removes nothing.
+changes: List Like -> (reposts: List Tid) -> Changes
+changes likes reposts =
+  let
+    keys = map (.key) likes
+    on-page key = any (_ <= key) keys
+  in Changes {
+    unknown = filter (\like -> not-elem like.key reposts) likes,
+    withdrawn = filter (\key -> on-page key && not-elem key keys) reposts }
+
+-- | Where an AppView gives the posts behind the first 25 of these likes. It
+-- doesn't take more at a time.
+views-of: List Like -> String
+views-of likes =
+  "/xrpc/app.bsky.feed.getPosts?" <> string/join (map (\like -> "uris=" <> uri/encode (render-uri like.subject.uri)) (take 25 likes)) "&"
+
+-- | The posts in the answer to `getPosts` that tag an account.
+posts-tagging: (account: Did) -> Json -> Option (List Subject)
+posts-tagging account json = do
+  posts <-? member "posts" items json
+  Some (filter-map (\post -> do
+    _ <-? ensure (tags account post)
+    parse-subject post) posts)
+
+tags: Did -> Json -> Bool
+tags account post = is-some (do
+  record <-? field "record" post
+  facets <-? member "facets" items record
+  let features = concat-map (\facet -> option/from [] (member "features" items facet)) facets
+  find (mentions account) features)
+
+mentions: Did -> Json -> Bool
+mentions account feature =
+  text-field "$type" feature == Some "app.bsky.richtext.facet#mention" && text-field "did" feature == Some (render-did account)
+
+-- | A record key and a repost for each like of a tagged post. A post that
+-- changed after the like has another CID and doesn't count.
+reposts: (now: Timestamp) -> (tagged: List Subject) -> List Like -> List (Tid, Json)
+reposts now tagged likes = map (\like -> (like.key, repost now like)) (filter (\like -> elem like.subject tagged) likes)
+
+-- | The repost that follows a like.
+repost: (now: Timestamp) -> Like -> Json
+repost now like = object [
+  ("$type", JStr "app.bsky.feed.repost"),
+  ("subject", object [("uri", JStr (render-uri like.subject.uri)), ("cid", JStr (render-cid like.subject.cid))]),
+  ("createdAt", JStr (timestamp-to-string-precision 3 now))]

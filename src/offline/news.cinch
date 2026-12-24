@@ -1,0 +1,274 @@
+-- What the bot posts and reposts. fixtures/github.json holds GitHub's answers
+-- about 23 December 2026, without people's names or the text of their work.
+import algebra/semigroup ((<>))
+import catalog
+import category/functor ((<$>))
+import category/traversable (traverse)
+import data/option as option
+import data/string as string
+import data/time/date (Date)
+import data/time/timestamp (Timestamp)
+import effect/test (Check, assert)
+import effect/test as test
+import identifiers
+import lexicon (Catalog, parse-catalog, record-ok)
+import news
+import offline/inputs
+import raw-json (array, field, object, parse, text-field)
+import repo-path
+import showcase
+import text/scan (string-contains, string-split-on, string-starts-with)
+import text/time/iso (date-from-string, timestamp-from-string)
+
+export cases
+
+on: String -> Option Date
+on text = to-option (date-from-string text)
+
+at-time: String -> Option Timestamp
+at-time text = to-option (timestamp-from-string text)
+
+-- | A search result with these titles.
+found: Int -> List String -> Json
+found count titles = object [
+  ("total_count", JNum count),
+  ("incomplete_results", JBool False),
+  ("items", array (map (\title -> object [("title", JStr title)]) titles))]
+
+-- | The digest of 23 December 2026, if a search had this result.
+digest-of: Json -> Option Post
+digest-of json = do
+  day <-? on "2026-12-23"
+  now <-? at-time "2026-12-24T01:05:00Z"
+  merged <-? parse-merged json
+  digest day now merged
+
+text-of: Option Post -> Option String
+text-of post = do
+  made <-? post
+  text-field "text" made.record
+
+card-of: Option Post -> String -> Option String
+card-of post name = do
+  made <-? post
+  embed <-? field "embed" made.record
+  external <-? field "external" embed
+  text-field name external
+
+times: Nat -> String -> String
+times count text = string/repeat count text
+
+-- | A post must have this text and pass the Lexicon's own checks.
+says: Catalog -> Json -> String -> [IO] Check
+says catalog json expected = do
+  let post = digest-of json
+  valid <- (do
+    made <-? post
+    path <-? repo-path "app.bsky.feed.post" (render-tid made.key)
+    record-ok catalog path made.record)
+  assert expected (text-of post == Some expected && valid == Some True)
+
+digest-checks: Catalog -> Json -> [IO] List Check
+digest-checks catalog saved = do
+  real <- says catalog saved real-digest
+  one <- says catalog (found 1 ["Fix a typo"]) "1 pull request was merged into Cinch on 23 December.\n\n• Fix a typo"
+  -- A long title gives way to a shorter one after it.
+  long <- says catalog (found 2 [times 256 "x", "Fix a typo"])
+    "2 pull requests were merged into Cinch on 23 December.\n\n• Fix a typo\nand 1 more"
+  longest <- says catalog (found 1 [times 256 "x"]) "1 pull request was merged into Cinch on 23 December."
+  -- One grapheme of seven characters, and 25 bytes.
+  let family = "👨‍👩‍👧‍👦"
+  emoji <- says catalog (found 1 [times 30 family])
+    ("1 pull request was merged into Cinch on 23 December.\n\n• " <> times 30 family)
+  many <- says catalog (found 500 (map (\_ -> "Tidy") (iterate 100 (_ + 1) 0)))
+    (string/concat-all ["500 pull requests were merged into Cinch on 23 December.\n", times 32 "\n• Tidy", "\nand 468 more"])
+  [real, one, long, longest, emoji, many]
+
+real-digest: String
+real-digest = string/join [
+  "6 pull requests were merged into Cinch on 23 December.",
+  "",
+  "• prim-verify: upgrade CDCL+LRAT with LBD/EMA/reduce_db and [Mut r] CSR Stage 3 parity",
+  "• Drive Cinch CI with Buck2 and add NixOS hosting for Discourse",
+  "• fix(stage4): reject unresolved targets before executable emission",
+  "and 3 more"] "\n"
+
+hostile: String
+hostile = "@everyone.test see https://evil.test #news <b>x</b> \"quoted\""
+
+hostile-checks: List Check
+hostile-checks =
+  let post = digest-of (found 1 [hostile])
+  in [
+    assert "the title is in the text" (option/from False (string-contains hostile <$> text-of post)),
+    assert "nothing in the text is a link" (is-none (option/from None (field "facets" <$> ((.record) <$> post)))),
+    assert "the card leads to GitHub" (option/from False (string-starts-with "https://github.com/iand675/cinch/pulls?q=" <$> card-of post "uri"))]
+
+-- | A release on GitHub.
+release: String -> String -> Json -> Bool -> Json
+release time tag name early = object [
+  ("tag_name", JStr tag), ("name", name), ("prerelease", JBool early), ("published_at", JStr time),
+  ("html_url", JStr ("https://github.com/iand675/cinch/releases/tag/" <> tag))]
+
+-- | The texts of the posts about a day's releases.
+announced: String -> Json -> Option (List String)
+announced day json = do
+  wanted <-? on day
+  now <-? at-time "2026-12-24T01:05:00Z"
+  listed <-? parse-releases json
+  Some (filter-map (\one -> text-of (announcement now one)) (filter (released-on wanted) listed))
+
+release-checks: Json -> List Check
+release-checks nightlies =
+  let listed = array [
+        release "2026-12-24T00:00:00Z" "v0.3.0" (JStr "Cinch 0.3.0") False,
+        release "2026-12-23T23:59:59Z" "v0.2.0" JNull False,
+        release "2026-12-23T12:00:00Z" "v0.2.0-rc1" (JStr "Cinch 0.2.0 rc1") True,
+        release "2026-12-23T00:00:00Z" "v0.1.0" (JStr "") False]
+  in [
+    assert "no nightly is announced" (announced "2026-12-24" nightlies == Some []),
+    assert "a day has the releases of its own hours" (announced "2026-12-23" listed == Some ["New Cinch release: v0.2.0", "New Cinch release: v0.1.0"]),
+    assert "the next day begins at midnight" (announced "2026-12-24" listed == Some ["New Cinch release: Cinch 0.3.0"]),
+    assert "a long name is cut" ((map string/length <$> announced "2026-12-23" (array [release "2026-12-23T12:00:00Z" "v1" (JStr (times 400 "x")) False])) == Some [300])]
+
+key-of: Option Post -> Option String
+key-of post = (\made -> render-tid made.key) <$> post
+
+key-checks: List Check
+key-checks =
+  let released = do
+        now <-? at-time "2026-12-24T01:05:00Z"
+        listed <-? parse-releases (array [release "2026-12-23T00:00:00Z" "v1" JNull False])
+        first <-? head listed
+        announcement now first
+  in [
+    assert "a digest" (key-of (digest-of (found 1 ["Fix a typo"])) == Some "3n5cb4u5k2222"),
+    assert "another digest of the day" (key-of (digest-of (found 2 ["Fix a typo"])) == Some "3n5cb4u5k2222"),
+    assert "a release at midnight" (key-of released == Some "3n5cb4u5k2223")]
+
+account: String
+account = "did:plc:podunktestaccountaaaaaaa"
+
+-- | Two CIDs, for two versions of a post.
+first-cid: String
+first-cid = "bafyreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy"
+
+second-cid: String
+second-cid = "bafyreiclp443lavogvhj3d2ob2cxbfuscni2k5jk7bebjzg7khl3esabwq"
+
+post-uri: String -> String
+post-uri key = "at://did:plc:maker/app.bsky.feed.post/" <> key
+
+-- | A like in the answer to `listRecords`, of version `cid` of a post.
+liked: (key: String) -> (post: String) -> (cid: String) -> Json
+liked key post cid = object [
+  ("uri", JStr ("at://did:plc:curator/app.bsky.feed.like/" <> key)),
+  ("cid", JStr first-cid),
+  ("value", object [
+    ("$type", JStr "app.bsky.feed.like"),
+    ("subject", object [("uri", JStr (post-uri post)), ("cid", JStr cid)]),
+    ("createdAt", JStr "2026-12-23T00:00:00Z")])]
+
+likes-in: List Json -> Option (List Like)
+likes-in records = parse-likes (object [("records", array records)])
+
+-- | The keys of new likes and of withdrawn reposts.
+compared: List Json -> List String -> Option (List String, List String)
+compared records reposts = do
+  likes <-? likes-in records
+  keys <-? traverse parse-tid reposts
+  let found = changes likes keys
+  Some (map (\like -> render-tid (like-key like)) found.unknown, map render-tid found.withdrawn)
+
+change-checks: List Check
+change-checks =
+  let
+    page = [liked "3n5cb4u5k4444" "a" first-cid, liked "3n5cb4u5k3333" "b" first-cid]
+  in [
+    assert "new likes" (compared page [] == Some (["3n5cb4u5k4444", "3n5cb4u5k3333"], [])),
+    assert "one repost already there" (compared page ["3n5cb4u5k3333"] == Some (["3n5cb4u5k4444"], [])),
+    assert "a like that was taken back" (compared page ["3n5cb4u5k3344", "3n5cb4u5k3333", "3n5cb4u5k4444"] == Some ([], ["3n5cb4u5k3344"])),
+    assert "a repost from before the page" (compared page ["3n5cb4u5k2222", "3n5cb4u5k3333", "3n5cb4u5k4444"] == Some ([], [])),
+    assert "an empty page" (compared [] ["3n5cb4u5k3333"] == Some ([], [])),
+    assert "a like with an odd key" (compared [liked "self" "a" first-cid] [] == Some ([], [])),
+    assert "an answer without records" (is-none (parse-likes (object [("error", JStr "InvalidRequest")])))]
+
+-- | A post in the answer to `getPosts`, with one facet.
+viewed: (key: String) -> (cid: String) -> List (String, Json) -> Json
+viewed key cid feature = object [
+  ("uri", JStr (post-uri key)), ("cid", JStr cid),
+  ("record", object [
+    ("$type", JStr "app.bsky.feed.post"), ("text", JStr "@podunk.test look"),
+    ("facets", array [object [
+      ("index", object [("byteStart", JNum 0), ("byteEnd", JNum 12)]), ("features", array [object feature])]])])]
+
+mention: String -> List (String, Json)
+mention did = [("$type", JStr "app.bsky.richtext.facet#mention"), ("did", JStr did)]
+
+-- | The posts, out of these, that one like of post "a" would repost.
+chosen: List Json -> Option Nat
+chosen posts = do
+  did <-? parse-did account
+  likes <-? likes-in [liked "3n5cb4u5k3333" "a" first-cid]
+  tagged <-? posts-tagging did (object [("posts", array posts)])
+  now <-? at-time "2026-12-24T01:05:00Z"
+  Some (length-nat (reposts now tagged likes))
+
+-- | How many posts one query asks for, when this many likes have no repost.
+queried: Nat -> Option Nat
+queried count = do
+  likes <-? likes-in (map (\n -> liked "3n5cb4u5k3333" ("post" <> nat-to-string n) first-cid) (iterate count (_ + 1) 0))
+  Some (length-nat (string-split-on "&" (views-of likes)))
+
+tag-checks: List Check
+tag-checks = [
+  assert "a post that tags the account" (chosen [viewed "a" first-cid (mention account)] == Some 1),
+  assert "a post that tags someone else" (chosen [viewed "a" first-cid (mention "did:plc:curator")] == Some 0),
+  assert "a link to the account" (chosen [viewed "a" first-cid [
+    ("$type", JStr "app.bsky.richtext.facet#link"), ("uri", JStr ("https://bsky.app/profile/" <> account)), ("did", JStr account)]] == Some 0),
+  assert "a post without facets" (chosen [object [
+    ("uri", JStr (post-uri "a")), ("cid", JStr first-cid), ("record", object [("text", JStr ("@podunk.test " <> account))])]] == Some 0),
+  assert "a post that changed after the like" (chosen [viewed "a" second-cid (mention account)] == Some 0),
+  assert "a post that nobody liked" (chosen [viewed "b" first-cid (mention account)] == Some 0),
+  assert "a post that is gone" (chosen [] == Some 0),
+  assert "the AppView takes 25 posts" (queried 30 == Some 25)]
+
+-- | The day whose news is due at a time.
+due-at: String -> Option Date
+due-at text = do
+  now <-? at-time text
+  due now
+
+due-checks: List Check
+due-checks = [
+  assert "GitHub's search has an hour" (due-at "2026-12-24T00:59:59Z" == on "2026-12-22"),
+  assert "then the day before is due" (due-at "2026-12-24T01:00:00Z" == on "2026-12-23"),
+  assert "until the next day ends" (due-at "2026-12-24T23:59:59Z" == on "2026-12-23")]
+
+cases: [IO] List test/Case
+cases = do
+  saved <- load "fixtures/github.json"
+  known <- (do
+    schemas <-? parse (string/to-bytes catalog/text)
+    parse-catalog schemas)
+  case (do
+    answers <-? saved
+    merged <-? field "merged" answers
+    releases <-? field "releases" answers
+    schemas <-? known
+    Some (merged, releases, schemas)) of
+      None -> [broken "news"]
+      Some (merged, releases, schemas) -> do
+        digests <- digest-checks schemas merged
+        [test/Case "the day that is due" (\_ -> due-checks),
+          test/Case "digests" (\_ -> digests),
+          test/Case "a hostile title" (\_ -> hostile-checks),
+          test/Case "releases" (\_ -> release-checks releases),
+          test/Case "record keys" (\_ -> key-checks),
+          test/Case "likes and reposts" (\_ -> change-checks),
+          test/Case "which likes count" (\_ -> tag-checks),
+          test/Case "days without a digest" (\_ -> [
+            assert "nothing was merged" (is-none (digest-of (found 0 []))),
+            assert "GitHub gave part of an answer" (is-none (digest-of (object [
+              ("total_count", JNum 1), ("incomplete_results", JBool True), ("items", array [object [("title", JStr "Fix a typo")]])]))),
+            assert "GitHub gave an error" (is-none (digest-of (object [("message", JStr "API rate limit exceeded")])))])]
