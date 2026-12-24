@@ -30,10 +30,10 @@ address lease = case lease of
   Lease key -> copyOut key
 
 -- The shim writes a 33-byte compressed point, then a 64-byte signature.
-sign: Curve -> I64 -> Bytes -> [IO] Option Signed
-sign curve key message = do
+sign: Curve -> Ref Lease -> Bytes -> [IO] Option Signed
+sign curve lease message = do
   let output = bytes-new 97
-  status <- hold message (hold output (sign-raw key
+  status <- hold message (hold output (sign-raw (address lease)
     (bytes-data message) (bytes-len-i64 message)
     (bytes-data output) (bytes-len-i64 output)))
   if status /= 1 then None else do
@@ -43,10 +43,8 @@ sign curve key message = do
 -- | Take ownership of a key returned by C. Null means it could not be loaded.
 sign-and-release: Curve -> I64 -> Bytes -> [IO] Option Signed
 sign-and-release curve key message = if key == 0 then None else do
-  let lease = Lease key
-  signed <- sign curve (address lease) message
-  _ <- release lease
-  signed
+  using lease <- Lease key with release
+  sign curve lease message
 
 -- | Sign with a fresh key and discard it.
 sign-once: Curve -> Bytes -> [IO] Option Signed
