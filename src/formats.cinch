@@ -6,6 +6,7 @@ import data/list
 import data/option
 import data/result
 import data/string
+import strings (strip-prefix)
 import text/time/iso (timestamp-from-string, timestamp-to-string)
 import text/uri (uri-parse, uri-scheme)
 
@@ -46,6 +47,11 @@ zone-after-fraction chars = case chars of
     (_, zone) -> Some zone
   _ -> Some chars
 
+-- | A `Timestamp` cannot hold the last day of 9999, so check a date in that
+-- year as one in 9998. Neither is a leap year.
+in-range: String -> String
+in-range civil = maybe civil (string-concat "9998-") (strip-prefix "9999-" civil)
+
 -- | Fractional precision is arbitrary. Check the calendar at whole seconds
 -- and retain the original digits instead of converting through nanoseconds.
 parse-datetime: String -> Option Datetime
@@ -56,7 +62,7 @@ parse-datetime text = do
   _ <-? ensure (pack (take 1 (drop 10 civil)) == "T")
   zone <-? zone-after-fraction rest
   _ <-? ensure (zone-ok zone)
-  instant <-? result-to-option (timestamp-from-string (string-concat (pack civil) (pack zone)))
+  instant <-? result-to-option (timestamp-from-string (string-concat (in-range (pack civil)) (pack zone)))
   _ <-? ensure (all is-ascii-digit (take 4 (unpack (timestamp-to-string instant))))
   Some (Datetime text)
 
