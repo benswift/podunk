@@ -149,6 +149,11 @@ only backups protected against tampering. Follow the
 [offline recovery procedure](../deploy/README.md#backup-and-restore)
 before accepting requests.
 
+A copy that [copy.sh](../tools/copy.sh) made contains only what the server
+publishes. The import checks the archive against the key and the head that came
+with it. Someone who can change a copy can change all three, so keep copies where
+only you can write.
+
 ## Before a public deployment
 
 - Have an independent person review the Cinch cryptography and runtime.

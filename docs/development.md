@@ -339,22 +339,21 @@ Use a disposable account. Run `mise run setup:integration` and
 exports a signed CAR and an image from the TypeScript PDS, stops it,
 then imports into Cinch with a new signing key.
 
-For a manual test, freeze writes on the source. Obtain the DID, its
-trusted signing key in `did:key` form and the latest commit CID
-independently of the CAR. A valid signature alone permits an older
-snapshot. Set `archive` to the absolute path of the complete CAR from
-`com.atproto.sync.getRepo`. Enumerate linked CIDs with `com.atproto.sync.listBlobs`, following the
-cursor until the page is empty. Download each image separately
-with `com.atproto.sync.getBlob` and name the file by its CID.
+For a manual test, copy the account from its server and import the copy.
+`$document` is the address of the account's DID document.
 
 ```sh
 server="$PWD/.work/server"
+tools/copy.sh "$source" "$document" .work/copy
 sh tools/init-local.sh .work/destination repository.test
-# Copy the image files into .work/destination/blobs/ before importing.
-cd .work/destination
-"$server" import "$did" "$source_key" "$head_cid" "$archive" &&
-  "$server" local "$did"
+tools/import.sh .work/copy .work/destination
+(cd .work/destination && "$server" local "$(cat ../copy/did)")
 ```
+
+The copy has the archive, the images, the head's CID, and the signing key from
+the DID document. The head comes from the same server as the archive. If you
+don't trust that server, compare the head with a relay's, because a valid
+signature alone permits an older snapshot.
 
 Run the import before starting the new server. Starting it first creates
 an empty repository. Import will never replace an existing head.

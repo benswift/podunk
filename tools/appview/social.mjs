@@ -3,10 +3,11 @@ import net from 'node:net'
 import assert from 'node:assert/strict'
 import { randomBytes, createPublicKey, ECDH } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
-import { spawn, execFileSync } from 'node:child_process'
+import { spawn, execFile, execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { promisify } from 'node:util'
 import './loopback.mjs'
 
 const apiKey = randomBytes(32).toString('hex')
@@ -34,32 +35,13 @@ const handles = new Map()
 const idResolver = app.dataplane.idResolver
 idResolver.handle.resolve = async (handle) => handles.get(handle)
 const reader = new AtpAgent({ service: app.url })
+// The directory runs in this process, so it can't stop for these.
+const run = promisify(execFile)
 
-async function transfer(source, dir) {
-  const { did, agent } = source
-  const identity = await idResolver.did.resolveAtprotoData(did, true)
-  assert.equal(identity.pds, source.service)
-  assert.equal(identity.signingKey, source.signingKey)
-  const sync = agent.com.atproto.sync
-  const { data: head } = await sync.getLatestCommit({ did })
-  const archive = dir + '/source.car'
-  writeFileSync(archive, (await sync.getRepo({ did })).data)
-  let cursor
-  do {
-    const { data } = await sync.listBlobs({ did, cursor, limit: 1 })
-    for (const cid of data.cids) {
-      assert.match(cid, /^b[a-z2-7]+$/)
-      const blob = await sync.getBlob({ did, cid })
-      writeFileSync(dir + '/blobs/' + cid, blob.data, { flag: 'wx' })
-    }
-    cursor = data.cursor
-  } while (cursor)
-  assert.deepEqual((await sync.getLatestCommit({ did })).data, head)
-  execFileSync(
-    resolve(process.env.PDS_BIN, 'server'),
-    ['import', did, identity.signingKey, head.cid, archive],
-    { cwd: dir },
-  )
+async function transfer({ did, service }, dir) {
+  const copy = dir + '/copy'
+  await run(resolve(process.env.PDS_BIN, 'copy.sh'), [service, `${plc.url}/${did}`, copy])
+  await run(resolve(process.env.PDS_BIN, 'import.sh'), [copy, dir])
 }
 
 async function transition(service, dir, did, active) {

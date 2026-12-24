@@ -142,26 +142,30 @@ backup, including account status, event history and configuration.
 `recover.sh` returns the account to the revision and event numbers in the
 backup. A relay ignores a revision that it has already passed, and stops
 following a server whose event numbers go back. Use `recover.sh` for an
-account that no relay follows. Otherwise import the repository into a new
-account directory. The import signs a new commit with a new key and sends
-events with higher numbers than before.
+account that no relay follows. Otherwise import a copy into a new account
+directory. The import signs a new commit and sends events with higher numbers
+than before.
 
-The import needs the complete CAR from `com.atproto.sync.getRepo`, the `cid`
-from `com.atproto.sync.getLatestCommit`, the linked images named by their
-CIDs, and the account's signing key as a `did:key`. The key is `did:key:`
-followed by the `publicKeyMultibase` value in the DID document. Save all four
-while the server runs. Then, from the extracted package:
+While the server runs, save a copy with `copy.sh`. It needs curl and jq. It takes
+the address of the server and of the account's DID document, and reads only what
+is public. A did:web account has its document at `/.well-known/did.json`.
 
 ```sh
-bin/init-local.sh "$restored" repository.test
-cp "$images"/* "$restored/blobs/"
-(cd "$restored" && "$server" import "$did" "$source_key" "$cid" "$archive")
+bin/copy.sh https://pds.example.com "https://plc.directory/$did" copy
 ```
 
-`$server` and `$archive` are absolute paths. For a did:plc account, put the new
-key in the PLC directory before you start the server. `server key` prints it. Use
-`--atproto-key` with that key in place of `--handle` in the commands that
-[change the handle](#change-the-handle).
+To restore the copy, import it into a new directory.
+
+```sh
+bin/init-local.sh "$restored" example.com
+bin/import.sh copy "$restored"
+```
+
+The new directory has a new signing key. To keep the old key, replace the new
+`signing.pem` with a saved one before the import. Otherwise a did:plc account
+needs the new key in the PLC directory before you start the server. `server key`
+prints it. Use `--atproto-key` with that key in place of `--handle` in the commands
+that [change the handle](#change-the-handle).
 
 To verify an exported CAR against its detached signature downloaded from
 `/local/archive.mldsa65`, use `bin/pq verify PINNED_PUBLIC_KEY CAR SIGNATURE`.
