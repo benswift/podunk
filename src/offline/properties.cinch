@@ -1,0 +1,120 @@
+-- Properties of the codecs and the tree over generated repositories.
+import car
+import category/functor ((<$>))
+import cbor (encode, decode)
+import content
+import data/bytes
+import data/bytes/build (bytes-clone)
+import data/list
+import data/nat
+import data/option
+import data/ordering
+import data/result
+import data/string
+import effect/test
+import effect/test/property
+import model
+import offline/inputs
+import relation/eq
+import restore
+import text/show (nat-to-string)
+import tree
+
+export property-cases
+
+-- | Sizes on both sides of each change in the length of a CBOR head.
+gen-size: Gen Nat
+gen-size = gen-one-of [gen-range 0 2, gen-range 22 25, gen-range 254 257]
+
+gen-scalar: Gen Value
+gen-scalar = gen-one-of [
+  gen-element [Null, Boolean True, Boolean False, Text "", Text "é"],
+  gen-map (\n -> Integer n) gen-i64,
+  gen-map (\n -> Binary (bytes-new n)) gen-size,
+  gen-map (\n -> Text (string-repeat n "a")) gen-size,
+  gen-map (\n -> Link (identify Raw (bytes-new n))) gen-size]
+
+gen-value: Nat -> Gen Value
+gen-value depth = if depth == 0 then gen-scalar else gen-one-of [
+  gen-scalar,
+  gen-map (\items -> Items items) (gen-list 4 (gen-value (depth - 1))),
+  gen-map (\items -> named items) (gen-list 4 (gen-value (depth - 1)))]
+
+-- | A map whose keys differ in length and are out of order.
+named: List Value -> Value
+named items = Fields (zip ["bb", "c", "a", "é"] items)
+
+-- | A value comes back from its block with nothing changed.
+survives: Value -> Bool
+survives item =
+  let value = Fields [("value", item)]
+  in case decode (encode value) of
+    Some found -> same-json (to-json found) (to-json value)
+    None -> False
+
+-- | Distinct keys at several heights, in the order that they were drawn.
+gen-index: Gen (List (TreeKey, Cid))
+gen-index = gen-map (\drawn -> filter-map entry (unique drawn)) (gen-list 24 (gen-nat 400))
+
+entry: Nat -> Option (TreeKey, Cid)
+entry n = (\key -> (key, identify DagCbor (bytes-new (nat-rem n 7)))) <$> tree-key (string-concat "a.b.c/" (nat-to-string n))
+
+unique: List Nat -> List Nat
+unique numbers = foldl (\seen n -> if elem n seen then seen else n : seen) [] numbers
+
+listed: List (TreeKey, Cid) -> List (String, String)
+listed index = map (\(key, cid) -> (render-tree-key key, render-cid cid)) index
+
+by-name: (String, String) -> (String, String) -> Ordering
+by-name (a, _) (b, _) = compare-text a b
+
+read-tree: Bytes -> Option (List (String, String))
+read-tree archive = do
+  (root, blocks) <-? read-car archive
+  listed <$> restore-tree root blocks
+
+tree-archive: List (TreeKey, Cid) -> Option Bytes
+tree-archive index = (\(root, nodes) -> write-car root nodes) <$> tree-blocks index
+
+-- | A tree holds exactly its records, whatever order they came in.
+restores: List (TreeKey, Cid) -> Bool
+restores index = case tree-archive index of
+  None -> False
+  Some archive ->
+    read-tree archive == Some (sort-by by-name (listed index)) && tree-archive (reverse index) == Some archive
+
+-- | No archive with one byte changed is a tree.
+gen-damage: Gen (List (TreeKey, Cid), Nat)
+gen-damage = gen-pair gen-index (gen-nat 100000)
+
+damage-shows: (List (TreeKey, Cid), Nat) -> Bool
+damage-shows (index, draw) = case tree-archive index of
+  None -> False
+  Some archive -> is-none (read-tree (damaged archive draw))
+
+damaged: Bytes -> Nat -> Bytes
+damaged archive draw =
+  let
+    out = bytes-clone archive
+    size = bytes-len out
+  in if size == 0 then out else
+    let
+      at = nat-rem draw size
+      _ = bytes-set out at (255 - bytes-get out at)
+    in out
+
+holds-for: forall a. String -> Gen a -> (a -> Bool) -> TestCase
+holds-for name gen property = TestCase name (\_ -> [assert "every trial" (is-ok (prop-check gen property))])
+
+-- | A path names one record, so an index that repeats a key has no tree.
+repeats-fail: List (TreeKey, Cid) -> Bool
+repeats-fail index = case index of
+  [] -> True
+  first : _ -> is-none (tree-blocks (append-list index [first]))
+
+property-cases: List TestCase
+property-cases = [
+  holds-for "a generated value survives its block" (gen-value 3) survives,
+  holds-for "a generated tree gives back its records" gen-index restores,
+  holds-for "a repeated key has no tree" gen-index repeats-fail,
+  holds-for "a damaged archive is not a tree" gen-damage damage-shows]
