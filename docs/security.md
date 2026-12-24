@@ -192,13 +192,14 @@ A server whose owner depends on the account needs all of these first.
 - Serve requests concurrently before exposing the server to many clients.
 - Add blob quotas and per-client limits at the ingress.
 
-The account of [Podunk Post](../deploy/fly/README.md) goes public with some of them
-open. The server holds nothing else, and nobody depends on the account.
+The account of [Podunk Post](../deploy/fly/README.md) goes public before all of them
+are met, and its owner has accepted the risks below. The server holds nothing else,
+and nobody depends on the account.
 
 | Condition | For Podunk Post |
 |---|---|
-| Independent review | Open. With a stolen signing key someone could post as the bot until its owner replaces the key with the rotation key. |
-| Key rotation | Open. Tests change the handle and the key in a disposable directory. If the rotation key is lost, the bot needs a new account. |
-| Concurrent requests | Open. A flood of requests or slow downloads delays others, as described under [Availability](#availability). |
+| Independent review | Accepted. With a stolen signing key someone could post as the bot until its owner replaces the key with the rotation key. |
+| Key rotation | Accepted. Tests change the handle and the key in a disposable directory. If the rotation key is lost, the bot needs a new account. |
+| Concurrent requests | Accepted. A flood of requests or slow downloads delays others, as described under [Availability](#availability). |
 | Blob quotas | Met. Only someone on the Machine can upload. |
-| Limits for each client | Met for subscriptions and open for other requests. One client can't disconnect a relay, and the bot tries again every hour after a flood. |
+| Limits for each client | Met for subscriptions and accepted for other requests. One client can't disconnect a relay, and the bot tries again every hour after a flood. |
