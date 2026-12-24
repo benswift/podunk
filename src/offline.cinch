@@ -7,6 +7,7 @@ import effect/test (render-report, report-ok, run-suite)
 import effect/test as test
 import offline/conformance as conformance
 import offline/encodings as encodings
+import offline/exports as exports
 import offline/histories as histories
 import offline/proofs as proofs
 import offline/properties as properties
@@ -17,13 +18,14 @@ import offline/trees as trees
 all-cases: [IO] List test/Case
 all-cases = do
   spellings <- spellings/cases
+  exports <- exports/cases
   encodings <- encodings/cases
   trees <- trees/cases
   repositories <- repositories/cases
   proofs <- proofs/cases
   histories <- histories/cases
   writes <- properties/write-cases
-  concat [spellings, encodings, trees, repositories, proofs, histories, properties/cases, writes]
+  concat [spellings, exports, encodings, trees, repositories, proofs, histories, properties/cases, writes]
 
 main: [IO] Int
 main = case process/args of

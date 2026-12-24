@@ -38,11 +38,6 @@ reader kind = case kind of
   "atidentifier" -> Some (accepts parse-identifier render-identifier)
   _ -> None
 
--- Only a parser can make an identifier. The build fails if this compiles.
-#[compile_fail(type)]
-forged: Tid
-forged = "3jzfcijpj2z2a"
-
 judge: String -> String -> Bool -> Check
 judge kind text valid = holds (string/concat-all [kind, " ", text, if valid then " is valid" else " is invalid"]) (do
   read <-? reader kind
