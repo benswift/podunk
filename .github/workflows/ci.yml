@@ -5,12 +5,18 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      upstream:
+        description: Build with the head of Cinch's main branch in place of the pinned revision
+        type: boolean
+        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -33,6 +39,11 @@ jobs:
         run: |
           mise exec -- actionlint
           mise exec -- shellcheck tools/*.sh
+      - name: Take the latest Cinch
+        if: inputs.upstream
+        shell: bash
+        run: |
+          git ls-remote --exit-code https://github.com/iand675/cinch.git refs/heads/main | cut -f1 | tee tools/cinch-revision
       - name: Restore the Cinch compiler
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
