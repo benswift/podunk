@@ -12,7 +12,7 @@ import identity
 import repository (VerifiedRepo)
 import storage (unchecked)
 
-export latest, Next (..), next-event
+export earliest, latest, Next (..), next-event
 
 foreign import ccall "pds_event_kind" event-kind-raw: I64 -> [IO] I64
 foreign import ccall "pds_bound" bound-raw: I64 -> [IO] I64

@@ -183,11 +183,13 @@ run-subscription service sock held subscription = do
 -- | Finish the handshake. Gives the number of the last event to skip.
 open-stream: Socket -> Subscription -> [IO] Option Nat
 open-stream sock subscription = do
+  low <-? earliest
   high <-? latest
   _ <-? to-option (net/write sock subscription.handshake)
   _ <-? to-option (net/set-read-timeout sock 50)
   Some (case subscription.start of
     Live -> high
+    Oldest -> saturating-sub low 1
     After seq -> seq)
 
 -- | Serve requests and at most one event subscriber on a single thread,

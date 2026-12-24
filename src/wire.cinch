@@ -22,7 +22,10 @@ export Start (..), parse-start, handshake, send-event, poll-control, finish
 
 -- | Where a subscriber wants to begin.
 data Start
+  -- | At the present, because it gave no cursor.
   | Live
+  -- | At the oldest event there is, because its cursor is 0.
+  | Oldest
   | After Nat
 
 parse-start: WireRequest -> Option Start
@@ -32,7 +35,8 @@ parse-start request = do
     [] -> Some Live
     [raw] -> do
       text <-? string/from-bytes raw
-      (\seq -> After seq) <$> parse-nat 53 text
+      seq <-? parse-nat 53 text
+      Some (if seq == 0 then Oldest else After seq)
     _ -> None
 
 upgrade-token: String -> Bool

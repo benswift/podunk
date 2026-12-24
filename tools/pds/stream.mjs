@@ -90,7 +90,6 @@ if (phase === 'deactivate' || phase === 'activate') {
     assert.deepEqual(await status(), inactive)
   } else {
     assert.deepEqual(await status(), inactive)
-    assert.equal((await live.read()).body.name, 'OutdatedCursor')
     await account(3, false)
     await transition(true, 401, 'invalid')
     await transition(true)
@@ -112,16 +111,22 @@ if (phase === 'deactivate' || phase === 'activate') {
 
 if (phase === 'expired') {
   const first = Number(process.argv[5])
-  const replay = await connect(0)
-  const info = await replay.read()
-  assert.deepEqual(info.header, { op: 1, t: '#info' })
-  assert.equal(info.body.name, 'OutdatedCursor')
-  for (let offset = 0; offset < 64; offset++) {
-    const { header, body } = await replay.read()
-    assert.equal(header.t, offset === 0 ? '#sync' : '#commit')
-    assert.equal(body.seq, first + offset)
+  // A cursor of 0 asks for the oldest event. Any other cursor from before
+  // the window has missed something.
+  for (const cursor of [0, first - 1, first - 2]) {
+    const replay = await connect(cursor)
+    if (cursor === first - 2) {
+      const info = await replay.read()
+      assert.deepEqual(info.header, { op: 1, t: '#info' })
+      assert.equal(info.body.name, 'OutdatedCursor')
+    }
+    for (let offset = 0; offset < 64; offset++) {
+      const { header, body } = await replay.read()
+      assert.equal(header.t, offset === 0 ? '#sync' : '#commit')
+      assert.equal(body.seq, first + offset)
+    }
+    await replay.close()
   }
-  await replay.close()
   clearTimeout(timeout)
   process.exit(0)
 }

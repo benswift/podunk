@@ -189,7 +189,8 @@ SQLite numbers each head, stamps it with a UTC time and keeps the last 64. A
 subscriber without a cursor receives later revisions. With a cursor it
 resumes at the next number. A cursor from the future gets a FutureCursor
 error and a close. A cursor older than the history gets an OutdatedCursor
-notice, then a sync event with the earliest commit that remains. The server
+notice, then a sync event with the earliest commit that remains. A cursor
+of 0 gets the same events without the notice. The server
 checks both signatures of a stored archive before it sends anything from it.
 A failed check of an archive or a stored event ends the subscription. It sends no identity events.
 
