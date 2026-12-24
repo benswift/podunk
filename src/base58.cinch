@@ -33,7 +33,7 @@ encode-base58 bytes = pack (digits (2 * bytes-len bytes) (from-big-endian bytes)
 
 -- | Decode exactly `size` bytes. Every payload here starts with a multicodec
 -- or a compressed point, so a leading zero is an error.
-decode-base58: Nat -> String -> Option Bytes
+decode-base58: (size: Nat) -> String -> Option { bytes: Bytes | bytes-len bytes == size }
 decode-base58 size text = do
   n <-? from-digits (unpack text) 0
   let bytes = big-endian size n

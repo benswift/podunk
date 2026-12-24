@@ -117,7 +117,7 @@ serve-pending service = case accept service.listener Poll of
 
 -- | Send what follows `last`, or look for a control frame if nothing does.
 -- Gives the last number the subscriber now has, or None once it has gone.
-advance: Identity -> Socket -> Nat -> [IO] Option Nat
+advance: Identity -> Socket -> (last: Nat) -> [IO] Option { sent: Nat | last <= sent }
 advance identity sock last = do
   next <-? next-event identity last
   case next of

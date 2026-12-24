@@ -45,7 +45,8 @@ sql-bytes (Database db) statements = do
   size <- hold text (hold out (sql-raw db (bytes-data text) (bytes-data out) (bytes-len-i64 out)))
   need (string-concat "SQL failed: " statements) (do
     count <-? checked-nat-from-i64 size
-    try-slice out 0 count)
+    raw <-? try-slice out 0 count
+    Some raw)
 
 sql: Database -> String -> [IO, Throw String] String
 sql db statements = do

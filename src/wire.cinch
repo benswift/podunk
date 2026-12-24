@@ -114,7 +114,7 @@ poll-control sock = case net-read-timeout sock 2 of
 
 -- | Add to `start` until it has this many bytes.
 #[diverges]
-read-up-to: Socket -> Deadline -> Nat -> Bytes -> [IO] Option Bytes
+read-up-to: Socket -> Deadline -> (size: Nat) -> Bytes -> [IO] Option { out: Bytes | size <= bytes-len out }
 read-up-to sock deadline size start =
   if size <= bytes-len start then Some start else do
     missing <-? checked-nat-to-i64 (size - bytes-len start)
@@ -123,20 +123,18 @@ read-up-to sock deadline size start =
     read-up-to sock deadline size (bytes-concat [start, chunk])
 
 -- | The kind and payload size of a masked control frame.
-control-header: Bytes -> Option (Control, Nat)
-control-header header =
-  if 2 <= bytes-len header then do
-    let opcode = bit-xor-u8 (bytes-get-u8 header 0) final-bit
-    let masked-size = unrefine (bytes-get header 1)
-    control <-? lookup opcode [(ws-op-ping, Ping), (ws-op-pong, Pong), (ws-op-close, Close)]
-    if 128 <= masked-size && masked-size <= 253 then Some (control, masked-size - 128) else None
-  else None
+control-header: (2 <= bytes-len header) => (header: Bytes) -> Option (Control, { size: Nat | size <= 125 })
+control-header header = do
+  let opcode = bit-xor-u8 (bytes-get-u8 header 0) final-bit
+  let masked-size = unrefine (bytes-get header 1)
+  control <-? lookup opcode [(ws-op-ping, Ping), (ws-op-pong, Pong), (ws-op-close, Close)]
+  if 128 <= masked-size && masked-size <= 253 then Some (control, masked-size - 128) else None
 
 -- | The payload behind a two-byte header and a four-byte mask, from the
 -- given position.
-unmask: Bytes -> Nat -> List U8
+unmask: (6 <= bytes-len whole) => (whole: Bytes) -> Nat -> List U8
 unmask whole i =
-  if i + 6 < bytes-len whole && 2 + nat-rem i 4 < bytes-len whole then
+  if i + 6 < bytes-len whole then
     bit-xor-u8 (bytes-get-u8 whole (i + 6)) (bytes-get-u8 whole (2 + nat-rem i 4)) : unmask whole (i + 1)
   else []
 

@@ -25,16 +25,17 @@ data EventKind
 
 data Revision = { stamp: Stamp, repo: VerifiedRepo }
 
--- | What follows the last sequence number a subscriber has seen.
-data Next
+-- | What follows the last sequence number a subscriber has seen. The numbers
+-- in the types mean that a subscriber gets the very next event or hears of a gap.
+data Next (last: Nat)
   -- | The subscriber has seen everything.
   | CaughtUp
   -- | The subscriber claims a number that has not been issued.
   | Future
   -- | The subscriber missed rows that are gone, up to this number.
-  | Pruned Nat
+  | Pruned { gone: Nat | last < gone }
   -- | The next message and its number.
-  | Event Nat Bytes
+  | Event { seq: Nat | seq == last + 1 } Bytes
 
 -- | The last retained sequence number.
 latest: [IO] Option Nat
@@ -75,7 +76,7 @@ load-revision identity position = do
   Some (Revision { stamp = Stamp { seq, time }, repo })
 
 -- | None means that the history could not be read or verified.
-next-event: Identity -> Nat -> [IO] Option Next
+next-event: Identity -> (last: Nat) -> [IO] Option (Next last)
 next-event identity last = do
   high <-? latest
   if last > high then Some Future

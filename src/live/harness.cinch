@@ -209,7 +209,9 @@ absent name = do
   expect (string-concat name " does not exist") (is-none (result-to-option there))
 
 without-last: Bytes -> [Throw String] Bytes
-without-last content = need "a byte to remove" (try-slice content 0 (saturating-sub (bytes-len content) 1))
+without-last content = need "a byte to remove" (do
+  shorter <-? try-slice content 0 (saturating-sub (bytes-len content) 1)
+  Some shorter)
 
 with-first-changed: Bytes -> [Throw String] Bytes
 with-first-changed content = need "a byte to change" (do

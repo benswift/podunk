@@ -88,7 +88,9 @@ address prefix =
   in string-concat "b" (string-downcase-ascii (base32-raw-encode Base32Standard (bytes-concat [bytes-from-list prefix, digest])))
 
 slice-from: Nat -> Bytes -> Bytes
-slice-from start bytes = maybe (bytes-new 0) (\(_, rest) -> rest) (split-bytes start bytes)
+slice-from start bytes = case split-bytes start bytes of
+  Some (_, rest) -> rest
+  None -> bytes-new 0
 
 invalid-links: TestCase
 invalid-links = TestCase "invalid links" (\_ ->

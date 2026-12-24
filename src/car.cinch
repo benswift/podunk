@@ -34,13 +34,16 @@ write-car root children = archive [block-cid root] (root : children)
 write-blocks: List Block -> Bytes
 write-blocks blocks = archive [] blocks
 
-read-frame: Bytes -> Nat -> Option (Bytes, Nat)
+-- | The payload of the frame at a position and the position after it. The
+-- bounds on that position let `read-sections` recurse on it.
+read-frame: (input: Bytes) -> (pos: Nat) -> Option (Bytes, { next: Nat | pos < next && next <= bytes-len input })
 read-frame input pos = do
   (size, width) <-? result-to-option (binary-read-uvarint input pos)
   n <-? checked-u64-to-nat size
-  _ <-? ensure (n > 0 && bytes-len (binary-uvarint size) == width)
-  bytes <-? try-slice input (pos + width) n
-  Some (bytes, pos + width + n)
+  let start = pos + width
+  if n > 0 && start + n <= bytes-len input && bytes-len (binary-uvarint size) == width
+    then Some (slice input start n, start + n)
+    else None
 
 read-block: Bytes -> Option Block
 read-block bytes = do
@@ -52,12 +55,11 @@ read-block bytes = do
 read-sections: Bytes -> Nat -> List Block -> Option (List Block)
 read-sections input pos acc =
   if pos == bytes-len input then Some (reverse acc)
-  else if pos < bytes-len input then do
-    (bytes, next) <-? read-frame input pos
-    if next <= pos || next > bytes-len input then None else do
+  else case read-frame input pos of
+    None -> None
+    Some (bytes, next) -> do
       block <-? read-block bytes
       read-sections input next (block : acc)
-  else None
 
 -- | Read a single-root archive that contains its root block.
 read-car: Bytes -> Option (Cid, List Block)

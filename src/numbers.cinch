@@ -22,12 +22,18 @@ parse-nat bits text = do
   checked-u64-to-nat word
 
 -- | The low `width` bytes of a number, most significant first.
-big-endian: Nat -> Nat -> Bytes
-big-endian width n = bytes-from-list (octets width n [])
+big-endian: (width: Nat) -> Nat -> { out: Bytes | bytes-len out == width }
+big-endian width n =
+  let
+    out = bytes-new width
+    _ = write-low out width n
+  in out
 
-octets: Nat -> Nat -> List (InRange 0 255 Nat) -> List (InRange 0 255 Nat)
-octets width n rest =
-  if width == 0 then rest else octets (width - 1) (nat-div n 256) (Cons (nat-rem n 256) rest)
+-- | Fill the first `width` bytes, starting from the last of them.
+write-low: (width <= bytes-len out) => (out: Bytes) -> (width: Nat) -> Nat -> Unit
+write-low out width n = if width == 0 then () else
+  let _ = bytes-set out (width - 1) (nat-rem n 256)
+  in write-low out (width - 1) (nat-div n 256)
 
 from-big-endian: Bytes -> Nat
 from-big-endian bytes = sum-from bytes 0 0

@@ -80,7 +80,7 @@ parse-did-key did = do
   full <-? decode-base58 35 digits
   (tag, point) <-? split-bytes 2 full
   curve <-? find (\curve -> multicodec curve == tag) [P256, K256]
-  if bytes-len point == 33 then public-key curve point else None
+  public-key curve point
 
 -- | A `did:key` whose algorithm and multibase spelling must both agree.
 parse-public-key: String -> String -> String -> Option PublicKey
