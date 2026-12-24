@@ -8,7 +8,11 @@ A separate Claude agent reviewed 0.1.0-alpha.5 by reading the source and
 attacking the package on loopback. It reported no authentication bypass,
 scope escalation, path traversal or memory-safety error. It found several
 ways to stall the server, which 0.1.0 fixes and `mise run test:load`
-covers. No person outside the project has reviewed the code.
+covers. In December 2026 another Claude agent attacked the
+[image for Fly](#the-fly-machine) through its public port. It found no way to read
+private data, change the account or reach a private route. Strangers could stall
+the server and push out the relay, which is fixed and covered by the same tests.
+No person outside the project has reviewed the code.
 
 ## Access and transport
 
@@ -144,6 +148,14 @@ addresses of its relay. `mise run test:fly` checks all of this.
 Someone who takes over Caddy can read the account's keys, because both programs
 have the same user. Nothing filters system calls or outbound traffic.
 
+Fly guarantees this size of Machine
+[a sixteenth of a processor](https://docs.fly.io/machines/cpu-performance/) and
+lets it save up unused time. With that share in Podman and a year of daily posts,
+the image started in three seconds, used 13% of the share while idle and answered
+about 20 small requests a second. In a flood of 40 a second to a new account, a
+write took about four seconds to get in and then reached the connected relay
+within 0.1 seconds.
+
 Fly holds the volume and its snapshots, which contain the account's keys without
 encryption by podunk. The rotation key is never on the Machine, so its owner can
 take the account back.
@@ -166,6 +178,8 @@ only you can write.
 
 ## Before a public deployment
 
+A server whose owner depends on the account needs all of these first.
+
 - Have an independent person review the Cinch cryptography and runtime.
   Interoperability tests establish compatible outputs. Key erasure and
   side-channel properties remain unverified.
@@ -174,3 +188,14 @@ only you can write.
   operator losing a PLC rotation key.
 - Serve requests concurrently before exposing the server to many clients.
 - Add blob quotas and per-client limits at the ingress.
+
+The account of [Podunk Post](../deploy/fly/README.md) goes public with some of them
+open. The server holds nothing else, and nobody depends on the account.
+
+| Condition | For Podunk Post |
+|---|---|
+| Independent review | Open. With a stolen signing key someone could post as the bot until its owner replaces the key with the rotation key. |
+| Key rotation | Open. Tests change the handle and the key in a disposable directory. If the rotation key is lost, the bot needs a new account. |
+| Concurrent requests | Open. A flood of requests or slow downloads delays others, as described under [Availability](#availability). |
+| Blob quotas | Met. Only someone on the Machine can upload. |
+| Limits for each client | Open. A flood doesn't disconnect a relay, and the bot tries again every hour. |
