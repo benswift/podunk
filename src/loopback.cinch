@@ -4,15 +4,16 @@ import clock (nanoseconds)
 import data/bytes as bytes
 import data/bytes/build as build
 import data/string as string
-import data/time/duration (from-seconds)
+import data/time/duration (Duration, from-seconds)
 import effect/net (Socket)
 import effect/net as net
 import effect/time (Deadline, deadline-after)
-import text/http (WireResponse, req-with-header, req-with-host)
+import text/http (WireRequest, WireResponse, req-with-header, req-with-host)
 import text/http as http
+import text/json as json
 import text/strconv (parse-uint)
 
-export Port, parse-port, get
+export Port, parse-port, get, post
 
 -- | A TCP port that something can listen on, so never zero.
 data Port
@@ -50,15 +51,26 @@ exchange sock deadline request = do
   _ <-? ensure (wrapping-u64-to-i64 written == bytes/len-i64 request)
   receive sock deadline 0 []
 
--- | One GET to a port on this host, within three seconds. The token, if
--- any, becomes the Authorization header.
-get: Port -> String -> Option String -> [IO] Option WireResponse
-get (Port port) target token = do
-  deadline <- deadline-after (from-seconds 3)
+-- | Send a request to a port on this host. The token, if any, becomes the
+-- Authorization header.
+send: Port -> Duration -> WireRequest -> Option String -> [IO] Option WireResponse
+send (Port port) limit request token = do
+  deadline <- deadline-after limit
   let host = string/concat "127.0.0.1:" (string/from-u64 port)
-  let request = req-with-header (req-with-host (http/new-request "GET" target (bytes/new 0)) host) "Connection" "close"
-  let authorised = maybe request (req-with-header request "Authorization") token
+  let addressed = req-with-header (req-with-host request host) "Connection" "close"
+  let authorised = maybe addressed (req-with-header addressed "Authorization") token
   sock <-? to-option (net/connect-deadline "127.0.0.1" port (nanoseconds deadline))
   response <- exchange sock deadline (http/render-request authorised)
   _ <- ignore (net/close sock)
   response
+
+-- | One GET, within three seconds.
+get: Port -> String -> Option String -> [IO] Option WireResponse
+get port target token = send port (from-seconds 3) (http/new-request "GET" target (bytes/new 0)) token
+
+-- | One POST of JSON, within 30 seconds. Podunk can need a while for a write,
+-- because each slow subscriber delays it.
+post: Port -> String -> Option String -> Json -> [IO] Option WireResponse
+post port target token content =
+  let request = http/new-request "POST" target (string/to-bytes (json/print content))
+  in send port (from-seconds 30) (req-with-header request "Content-Type" "application/json") token

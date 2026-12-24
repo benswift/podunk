@@ -52,6 +52,8 @@ command keeps the inputs and recomputes the results. A run without an
 upstream change leaves the files as they are. fixtures/dpop.json has its
 own command, `mise run fixtures:dpop`, and changes on every run because
 its signatures are random. The keys in the fixtures protect nothing.
+fixtures/github.json holds GitHub's answers about 23 December 2026, without
+people's names, and no command changes it.
 fixtures/storage-0.2.0.sql is the schema of that release, so that
 `mise run test:migration` can open a database from it.
 
@@ -256,6 +258,34 @@ directory in memory, creates a DID in it with src/plc.cinch and compares the
 directory's DID document with the server's. It then changes the handle and the
 signing key with goat, as the [deployment guide](../deploy/README.md#create-a-didplc)
 describes.
+
+## The news bot
+
+`mise run test:bot` runs src/bot.cinch against a real server for its account and
+another for the curator's likes. src/live/stub.cinch answers for GitHub, the
+AppView and the relay, from the saved responses in fixtures/github.json.
+
+The bot reads its settings from bot.json in the account directory:
+
+```json
+{
+  "curator": "did:plc:...",
+  "likes": "https://pds.example.com",
+  "github": "https://api.github.com",
+  "appview": "https://public.api.bsky.app",
+  "relay": "https://bsky.network"
+}
+```
+
+`curator` is the account whose likes the bot follows, and `likes` is the server
+that holds that account. Change `likes` when the account moves. An address can also
+be on this machine, such as `http://127.0.0.1:2583`.
+
+`bot preview 2026-12-23` prints the posts for one day and writes nothing. It needs
+only bot.json in the working directory. `bot run DID PORT` does what is due, prints
+a line for each record that it writes or removes, and exits. If one part fails,
+the bot says so on standard error, does the other parts and exits with status 1.
+While a file called bot.stop exists, it does nothing.
 
 ## Ubuntu service test
 

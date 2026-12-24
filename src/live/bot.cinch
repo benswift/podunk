@@ -1,0 +1,298 @@
+-- The bot against a real server for its account, another for the curator's
+-- likes, and fixed answers from GitHub, the AppView and the relay.
+import algebra/semigroup ((<>))
+import data/string as string
+import data/time/date (Date)
+import data/time/date as date
+import effect/test as test
+import effect/throw (Throw)
+import effect/time (now)
+import live/harness
+import live/local
+import live/stub
+import live/web
+import news (due, merged-on)
+import raw-json (array, field, items, object, text-field)
+import text/json as json
+import text/scan (string-contains, string-split-on, string-starts-with)
+import text/time/iso (date-to-string)
+import text/uri as uri
+
+export cases
+
+-- | The bot's account and what surrounds it. `answers` is the stub's folder.
+data Scene = { folder: String, address: String, port: String, answers: String, stub: String }
+
+bot: Subject
+bot = hosted-subject
+
+-- | Run the bot in its account's folder. Gives the exit status and the lines
+-- that it printed.
+run-bot: Scene -> List String -> [IO, Throw String] (U64, List String)
+run-bot scene args = do
+  program <- absolute ".work/bot"
+  answer <- status-of "sh" (append ["-c", "cd \"$1\" && shift && exec \"$@\" 2>complaints", "sh", scene.folder, program] args) ""
+  let (code, output) = answer
+  text <- need "the bot prints text" (string/from-bytes output)
+  (code, filter (_ /= "") (string-split-on "\n" text))
+
+-- | One run, which must end well.
+hourly: Scene -> [IO, Throw String] List String
+hourly scene = do
+  answer <- run-bot scene ["run", bot.did, scene.port]
+  let (code, lines) = answer
+  complaints <- load-text (scene.folder <> "/complaints")
+  expect ("the bot succeeds: " <> complaints) (code == 0)
+  lines
+
+-- | Write the settings, with one address for the likes and the stub for the rest.
+configure: Scene -> (likes: String) -> [IO, Throw String] Unit
+configure scene likes = settings scene.folder likes scene.stub scene.stub scene.stub
+
+settings: String -> (likes: String) -> (github: String) -> (appview: String) -> (relay: String) -> [IO, Throw String] Unit
+settings folder likes github appview relay = store (folder <> "/bot.json") (string/to-bytes (json/print (object [
+  ("curator", JStr test-did), ("likes", JStr likes),
+  ("github", JStr github), ("appview", JStr appview), ("relay", JStr relay)])))
+
+with-scene: (Scene -> [IO, Throw String] Unit) -> [IO, Throw String] Unit
+with-scene action = with-subject bot (\folder -> serve-subject bot folder (\address -> with-stub (\answers stub -> do
+  number <- port-of address
+  let scene = Scene { folder, address, port = string/from-u64 number, answers, stub }
+  configure scene stub
+  action scene)))
+
+crawl: String
+crawl = "POST /xrpc/com.atproto.sync.requestCrawl"
+
+-- | What the stub says when nobody liked anything and the relay is well.
+quiet: List (String, Json)
+quiet = [
+  ("GET /xrpc/com.atproto.repo.listRecords?repo=did%3Aweb%3Arepository.test&collection=app.bsky.feed.like&limit=100",
+    object [("records", array [])]),
+  (crawl, object [])]
+
+-- | The day whose news is due, and the next one in case the clock gets there
+-- during the test.
+due-days: [IO, Throw String] List Date
+due-days = do
+  present <- now
+  need "two days" (do
+    first <-? due present
+    second <-? date/tomorrow first
+    Some [first, second])
+
+releases-request: String
+releases-request = "GET /repos/iand675/cinch/releases?per_page=30"
+
+-- | GitHub's answers about each day: one release, and these pull requests.
+about: List Date -> Json -> List (String, Json)
+about days merged =
+  let release = \day -> object [
+        ("tag_name", JStr "v1.0.0"), ("name", JStr "Cinch 1.0.0"), ("prerelease", JBool False),
+        ("published_at", JStr (date-to-string day <> "T10:00:00Z")), ("html_url", JStr "https://github.com/iand675/cinch/releases/tag/v1.0.0")]
+  in (releases-request, array (map release days)) : searches days merged
+
+searches: List Date -> Json -> List (String, Json)
+searches days merged = map (\day -> ("GET " <> merged-on day, merged)) days
+
+saved-merged: [IO, Throw String] Json
+saved-merged = do
+  saved <- load-json "fixtures/github.json"
+  at ["merged"] saved
+
+-- | The records in one of the bot's collections, newest first.
+records-in: Scene -> String -> [IO, Throw String] List Json
+records-in scene collection = do
+  answer <- query scene.address "repo.listRecords" [("repo", bot.did), ("collection", collection)] 200
+  records <- at ["records"] answer
+  need "a list of records" (items records)
+
+texts-in: Scene -> [IO, Throw String] List String
+texts-in scene = do
+  records <- records-in scene "app.bsky.feed.post"
+  gather (text-at ["value", "text"] _) records
+
+erase: Scene -> String -> [IO, Throw String] Unit
+erase scene name = run "rm" [string/concat-all [scene.folder, "/", name]]
+
+daily: [IO, Throw String] Unit
+daily = with-scene (\scene -> do
+  days <- due-days
+  merged <- saved-merged
+  answer-with scene.answers (append quiet (about days merged))
+  first <- hourly scene
+  expect "the bot writes two posts" (length-nat (filter (string-starts-with "putRecord app.bsky.feed.post/" _) first) == 2)
+  texts <- texts-in scene
+  expect "one is about the release" (any (_ == "New Cinch release: Cinch 1.0.0") texts)
+  expect "one is about the pull requests" (any (string-starts-with "6 pull requests were merged into Cinch on " _) texts)
+  asked-once <- asked scene.answers
+  expect "the relay hears of the server" (elem (crawl <> " {\"hostname\":\"repository.test\"}") asked-once)
+  clear-asked scene.answers
+  again <- hourly scene
+  expect "a second run writes nothing" (again == [])
+  asked-again <- asked scene.answers
+  expect "a second run doesn't ask GitHub" (not (any (string-contains "iand675" _) asked-again))
+  -- As if the bot had stopped after it posted and before it saved the day.
+  erase scene "bot.day"
+  repeated <- hourly scene
+  expect "a repeated day writes nothing" (repeated == [])
+  same-texts <- texts-in scene
+  expect "a repeated day posts nothing" (same-texts == texts)
+  -- The bot leaves a post alone once somebody has deleted it.
+  records <- records-in scene "app.bsky.feed.post"
+  token <- token-of scene.folder
+  each (deleted scene token) records
+  later <- hourly scene
+  expect "a deleted post stays deleted" (later == [])
+  erase scene "bot.day"
+  store (scene.folder <> "/bot.stop") (string/to-bytes "")
+  clear-asked scene.answers
+  stopped <- hourly scene
+  unasked <- asked scene.answers
+  expect "a stopped bot does nothing" (stopped == [] && unasked == []))
+
+-- | Delete one of the bot's records by hand.
+deleted: Scene -> String -> Json -> [IO, Throw String] Unit
+deleted scene token record = do
+  uri <- text-at ["uri"] record
+  key <- need "a record key" (last (string-split-on "/" uri))
+  _ <- post scene.address "deleteRecord" token (object [
+    ("repo", JStr bot.did), ("collection", JStr "app.bsky.feed.post"), ("rkey", JStr key)]) 200
+  ()
+
+-- | Nothing is posted from a bad answer, and the other parts still run.
+failures: [IO, Throw String] Unit
+failures = with-scene (\scene -> do
+  days <- due-days
+  merged <- saved-merged
+  let good = about days merged
+  let fails name answers = do
+        answer-with scene.answers (append quiet answers)
+        clear-asked scene.answers
+        result <- run-bot scene ["run", bot.did, scene.port]
+        let (code, lines) = result
+        requests <- asked scene.answers
+        expect (name <> " is a failure") (code == 1 && lines == [])
+        expect (name <> " doesn't stop the other parts")
+          (any (string-contains "app.bsky.feed.like" _) requests && any (string-starts-with crawl _) requests)
+        absent (scene.folder <> "/bot.day")
+  fails "an error from GitHub" (about days (JNum 500))
+  fails "a rate limit" (about days (JNum 429))
+  fails "a page that isn't JSON" (about days (JStr "<html>"))
+  fails "an incomplete search" (about days (with-fields [("incomplete_results", JBool True)] merged))
+  fails "an answer of another shape" (about days (object [("message", JStr "Not Found")]))
+  -- The digest waits, so that a day is posted once or not at all.
+  fails "an error about releases" ((releases-request, JNum 500) : searches days merged)
+  complaints <- load-text (scene.folder <> "/complaints")
+  expect ("the bot names the server: " <> complaints) (complaints == scene.stub <> " answered 500")
+  answer-with scene.answers (append quiet good)
+  silent <- run-bot scene ["run", bot.did, "1"]
+  let (unreachable, _) = silent
+  expect "the account's server must answer" (unreachable == 1)
+  absent (scene.folder <> "/bot.day")
+  recovered <- hourly scene
+  expect "the next run posts the news" (length-nat recovered == 2)
+  confused <- run-bot scene ["run", "nobody", scene.port]
+  let (misused, _) = confused
+  expect "a bad DID is a bad argument" (misused == 2))
+
+maker: String -> String
+maker key = "at://did:web:maker.test/app.bsky.feed.post/" <> key
+
+post-cid: String
+post-cid = "bafyreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy"
+
+-- | A post as the AppView shows it, which tags this account.
+shown: (key: String) -> (tagged: String) -> Json
+shown key tagged = object [
+  ("uri", JStr (maker key)), ("cid", JStr post-cid),
+  ("author", object [("did", JStr "did:web:maker.test"), ("handle", JStr "maker.test")]),
+  ("record", object [
+    ("$type", JStr "app.bsky.feed.post"), ("text", JStr "@person.test look"), ("createdAt", JStr "2026-12-23T00:00:00Z"),
+    ("facets", array [object [
+      ("index", object [("byteStart", JNum 0), ("byteEnd", JNum 12)]),
+      ("features", array [object [("$type", JStr "app.bsky.richtext.facet#mention"), ("did", JStr tagged)]])]])]),
+  ("indexedAt", JStr "2026-12-23T00:00:00Z")]
+
+-- | Like a post from the curator's account. Gives the key of the like.
+like: String -> String -> String -> [IO, Throw String] String
+like address token key = do
+  written <- post address "createRecord" token (object [
+    ("repo", JStr test-did), ("collection", JStr "app.bsky.feed.like"),
+    ("record", object [
+      ("$type", JStr "app.bsky.feed.like"), ("createdAt", JStr "2026-12-23T00:00:00Z"),
+      ("subject", object [("uri", JStr (maker key)), ("cid", JStr post-cid)])])]) 200
+  uri <- text-at ["uri"] written
+  need "a record key" (last (string-split-on "/" uri))
+
+-- | The keys of the reposts, with the posts that they lead to.
+reposted: Scene -> [IO, Throw String] List (String, String)
+reposted scene = do
+  records <- records-in scene "app.bsky.feed.repost"
+  gather (\record -> do
+    uri <- text-at ["uri"] record
+    key <- need "a record key" (last (string-split-on "/" uri))
+    subject <- text-at ["value", "subject", "uri"] record
+    (key, subject)) records
+
+-- | The curator's account is on another server, and the AppView knows two posts.
+-- Only the first tags the bot.
+showcase: [IO, Throw String] Unit
+showcase = with-account (\curator -> serve curator (\likes -> with-scene (\scene -> do
+  configure scene likes
+  -- No news is due.
+  store (scene.folder <> "/bot.day") (string/to-bytes "9998-12-31")
+  let views keys = ("GET /xrpc/app.bsky.feed.getPosts?" <> string/join (map (\key -> "uris=" <> uri/encode (maker key)) keys) "&",
+        object [("posts", array [shown "tagged" bot.did, shown "other" test-did])])
+  answer-with scene.answers (append quiet [views ["tagged", "other"], views ["other"]])
+  token <- token-of curator
+  _ <- like likes token "other"
+  key <- like likes token "tagged"
+  first <- hourly scene
+  expect "the bot reposts one post" (first == ["putRecord app.bsky.feed.repost/" <> key])
+  held <- reposted scene
+  expect "the repost follows the like" (held == [(key, maker "tagged")])
+  again <- hourly scene
+  expect "a second run changes nothing" (again == [])
+  _ <- post likes "deleteRecord" token (object [
+    ("repo", JStr test-did), ("collection", JStr "app.bsky.feed.like"), ("rkey", JStr key)]) 200
+  taken <- hourly scene
+  expect "the repost goes with the like" (taken == ["deleteRecord app.bsky.feed.repost/" <> key])
+  newer <- like likes token "tagged"
+  _ <- hourly scene
+  returned <- reposted scene
+  expect "a new like brings a new repost" (returned == [(newer, maker "tagged")])
+  configure scene scene.stub
+  emptied <- hourly scene
+  expect "an empty list of likes removes nothing" (emptied == [])
+  requests <- asked scene.answers
+  expect "the token stays on this machine" (not (any (string-contains "with a token" _) requests)))))
+
+previewed: [IO, Throw String] Unit
+previewed = with-stub (\answers stub -> with-folder (\folder -> do
+  let scene = Scene { folder, address = "", port = "", answers, stub }
+  -- The addresses that preview doesn't use are public ones.
+  settings folder "https://pds.example.com" stub "https://public.api.bsky.app" "https://bsky.network"
+  merged <- saved-merged
+  answer-with answers [
+    ("GET /search/issues?q=repo%3Aiand675%2Fcinch%20is%3Apr%20is%3Amerged%20merged%3A2026-12-23&sort=created&order=asc&per_page=100", merged),
+    (releases-request, array [])]
+  result <- run-bot scene ["preview", "2026-12-23"]
+  let (code, lines) = result
+  expect "preview succeeds" (code == 0)
+  only <- need "one post" (head lines)
+  record <- read-json "the post" (string/to-bytes only)
+  text <- text-at ["text"] record
+  expect "preview prints the digest" (length-nat lines == 1 && string-starts-with "6 pull requests were merged into Cinch on 23 December." text)
+  absent (folder <> "/bot.day")
+  wrong <- run-bot scene ["preview", "yesterday"]
+  let (misused, _) = wrong
+  expect "a day must be a date" (misused == 2)))
+
+cases: [IO] List test/Case
+cases = do
+  a <- scenario "a day's news, once" daily
+  b <- scenario "answers that the bot can't use" failures
+  c <- scenario "reposts that follow the curator's likes" showcase
+  d <- scenario "a preview" previewed
+  [a, b, c, d]

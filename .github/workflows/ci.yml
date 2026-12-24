@@ -89,6 +89,9 @@ jobs:
       - name: Create a did:plc in the official directory
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: mise run test:plc
+      - name: Post news and reposts from local answers
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: mise run test:bot
       - name: Extract package and restore an account
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: mise run test:package

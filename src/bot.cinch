@@ -1,0 +1,270 @@
+-- Posts news about Cinch, and reposts what people make with it. The program
+-- does what is due and exits, so run it often, beside the server and in the
+-- account directory. Give it a time limit: see src/remote.cinch.
+import address
+import algebra/semigroup ((<>))
+import check
+import config (read-file, settings)
+import console
+import data/list (concat)
+import data/path as path
+import data/result as result
+import data/string as string
+import data/time/date (Date)
+import effect/fs as fs
+import effect/http as http
+import effect/process as process
+import effect/time (now)
+import identifiers
+import loopback (Port, parse-port)
+import loopback as loopback
+import news
+import raw-json (object, parse, text-field)
+import remote (Client, open-client)
+import remote as remote
+import showcase
+import text/http (resp-body, resp-status)
+import text/json as json
+import text/json/types (FromJSON, either-decode-string)
+import text/scan (string-strip)
+import text/time/iso (date-from-string, date-to-string)
+import text/uri as uri
+
+-- | The bot's settings, in bot.json.
+data Settings deriving (FromJSON) = {
+  -- | The person whose likes choose the reposts, and the server that has them.
+  curator: Did, likes: Address,
+  github: Address, appview: Address, relay: Address }
+
+-- | The account that the bot writes to. Its token only goes to a `Port`, which
+-- is always on this machine.
+data Home = { did: Did, port: Port, token: String }
+
+data Failure
+  | BadArguments
+  | BadFile String
+  | NoAuthorities
+  | Unreachable Address http/Error
+  | Refused Address Nat
+  | Unreadable Address
+  | NoServer
+  | NotWritten String
+  | NotSaved
+  | NoTime
+
+usage: String
+usage = string/join [
+  "bot run DID PORT",
+  "  Post what is due from this account, whose server listens on this port.",
+  "bot preview DATE",
+  "  Print the posts about a day, such as 2026-12-23. Nothing is written."] "\n"
+
+explain: Failure -> String
+explain failure = case failure of
+  BadArguments -> usage
+  BadFile name -> "Cannot use " <> name
+  NoAuthorities -> "Cannot read the certificate authorities"
+  Unreachable address problem -> string/concat-all ["Cannot reach ", base-url address, ": ", http/render-error problem]
+  Refused address status -> string/concat-all [base-url address, " answered ", nat-to-string status]
+  Unreadable address -> base-url address <> " gave an answer of the wrong shape"
+  NoServer -> "The account's server gave no usable answer"
+  NotWritten problem -> "The account's server rejected a write: " <> problem
+  NotSaved -> "Cannot write " <> day-file
+  NoTime -> "The clock is out of range"
+
+-- | A query to a public server.
+ask: forall a. Client -> Address -> (path: String) -> (Json -> Option a) -> [IO] Result Failure a
+ask client address path read = do
+  answer <-? map-err (Unreachable address) (remote/get client address path)
+  _ <-? expect (answer.status == 200) (Refused address answer.status)
+  result/from-option (Unreadable address) (do
+    json <-? parse answer.body
+    read json)
+
+records-of: Did -> (collection: String) -> String
+records-of did collection = string/concat-all [
+  "/xrpc/com.atproto.repo.listRecords?repo=", uri/encode (render-did did), "&collection=", collection, "&limit=100"]
+
+-- | A query to the account's own server.
+ask-home: forall a. Home -> (path: String) -> (Json -> Option a) -> [IO] Result Failure a
+ask-home home path read = result/from-option NoServer (do
+  response <-? loopback/get home.port path None
+  _ <-? ensure (resp-status response == 200)
+  json <-? parse (resp-body response)
+  read json)
+
+-- | Change one record. False means that it wasn't as expected.
+change: Home -> (method: String) -> (collection: String) -> Tid -> List (String, Json) -> [IO] Result Failure Bool
+change home method collection key members = do
+  let target = [("repo", JStr (render-did home.did)), ("collection", JStr collection), ("rkey", JStr (render-tid key))]
+  let body = object (append target members)
+  response <-? result/from-option NoServer
+    (loopback/post home.port ("/xrpc/com.atproto.repo." <> method) (Some ("Bearer " <> home.token)) body)
+  let problem = do
+        json <-? parse (resp-body response)
+        text-field "error" json
+  case (resp-status response, problem) of
+    (200, _) -> do
+      say (string/concat-all [method, " ", collection, "/", render-tid key])
+      Ok True
+    (_, Some "InvalidSwap") -> Ok False
+    (_, Some name) -> Err (NotWritten name)
+    (_, None) -> Err NoServer
+
+-- | Write a record unless its key is taken. A run that stopped early may have
+-- written it already.
+add: Home -> (collection: String) -> Tid -> Json -> [IO] Result Failure Unit
+add home collection key record = do
+  _ <-? change home "putRecord" collection key [("swapRecord", JNull), ("record", record)]
+  Ok ()
+
+remove: Home -> (collection: String) -> Tid -> [IO] Result Failure Unit
+remove home collection key = do
+  _ <-? change home "deleteRecord" collection key []
+  Ok ()
+
+-- | Run an action on each item until one fails.
+each-ok: forall a. (a -> [IO] Result Failure Unit) -> List a -> [IO] Result Failure Unit
+each-ok action listed = case listed of
+  [] -> Ok ()
+  first : rest -> do
+    _ <-? action first
+    each-ok action rest
+
+-- | Every post about one day.
+posts-about: Client -> Settings -> Date -> [IO] Result Failure (List Post)
+posts-about client chosen day = do
+  merged <-? ask client chosen.github (merged-on day) parse-merged
+  recent <-? ask client chosen.github releases parse-releases
+  present <- now
+  Ok (cat-options (digest day present merged : map (announcement present) (filter (released-on day) recent)))
+
+-- | Holds the last day whose news is out. A post that was deleted by hand stays
+-- deleted, because the bot never goes back to a day.
+day-file: String
+day-file = "bot.day"
+
+last-day: [IO] Result Failure (Option Date)
+last-day = case read-file day-file of
+  None -> Ok None
+  Some raw -> do
+    day <-? result/from-option (BadFile day-file) (do
+      text <-? string/from-bytes raw
+      to-option (date-from-string (string-strip text)))
+    Ok (Some day)
+
+save-day: Date -> [IO] Result Failure Unit
+save-day day = do
+  let fresh = path/from-string (day-file <> ".new")
+  _ <-? map-err (const NotSaved) (fs/write fresh (string/to-bytes (date-to-string day)))
+  map-err (const NotSaved) (fs/rename fresh (path/from-string day-file))
+
+-- | Post the news that is due, unless that is done already.
+post-news: Home -> Client -> Settings -> [IO] Result Failure Unit
+post-news home client chosen = do
+  present <- now
+  day <-? result/from-option NoTime (due present)
+  last <-? last-day
+  if maybe False (_ >= day) last then Ok () else do
+    posts <-? posts-about client chosen day
+    _ <-? each-ok (\post -> add home "app.bsky.feed.post" post.key post.record) posts
+    save-day day
+
+-- | Make the reposts follow the curator's likes.
+follow-likes: Home -> Client -> Settings -> [IO] Result Failure Unit
+follow-likes home client chosen = do
+  likes <-? ask client chosen.likes (records-of chosen.curator "app.bsky.feed.like") parse-likes
+  held <-? ask-home home (records-of home.did "app.bsky.feed.repost") parse-reposts
+  let wanted = changes likes held
+  tagged <-? case wanted.unknown of
+    [] -> Ok []
+    unknown -> ask client chosen.appview (views-of unknown) (posts-tagging home.did)
+  present <- now
+  _ <-? each-ok (\(key, record) -> add home "app.bsky.feed.repost" key record) (reposts present tagged wanted.unknown)
+  each-ok (remove home "app.bsky.feed.repost") wanted.withdrawn
+
+-- | Ask the relay to follow the server. It ignores this while it is connected,
+-- and gives up on a server that it can't reach until it is asked again.
+request-crawl: Client -> Settings -> Option Hostname -> [IO] Result Failure Unit
+request-crawl client chosen host = case host of
+  None -> Ok ()
+  Some name -> do
+    let body = object [("hostname", JStr (render-hostname name))]
+    answer <-? map-err (Unreachable chosen.relay) (remote/post client chosen.relay "/xrpc/com.atproto.sync.requestCrawl" body)
+    expect (answer.status == 200) (Refused chosen.relay answer.status)
+
+load-settings: [IO] Result Failure Settings
+load-settings = result/from-option (BadFile "bot.json") (do
+  raw <-? read-file "bot.json"
+  text <-? string/from-bytes raw
+  to-option (either-decode-string text))
+
+load-client: [IO] Result Failure Client
+load-client = result/from-option NoAuthorities open-client
+
+-- | The parts don't depend on each other, so one that fails doesn't stop the
+-- others.
+run-bot: Did -> Port -> [IO] List (Result Failure Unit)
+run-bot did port = do
+  prepared <- (do
+    chosen <-? load-settings
+    client <-? load-client
+    server <-? result/from-option (BadFile "the server's settings") settings
+    token <-? result/from-option (BadFile "access.token") (do
+      raw <-? read-file "access.token"
+      text <-? string/from-bytes raw
+      Some (string-strip text))
+    Ok (Home { did, port, token }, client, chosen, server.host))
+  case prepared of
+    Err failure -> [Err failure]
+    Ok (home, client, chosen, host) -> do
+      news <- post-news home client chosen
+      reposts <- follow-likes home client chosen
+      crawl <- request-crawl client chosen host
+      [news, reposts, crawl]
+
+preview: Date -> [IO] Result Failure Unit
+preview day = do
+  chosen <-? load-settings
+  client <-? load-client
+  posts <-? posts-about client chosen day
+  each-ok (\post -> do
+    say (json/print post.record)
+    Ok ()) posts
+
+-- | An empty bot.stop stops the bot without stopping the server.
+run: List String -> [IO] List (Result Failure Unit)
+run args = case args of
+  ["run", did-text, port-text] -> case (parse-did did-text, parse-port port-text) of
+    (Some did, Some port) -> do
+      stopped <- read-file "bot.stop"
+      if is-some stopped then [Ok ()] else run-bot did port
+    _ -> [Err BadArguments]
+  ["preview", text] -> case date-from-string text of
+    Ok day -> do
+      outcome <- preview day
+      [outcome]
+    Err _ -> [Err BadArguments]
+  _ -> [Err BadArguments]
+
+main: [IO] Int
+main = do
+  outcomes <- run (option-args process/args)
+  report 0 outcomes
+
+option-args: Result process/Error (List String) -> List String
+option-args found = case found of
+  Ok args -> args
+  Err _ -> []
+
+-- | Print every failure. The exit status is 2 for bad arguments and 1 for
+-- anything else.
+report: Int -> List (Result Failure Unit) -> [IO] Int
+report code outcomes = case outcomes of
+  [] -> code
+  Ok _ : rest -> report code rest
+  Err failure : rest -> do
+    complain (explain failure)
+    report (case failure of
+      BadArguments -> 2
+      _ -> 1) rest

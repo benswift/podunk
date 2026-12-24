@@ -15,7 +15,7 @@ _.path = [".work/llvm/usr/lib/llvm-21/bin", ".work/cinch/seed/target/release"]
 run = "sh tools/setup.sh"
 
 [tasks.build]
-depends = ["offline-build", "live-build", "server-build", "plc-build"]
+depends = ["offline-build", "live-build", "server-build", "plc-build", "bot-build"]
 
 [tasks.offline-build]
 run = "sh tools/build-native.sh offline"
@@ -23,7 +23,7 @@ sources = ["src/*.cinch", "src/offline/*.cinch", "native/*.c", "tools/build-nati
 outputs = [".work/offline"]
 
 [tasks.check]
-run = ["cinch check src/server.cinch", "cinch check src/plc.cinch", "cinch check src/offline.cinch", "cinch check src/live.cinch"]
+run = ["cinch check src/server.cinch", "cinch check src/plc.cinch", "cinch check src/bot.cinch", "cinch check src/offline.cinch", "cinch check src/live.cinch"]
 
 [tasks.test]
 depends = ["offline-build"]
@@ -43,7 +43,7 @@ run = "node tools/reference/catalog.mjs"
 run = "node tools/appview/dpop.mjs"
 
 [tasks.clean]
-run = "rm -rf src/build probes/build .work/*.o .work/offline .work/offline.ll* .work/server .work/server.ll* .work/plc .work/plc.ll* .work/pq .work/pq.ll* .work/live .work/live.ll*"
+run = "rm -rf src/build probes/build .work/*.o .work/offline .work/offline.ll* .work/server .work/server.ll* .work/plc .work/plc.ll* .work/bot .work/bot.ll* .work/pq .work/pq.ll* .work/live .work/live.ll*"
 
 [tasks."test:integration"]
 depends = ["server-build", "live-build"]
@@ -71,6 +71,11 @@ outputs = [".work/server"]
 run = "sh tools/build-native.sh plc"
 sources = ["src/*.cinch", "native/*.c", "tools/build-native.sh", "tools/cinch-revision"]
 outputs = [".work/plc"]
+
+[tasks.bot-build]
+run = "sh tools/build-native.sh bot"
+sources = ["src/*.cinch", "native/*.c", "tools/build-native.sh", "tools/cinch-revision"]
+outputs = [".work/bot"]
 
 [tasks.serve]
 depends = ["server-build"]
@@ -112,6 +117,11 @@ timeout = "5m"
 [tasks."test:plc"]
 depends = ["server-build", "plc-build", "live-build"]
 run = ".work/live plc"
+timeout = "5m"
+
+[tasks."test:bot"]
+depends = ["server-build", "bot-build", "live-build"]
+run = ".work/live bot"
 timeout = "5m"
 
 [tasks."test:systemd"]

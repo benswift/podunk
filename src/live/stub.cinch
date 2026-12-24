@@ -1,0 +1,84 @@
+-- Fixed answers in place of public servers. The stub runs as a second process
+-- of the live tests, because a program under test asks it for answers while the
+-- test waits for that program.
+import algebra/semigroup ((<>))
+import config (read-file)
+import data/bytes as bytes
+import data/bytes/build as build
+import data/option as option
+import data/path as path
+import data/string as string
+import effect/fs as fs
+import effect/http/server as server
+import effect/net as net
+import effect/throw (Throw)
+import live/harness
+import live/web
+import raw-json (field, object, parse)
+import stream (http-limits)
+import text/http (WireRequest, WireResponse, req-body, req-header, req-method, req-request-uri)
+import text/http as http
+import text/json as json
+import text/scan (string-split-on)
+
+export stub, with-stub, answer-with, asked, clear-asked
+
+-- | Answer from a folder until something stops the process. answers.json has the
+-- body for each request, such as "GET /path?query". A number there is an error
+-- status, and a request that isn't there gets a 404.
+stub: String -> [IO, Throw String] Unit
+stub folder = do
+  opened <- net/listen "127.0.0.1" 0
+  listener <- need "a listening socket" (to-option opened)
+  bound <- net/listener-addr listener
+  address <- need "an address" (to-option bound)
+  ioWrite (string/to-bytes (string/concat-all ["http://", address, "\n"]))
+  served <- server/serve-listener-n http-limits listener 0 (server/handler-func (respond folder))
+  _ <- need "the stub serves" (to-option served)
+  ()
+
+log-file: String -> String
+log-file folder = folder <> "/asked"
+
+answers-file: String -> String
+answers-file folder = folder <> "/answers.json"
+
+respond: String -> WireRequest -> [IO] WireResponse
+respond folder request = do
+  let name = string/concat-all [req-method request, " ", req-request-uri request]
+  let secret = if is-some (req-header request "Authorization") then " with a token" else ""
+  let line = build/concat [string/to-bytes (string/concat-all [name, secret, " "]), req-body request, string/to-bytes "\n"]
+  earlier <- read-file (log-file folder)
+  ignore (fs/write (path/from-string (log-file folder)) (build/concat [option/from (bytes/new 0) earlier, line]))
+  held <- read-file (answers-file folder)
+  case (do
+    raw <-? held
+    answers <-? parse raw
+    field name answers) of
+      None -> http/response-text 404 "no such answer"
+      Some (JNum status) -> http/response-text (if status == 429 then 429 else 500) "an error"
+      Some (JStr text) -> http/response-text 200 text
+      Some json -> http/response-bytes 200 "application/json" (string/to-bytes (json/print json))
+
+-- | Run an action beside a stub. It gets the stub's folder and its address.
+with-stub: forall a. (String -> String -> [IO, Throw String] a) -> [IO, Throw String] a
+with-stub action = with-folder (\folder -> do
+  program <- absolute ".work/live"
+  with-server (Launch { program, args = ["stub", folder], folder = None, env = [] }) (action folder))
+
+-- | Replace the stub's answers, with one for each request.
+answer-with: String -> List (String, Json) -> [IO, Throw String] Unit
+answer-with folder answers = do
+  let content = string/to-bytes (json/print (object answers))
+  _ <- need "one answer for each request" (parse content)
+  store (answers-file folder) content
+
+-- | Every request so far, one to a line, each with its body.
+asked: String -> [IO, Throw String] List String
+asked folder = do
+  held <- read-file (log-file folder)
+  text <- need "the requests are text" (string/from-bytes (option/from (bytes/new 0) held))
+  filter (_ /= "") (string-split-on "\n" text)
+
+clear-asked: String -> [IO, Throw String] Unit
+clear-asked folder = store (log-file folder) (bytes/new 0)

@@ -51,6 +51,20 @@ server, the owner can replace it with the rotation key.
 The directory keeps every operation forever. `plc submit` checks the signature
 and the DID before it sends anything, and reads the entry back afterwards.
 
+## The news bot
+
+The bot reads the operator token from the account directory and sends it to a port
+on this machine only. The compiler rejects code that sends it to one of the
+addresses in bot.json.
+
+Pull request titles come from strangers. They go into a post as plain text, so a
+title can't mention or link to anyone. The bot reposts what the curator likes, if
+the post mentions the account. Whoever controls the curator's account, or the
+server that holds it, can therefore choose the bot's reposts.
+
+The bot's HTTPS client checks certificates and ignores its own time limits, so run
+the bot under `timeout`.
+
 ## Availability
 
 The server handles one request at a time.

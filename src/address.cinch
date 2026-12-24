@@ -3,7 +3,9 @@ import algebra/semigroup ((<>))
 import category/functor ((<$>))
 import data/string as string
 import identifiers
+import raw-json (from-text)
 import strings (strip-prefix)
+import text/json/types (FromJSON)
 import text/strconv (parse-uint)
 
 export Address (..), parse-address, base-url
@@ -13,6 +15,9 @@ data Address
   | Loopback U64
   -- | A public name, over HTTPS.
   | Public Hostname
+
+instance FromJSON_Address: FromJSON Address
+  parse-json value = from-text "address" parse-address value
 
 parse-address: String -> Option Address
 parse-address text = case (strip-prefix "https://" text, strip-prefix "http://127.0.0.1:" text) of

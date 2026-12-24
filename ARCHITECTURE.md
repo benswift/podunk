@@ -14,7 +14,7 @@ subfolders, and `cinch check` reaches them only through their program.
 
 | Group | Modules |
 | --- | --- |
-| Helpers | check, strings, numbers, base58, buffer, raw-json, jwt |
+| Helpers | check, strings, numbers, base58, buffer, console, raw-json, jwt |
 | Protocol types | identifiers, address, repo-path, content, model, cbor, formats, language, signatures, identity, scopes |
 | Repository | mst, tree, blockset, car, restore, commit, diff, undo, repository |
 | Lexicon | catalog (generated), graphemes, lexicon |
@@ -25,11 +25,12 @@ subfolders, and `cinch check` reaches them only through their program.
 | OAuth | dpop, clients, forms, grants, possession, authorize, tokens, oauth |
 | Server | wire, subscribers, stream, routes, handlers, server |
 | Operator tools | pq, genesis, plc |
+| News bot | news, showcase, bot |
 | Tests | offline and live, with their cases in src/offline and src/live |
 
-The programs are server, pq, plc, offline and live. The package includes pq, which
-makes an account's ML-DSA public key and verifies a backup's signature, and plc,
-which creates a did:plc.
+The programs are server, pq, plc, bot, offline and live. The package includes pq,
+which makes an account's ML-DSA public key and verifies a backup's signature, and
+plc, which creates a did:plc.
 
 ## A request
 
@@ -299,6 +300,29 @@ them. Every scope in a request must be known. src/writes.cinch checks each
 write in a request against the grant, and OAuth writes always keep the Lexicon
 checks on. `putRecord` needs both `create` and `update`, because the repository
 decides which one it is. No scope allows uploads.
+
+## The news bot
+
+The bot is a client of the server and runs once an hour. It posts yesterday's
+Cinch news, reposts what the curator has liked, takes back a repost when its like
+is gone, and asks the relay to follow the server. src/news.cinch and
+src/showcase.cinch turn answers from other servers into records and have no
+effects. src/bot.cinch asks for the answers and writes the records.
+
+A record's key comes from what the record is about: the day of a digest, the time
+of a release or the key of the curator's like. The bot writes with `putRecord` and
+`swapRecord: null`, which fails if the record exists, so a run that stopped half
+way can be repeated. After it has posted a day's news it saves the day, so a post
+that the operator deletes stays deleted. The bot never goes back to an earlier day,
+so days that it misses have no posts.
+
+The bot reposts a post only if the AppView shows that it mentions the account, at
+the version that the curator liked. The curator's likes come from the server that
+holds them. A like that has fallen off the first page keeps its repost.
+
+The operator's token goes only to a port on this machine. The bot has no other
+credentials, so GitHub, the AppView, the relay and the curator's server see
+anonymous requests.
 
 ## Settings
 

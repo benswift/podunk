@@ -195,7 +195,7 @@ container runs it every hour under `timeout`, because Cinch's HTTPS client
 checks certificates but does not apply its own time limits to a stalled server.
 
 - Ask GitHub's search for the pull requests merged on the previous day, in UTC,
-  without credentials. Post the number, the titles that fit in 300 graphemes and
+  without credentials. Post the number, the titles that fit in 300 characters and
   a link card for the full list. A link card has no byte offsets to get wrong.
   Post nothing on a quiet day.
 - Make one post for each release published that day, unless GitHub marks it as a
