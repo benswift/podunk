@@ -139,7 +139,7 @@ run-upgrade did = do
   _ <-? result/from-option InvalidData (startup Upgrade owner)
   Ok ()
 
-run-recover: String -> String -> String -> [IO] Result Failure Unit
+run-recover: (did: String) -> (head: String) -> (pin-file: String) -> [IO] Result Failure Unit
 run-recover did head pin-file = do
   owner <-? parse-owner did
   expected <-? result/from-option BadArguments (parse-cid head)
@@ -148,14 +148,14 @@ run-recover did head pin-file = do
 read-archive: String -> [IO] Result Failure Bytes
 read-archive file = map-err (const FileMissing) (fs/read (path/from-string file))
 
-run-import: String -> String -> String -> String -> [IO] Result Failure Unit
+run-import: (did: String) -> (did-key: String) -> (head: String) -> (file: String) -> [IO] Result Failure Unit
 run-import did did-key head file = do
   signer <-? result/from-option BadArguments (parse-identity did did-key)
   expected <-? result/from-option BadArguments (parse-cid head)
   archive <-? read-archive file
   map-err NotImported (import-archive signer expected archive)
 
-run-fixture: String -> String -> String -> [IO] Result Failure Unit
+run-fixture: (did: String) -> (did-key: String) -> (file: String) -> [IO] Result Failure Unit
 run-fixture did did-key file = do
   identity <-? result/from-option BadArguments (parse-identity did did-key)
   archive <-? read-archive file

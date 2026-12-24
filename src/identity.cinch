@@ -10,7 +10,7 @@ export Identity (..), parse-identity, web-document
 data Identity = { did: Did, key: PublicKey }
 
 -- | A DID with its signing key as a `did:key`.
-parse-identity: String -> String -> Option Identity
+parse-identity: (did: String) -> (did-key: String) -> Option Identity
 parse-identity owner did-key = do
   did <-? parse-did owner
   key <-? parse-did-key did-key

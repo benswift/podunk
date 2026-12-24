@@ -28,7 +28,7 @@ rewind items tree = case items of
 
 -- | Whether a commit's blocks prove that these changes, and no others at
 -- those paths, lead from one tree root to the next.
-inverts: Cid -> Cid -> List Change -> BlockSet -> Bool
+inverts: (before: Cid) -> (after: Cid) -> List Change -> BlockSet -> Bool
 inverts before after items blocks = option/from False (do
   tree <-? open-tree after blocks
   earlier <-? rewind items tree

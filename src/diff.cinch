@@ -31,7 +31,7 @@ by-path index = hash-map/from-pairs (map (\(path, cid) -> (render-path path, cid
 
 -- | Every path that differs between two indexes, once each. An update
 -- carries the previous CID, then the new one.
-changes: Index -> Index -> List Change
+changes: (before: Index) -> (after: Index) -> List Change
 changes before after =
   let
     old = by-path before

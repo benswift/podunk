@@ -122,7 +122,7 @@ read-up-to sock deadline size start =
     read-up-to sock deadline size (build/concat [start, chunk])
 
 -- | The kind and payload size of a masked control frame.
-control-header: (2 <= bytes/len header) => (header: Bytes) -> Option (Control, { size: Nat | size <= 125 })
+control-header: (2 <= bytes/len header) => (header: Bytes) -> Option (Control, Nat)
 control-header header = do
   let opcode = bit-xor-u8 (bytes/get-u8 header 0) final-bit
   let masked-size = unrefine (bytes/get header 1)

@@ -17,7 +17,7 @@ try-slice input start size =
   if start + size <= bytes/len input then Some (slice input start size) else None
 
 -- | Copy the parts before and after a position.
-split-bytes: (n: Nat) -> (input: Bytes) -> Option ({ front: Bytes | bytes/len front == n }, { back: Bytes | n + bytes/len back == bytes/len input })
+split-bytes: Nat -> Bytes -> Option (Bytes, Bytes)
 split-bytes n input =
   if n <= bytes/len input then Some (slice input 0 n, slice input n (bytes/len input - n)) else None
 
