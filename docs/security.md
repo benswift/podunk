@@ -65,12 +65,12 @@ records.
 
 | Records | CAR | Read | Write | Peak memory |
 |---:|---:|---:|---:|---:|
-| 1 | 570 B | 1 ms | 5 ms | 18 MiB |
-| 200 | 53 kB | 1 ms | 17 ms | 19 MiB |
-| 1,000 | 263 kB | 1 ms | 51 ms | 23 MiB |
-| 4,000 | 1.0 MB | 2 ms | 193 ms | 40 MiB |
-| 8,000 | 2.1 MB | 2 ms | 388 ms | 62 MiB |
-| 70 | 4.1 MB | 3 ms | 55 ms | 73 MiB |
+| 1 | 570 B | 1 ms | 6 ms | 18 MiB |
+| 200 | 53 kB | 1 ms | 7 ms | 19 MiB |
+| 1,000 | 263 kB | 1 ms | 7 ms | 22 MiB |
+| 4,000 | 1.0 MB | 2 ms | 16 ms | 36 MiB |
+| 8,000 | 2.1 MB | 2 ms | 26 ms | 52 MiB |
+| 70 | 4.1 MB | 3 ms | 31 ms | 72 MiB |
 
 The last row uses 59,000-byte records near the 4 MiB snapshot limit.
 A write that would pass the limit fails and leaves the head unchanged.

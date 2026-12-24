@@ -182,8 +182,8 @@ Tree nodes pass through the same decoder. The
 [repository specification](https://atproto.com/specs/repository#security-considerations)
 advises such a limit, because an account can search for record keys that
 all land in one node. A write that puts more than 1,024 keys in a node
-leaves the repository unchanged, but returns 500 where 400 would be
-correct. No test covers it.
+returns `InvalidRequest` and leaves the repository unchanged. Offline and
+server tests cover 1,024 and 1,025 keys.
 
 ## Consent and scoped writes
 

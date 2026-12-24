@@ -21,7 +21,7 @@ import path
 import relation/eq
 import restore
 import text/show (nat-to-string)
-import tree
+import tree hiding (entries)
 
 export tree-cases, proof-verdict
 

@@ -4,7 +4,6 @@ import assemble
 import batch
 import blobs
 import category/functor ((<$>))
-import cbor (encode)
 import check
 import clock
 import config (local-handle)
@@ -14,17 +13,15 @@ import data/json
 import data/list
 import data/option
 import data/result
-import diff
-import event (commit-slice)
+import event (slice-of, proves)
 import head
 import identity
 import json (array, object, parse)
 import lexicon (Catalog)
 import listing (commit-json)
 import model
-import path
 import relation/eq
-import repository (VerifiedRepo, verify-repo)
+import repository (VerifiedRepo, Draft, draft-changes, draft-records)
 import repository as repo
 import storage
 import syntax
@@ -69,12 +66,6 @@ writes changes = case changes of
   One write _ -> [write]
   Many items -> items
 
--- Unchanged records had their blobs checked when they were written.
-changed-blobs: VerifiedRepo -> List Change -> List Blob
-changed-blobs source items =
-  let written = filter-map (\item -> repo/lookup-record (changed-path item) source) items
-  in concat-map (\item -> blobs-in item.value) written
-
 -- | What a response says about one write. A deletion leaves no record to
 -- describe.
 written: Catalog -> Validation -> VerifiedRepo -> Write -> List (String, Json)
@@ -101,23 +92,22 @@ results catalog request source =
     One write _ -> describe write
     Many items -> [("results", array (map (\write -> object (("$type", JStr (result-type write)) : describe write)) items))]
 
--- | Whether the repository already holds what a single write asks for.
-settled: Changes -> List (RepoPath, Value) -> VerifiedRepo -> Bool
-settled changes records source = case changes of
-  One (Put path _) _ ->
-    let wanted = (\value -> identify DagCbor (encode value)) <$> lookup path records
-    in is-some wanted && wanted == ((.cid) <$> repo/lookup-record path source)
+-- | Whether a single write asks for what the repository already holds.
+settled: Changes -> Draft -> Bool
+settled changes next = case changes of
+  One (Put _ _) _ -> is-empty (draft-changes next)
   _ -> False
 
--- Sign the new contents, verify the result as a reader would, then store it.
-persist: Identity -> Head -> Tid -> List (RepoPath, Value) -> [IO] Result WriteError Head
-persist identity head rev records = do
-  built <-? option-to-result WriteUnavailable (local-repo identity.did rev records)
-  next <-? option-to-result WriteUnavailable (verify-repo identity built.archive)
-  slice <-? option-to-result InvalidWrite (commit-slice head.repo next)
-  stored <- blobs-valid (changed-blobs next slice.changes)
+-- Sign the draft, check that the commit event proves the step, then store it.
+persist: Identity -> Head -> Tid -> Draft -> [IO] Result WriteError Head
+persist identity head rev draft = do
+  -- Unchanged records had their blobs checked when they were written.
+  stored <- blobs-valid (concat-map (\item -> blobs-in item.value) (draft-records draft))
   _ <-? expect stored InvalidWrite
-  result <- replace-head head.snapshot.packed built.archive
+  next <-? option-to-result WriteUnavailable (next-repo identity head.repo rev draft)
+  slice <-? option-to-result InvalidWrite (slice-of next (draft-changes draft))
+  _ <-? expect (proves head.repo next slice) WriteUnavailable
+  result <- replace-head head.snapshot.packed (repo/archive next)
   case result of
     Saved snapshot -> Ok (Head { repo = next, snapshot })
     Stale -> Err SwapConflict
@@ -138,8 +128,9 @@ write-records catalog identity head authority procedure body = do
     -- Deleting a record that is not there succeeds and commits nothing.
     One (Delete path) _ | is-none (repo/lookup-record path head.repo) -> Ok (object [], head)
     changes -> do
-      records <-? apply-writes catalog request.validation (repo/contents head.repo) (writes changes)
-      if settled changes records head.repo then Ok (object (results catalog request head.repo), head) else do
+      wanted <-? edits catalog request.validation (repo/has-record head.repo) (writes changes)
+      draft <-? option-to-result InvalidWrite (repo/draft head.repo wanted)
+      if settled changes draft then Ok (object (results catalog request head.repo), head) else do
         _ <-? expect (rev > repo/rev head.repo) WriteUnavailable
-        next <-? persist identity head rev records
+        next <-? persist identity head rev draft
         Ok (object (append-list (results catalog request next.repo) [("commit", commit-json next.repo)]), next)

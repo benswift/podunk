@@ -1,69 +1,30 @@
--- Reading a record tree back out of its blocks.
+-- Reading a complete record tree back out of an archive's blocks.
 import blockset
-import cbor (decode)
-import buffer
 import check
 import content
 import data/list
-import data/nat
 import data/option
-import data/string
-import model
 import tree
 
 export restore-tree, restore-index
 
--- | A key has at most 128 pairs of leading zero bits, so no valid tree has
--- more layers than this.
-max-layers: Nat
-max-layers = 129
+-- | Read a complete tree and return the blocks it did not use.
+restore-index: Cid -> BlockSet -> Option (Tree, BlockSet)
+restore-index cid blocks = do
+  tree <-? open-tree cid blocks
+  _ <-? entries tree
+  others <-? take-all (nodes tree) blocks
+  Some (tree, others)
 
--- | Blocks not yet reached and the entries found so far, last key first.
-data Walk = { blocks: BlockSet, found: List (TreeKey, Cid) }
-
-expand-key: String -> I64 -> Bytes -> Option TreeKey
-expand-key previous shared suffix = do
-  size <-? checked-nat-from-i64 shared
-  prefix <-? try-slice (string-to-bytes previous) 0 size
-  head <-? string-from-bytes prefix
-  rest <-? string-from-bytes suffix
-  tree-key (string-concat head rest)
-
-visit: Nat -> Value -> Walk -> Option Walk
-visit depth link walk = case link of
-  Null -> Some walk
-  Link target -> if depth == 0 then None else do
-    (block, blocks) <-? take-block target walk.blocks
-    node <-? decode (block-bytes block)
-    case node of
-      Fields [("e", Items entries), ("l", left)] -> do
-        next <-? visit (depth - 1) left (Walk { ..walk, blocks = blocks })
-        visit-entries (depth - 1) "" entries next
-      _ -> None
-  _ -> None
-
-visit-entries: Nat -> String -> List Value -> Walk -> Option Walk
-visit-entries depth previous entries walk = case entries of
-  [] -> Some walk
-  Fields [("k", Binary suffix), ("p", Integer shared), ("t", right), ("v", Link cid)] : rest -> do
-    key <-? expand-key previous shared suffix
-    let name = render-tree-key key
-    _ <-? ensure (maybe True (\(last-key, _) -> render-tree-key last-key < name) (head walk.found))
-    next <-? visit depth right (Walk { ..walk, found = (key, cid) : walk.found })
-    visit-entries depth name rest next
-  _ -> None
-
--- | Read a tree in key order and return the blocks it did not use. The
--- rebuilt root must match, so the tree is canonical.
-restore-index: Cid -> BlockSet -> Option (List (TreeKey, Cid), BlockSet)
-restore-index root blocks = do
-  walk <-? visit max-layers (Link root) (Walk { blocks, found = [] })
-  let index = reverse walk.found
-  rebuilt <-? tree-root index
-  if rebuilt == root then Some (index, walk.blocks) else None
+take-all: List Block -> BlockSet -> Option BlockSet
+take-all wanted blocks = case wanted of
+  [] -> Some blocks
+  block : rest -> do
+    (_, others) <-? take-block (block-cid block) blocks
+    take-all rest others
 
 -- | Read an archive that contains tree nodes only.
 restore-tree: Cid -> List Block -> Option (List (TreeKey, Cid))
-restore-tree root blocks = do
-  (index, others) <-? restore-index root (block-set blocks)
-  if is-empty (block-cids others) then Some index else None
+restore-tree cid blocks = do
+  (tree, others) <-? restore-index cid (block-set blocks)
+  if is-empty (block-cids others) then entries tree else None

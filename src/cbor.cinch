@@ -17,13 +17,14 @@ import numbers
 import relation/eq
 import relation/ord
 
-export encode, decode
+export encode, decode, max-entries
 
 -- Limits on one document, which bound the work an archive can cause.
 
 max-depth: Nat
 max-depth = 64
 
+-- | The most items in a list or members in a map.
 max-entries: Nat
 max-entries = 1024
 

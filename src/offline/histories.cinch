@@ -16,7 +16,7 @@ import model
 import offline/inputs
 import relation/eq
 import strings (split)
-import tree
+import tree hiding (entries)
 
 export history-cases
 
@@ -50,25 +50,52 @@ apply-all index writes = case writes of
     next <-? apply index write
     apply-all next rest
 
--- | Apply a commit's writes and compare the root with the recorded one.
-follow: Index -> Json -> Option (Index, Bool)
-follow index commit = do
+-- | Apply one write to a tree.
+edit: Tree -> Json -> Option Tree
+edit tree json = do
+  parts <-? items json
+  case parts of
+    [action, path, n] -> do
+      verb <-? text action
+      name <-? text path
+      key <-? tree-key name
+      if verb == "delete" then remove key tree else do
+        cid <-? numbered n
+        insert key cid tree
+    _ -> None
+
+edit-all: Tree -> List Json -> Option Tree
+edit-all tree writes = case writes of
+  [] -> Some tree
+  write : rest -> do
+    next <-? edit tree write
+    edit-all next rest
+
+-- | A list of records and the tree that the same writes made.
+type Version = (Index, Tree)
+
+-- | Apply a commit's writes. A new tree and the edited one must both have
+-- the recorded root.
+follow: Version -> Json -> Option (Version, Bool)
+follow (index, tree) commit = do
   writes <-? list-field "writes" commit
   next <-? apply-all index writes
-  root <-? text-field "root" commit
-  Some (next, (render-cid <$> tree-root next) == Some root)
+  edited <-? edit-all tree writes
+  recorded <-? text-field "root" commit
+  Some ((next, edited), (render-cid <$> tree-root next) == Some recorded && render-cid (block-cid (root edited)) == recorded)
 
-agrees: Index -> List Json -> Option Bool
-agrees index commits = case commits of
+agrees: Version -> List Json -> Option Bool
+agrees version commits = case commits of
   [] -> Some True
   commit : rest -> do
-    (next, same) <-? follow index commit
+    (next, same) <-? follow version commit
     if same then agrees next rest else Some False
 
 history: Json -> Option (List Check)
 history json = do
   commits <-? list-field "commits" json
-  Some [holds "every root" (agrees [] commits)]
+  start <-? plant []
+  Some [holds "every root" (agrees ([], start) commits)]
 
 -- | A tree of one record, which some of the writes empty on the way.
 emptied: Json -> Option (List Check)
@@ -81,7 +108,8 @@ emptied json = do
       cid <-? numbered n
       Some [(key, cid)]
     _ -> None
-  (_, same) <-? follow start json
+  tree <-? plant start
+  (_, same) <-? follow (start, tree) json
   Some [assert "root" same]
 
 -- | The JSON on each line of a file.

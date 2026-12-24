@@ -1,5 +1,7 @@
 -- The messages of `com.atproto.sync.subscribeRepos`.
 import account
+import blockset
+import car (read-car)
 import cbor (encode)
 import check
 import data/bytes
@@ -14,8 +16,9 @@ import relation/ord
 import repository (VerifiedRepo)
 import repository as repo
 import syntax
+import undo
 
-export Stamp (..), Slice (..), commit-slice, commit-frame, sync-frame, account-frame
+export Stamp (..), Slice (..), commit-slice, slice-of, proves, commit-frame, sync-frame, account-frame
 export Notice (..), notice-frame
 
 -- | Where an event sits in the stream.
@@ -50,12 +53,21 @@ event kind stamp body =
 -- | The exact slice that live delivery and replay send. Writers check it
 -- before they store a commit.
 commit-slice: VerifiedRepo -> VerifiedRepo -> Option Slice
-commit-slice before after = do
-  let items = changes (repo/index before) (repo/index after)
+commit-slice before after = slice-of after (changes (repo/index before) (repo/index after))
+
+-- | The slice for changes that are already known.
+slice-of: VerifiedRepo -> List Change -> Option Slice
+slice-of after items = do
   _ <-? ensure (list-length items <= max-changes)
   car <-? repo/record-proof after (map changed-path items)
   _ <-? ensure (bytes-len car <= max-commit-bytes)
   Some (Slice { changes = items, car })
+
+-- | Whether a slice alone proves the step between two versions.
+proves: VerifiedRepo -> VerifiedRepo -> Slice -> Bool
+proves before after slice = from-option False (do
+  (_, blocks) <-? read-car slice.car
+  Some (inverts (repo/data-root before) (repo/data-root after) slice.changes (block-set blocks)))
 
 -- | The event for a commit, given the repository it replaced.
 commit-frame: Stamp -> VerifiedRepo -> VerifiedRepo -> Option Bytes

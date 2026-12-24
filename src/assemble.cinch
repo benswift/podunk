@@ -1,19 +1,21 @@
--- Building and signing a complete repository archive.
+-- Signing a complete repository archive or the next version of one.
 import car
 import cbor (encode)
 import commit
 import content
 import data/list
 import data/option
+import identity
 import function/combinators (snd)
 import model
 import path
+import repository (VerifiedRepo, Draft, draft-commit, accept)
 import signatures
 import signer
 import syntax
 import tree
 
-export Assembled (..), local-repo, once-repo
+export Assembled (..), local-repo, once-repo, next-repo
 
 -- | A signed archive and the public key that verifies it.
 data Assembled = { public: PublicKey, archive: Bytes }
@@ -35,3 +37,10 @@ local-repo owner rev records = assemble sign-local owner rev records
 -- | Build a repository signed by a key that is then discarded.
 once-repo: Curve -> Did -> Tid -> List (RepoPath, Value) -> [IO] Option Assembled
 once-repo curve owner rev records = assemble (sign-once curve) owner rev records
+
+-- | Sign a draft with the account key as the version after a repository.
+next-repo: Identity -> VerifiedRepo -> Tid -> Draft -> [IO] Option VerifiedRepo
+next-repo identity before rev next = do
+  let commit = draft-commit identity.did rev next
+  signed <-? sign-local (signed-bytes commit)
+  accept identity before next (seal-commit commit signed.sig)

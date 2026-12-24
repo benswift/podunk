@@ -9,6 +9,7 @@ import data/list
 import data/option
 import data/result
 import data/string
+import diff (Edit)
 import json (field, items, optional, text, text-field)
 import lexicon
 import model
@@ -18,7 +19,7 @@ import syntax
 
 export Procedure (..), Request (..), Changes (..), parse-request
 export Write (..), write-path, Expectation, holds
-export Validation (..), validation-status, WriteError (..), apply-writes
+export Validation (..), validation-status, WriteError (..), edits
 
 data Procedure
   | CreateRecord
@@ -199,30 +200,31 @@ accept catalog validation path record = do
     value <-? record-from-json record
     decode (encode value))
 
-apply-write: Catalog -> Validation -> List (RepoPath, Value) -> Write -> [IO] Result WriteError (List (RepoPath, Value))
-apply-write catalog validation records write =
+-- | The edit for one write, given whether its path has a record.
+edit-for: Catalog -> Validation -> Bool -> Write -> [IO] Result WriteError Edit
+edit-for catalog validation taken write =
   let
-    others = filter (\(path, _) -> path /= write-path write) records
-    taken = is-some (lookup (write-path write) records)
-    replace = \path record -> do
+    path = write-path write
+    replace = \record -> do
       value <-? accept catalog validation path record
-      Ok ((path, value) : others)
+      Ok (path, Some value)
   in case write of
-    Put path record -> replace path record
-    Create path record -> do
+    Put _ record -> replace record
+    Create _ record -> do
       _ <-? expect (not taken) InvalidWrite
-      replace path record
-    Update path record -> do
+      replace record
+    Update _ record -> do
       _ <-? expect taken InvalidWrite
-      replace path record
+      replace record
     Delete _ -> do
       _ <-? expect taken InvalidWrite
-      Ok others
+      Ok (path, None)
 
--- | Apply every write or none of them.
-apply-writes: Catalog -> Validation -> List (RepoPath, Value) -> List Write -> [IO] Result WriteError (List (RepoPath, Value))
-apply-writes catalog validation records writes = case writes of
-  [] -> Ok records
+-- | Turn writes to different paths into edits, or reject them all.
+edits: Catalog -> Validation -> (RepoPath -> Bool) -> List Write -> [IO] Result WriteError (List Edit)
+edits catalog validation taken writes = case writes of
+  [] -> Ok []
   write : rest -> do
-    next <-? apply-write catalog validation records write
-    apply-writes catalog validation next rest
+    first <-? edit-for catalog validation (taken (write-path write)) write
+    others <-? edits catalog validation taken rest
+    Ok (first : others)

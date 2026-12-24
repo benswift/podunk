@@ -1,0 +1,37 @@
+-- Checking a commit as a relay does, by undoing its changes on the blocks
+-- that came with it.
+import blockset
+import check
+import content
+import data/list
+import data/option
+import diff
+import relation/eq
+import tree
+
+export inverts
+
+-- | Undo one change. A create or update must hold the CID it claims.
+undo: Change -> Tree -> Option Tree
+undo change tree =
+  let key = record-key (changed-path change)
+  in case (change, lookup-key key tree) of
+    (Created _ cid, Found held) | held == cid -> remove key tree
+    (Updated _ old cid, Found held) | held == cid -> insert key old tree
+    (Deleted _ old, Missing) -> insert key old tree
+    _ -> None
+
+undo-all: List Change -> Tree -> Option Tree
+undo-all items tree = case items of
+  [] -> Some tree
+  change : rest -> do
+    earlier <-? undo change tree
+    undo-all rest earlier
+
+-- | Whether a commit's blocks prove that these changes, and no others at
+-- those paths, lead from one tree root to the next.
+inverts: Cid -> Cid -> List Change -> BlockSet -> Bool
+inverts before after items blocks = from-option False (do
+  tree <-? open-tree after blocks
+  earlier <-? undo-all items tree
+  Some (block-cid (root earlier) == before))

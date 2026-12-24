@@ -22,7 +22,7 @@ import restore
 import text/base32
 import text/hex (hex-decode)
 import text/scan (string-downcase-ascii, string-upcase-ascii)
-import tree
+import tree hiding (entries)
 
 export encoding-cases
 

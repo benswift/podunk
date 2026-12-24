@@ -86,7 +86,12 @@ starts again at each node.
 
 A `TreeKey` accepts the key grammar of the official MST fixtures, which is
 looser than a repository path. Repository code makes one from a `RepoPath`.
-Every write rebuilds the whole tree.
+
+A `Tree` is immutable. An edit makes new nodes from the changed key up to the
+root and shares the rest, so its cost depends on the height of the tree. A
+node can hold 1,024 entries, and a write that needs more is an invalid
+request. A tree loaded from part of its blocks marks the missing nodes as
+sealed. An edit or proof that needs a sealed node fails.
 
 ## Blocks and archives
 
@@ -96,11 +101,11 @@ header and length-prefixed sections. The reader requires one root that is
 present in the archive, a canonical header and a correct hash for every
 section.
 
-`verify-repo` is the only way to make a `VerifiedRepo`. It takes the expected
+`verify-repo` makes a `VerifiedRepo` from an archive. It takes the expected
 DID and public key separately from the archive. It checks the shape of the
 version 3 commit, its signature, the tree, every record path and every
 record block. Restoring the tree uses each node once, checks prefixes and
-strictly ascending keys, and compares the root of a rebuilt tree. Any block
+strictly ascending keys, and encodes every node again to compare its CID. Any block
 left over must be a referenced record, so repeated or unrelated nodes are
 rejected. The archive's exact bytes stay with the result, so an export
 returns what was signed.
@@ -129,8 +134,11 @@ its format, upgrade path and trust boundaries.
 The handler first rejects a procedure that the caller may never use.
 `write-records` parses the body into a `Request`, checks that the caller may
 make it and compares its swap conditions with the stored head. It applies
-the writes to the list of records, signs the result and verifies the new
-archive with the verifier that readers use. A
+the writes to the stored tree and signs the new commit. `accept` checks that
+signature against the account's key before it makes a `VerifiedRepo`. The
+commit's own CAR slice must then prove the step. src/undo.cinch loads the tree
+from the slice alone, undoes each operation and compares the root with the
+previous one, as a relay does. A
 [conditional SQLite update](docs/decisions/002-local-snapshots.md) then
 replaces the stored head if its bytes have not changed. The response follows
 the update.

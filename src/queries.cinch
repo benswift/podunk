@@ -1,6 +1,7 @@
 -- Queries about the account: what its repository holds and who it is.
 import account
 import blobs (retrieve)
+import blockset
 import car (write-blocks)
 import check
 import config (local-handle)
@@ -64,14 +65,14 @@ get-records source alias request = do
   Ok (reply 200 (list-records source collection limit order (req-query-param request "cursor")))
 
 -- | Collect the requested blocks once each, in request order.
-collect: VerifiedRepo -> List Cid -> List Bytes -> Result HttpWireResponse (List Block)
+collect: BlockSet -> List Cid -> List Bytes -> Result HttpWireResponse (List Block)
 collect source seen names = case names of
   [] -> Ok []
   raw : rest -> do
     text <-? option-to-result (invalid "Invalid CID encoding") (string-from-bytes raw)
     cid <-? option-to-result (invalid "Invalid CID") (parse-cid text)
     if elem cid seen then collect source seen rest else do
-      block <-? option-to-result (problem 400 "BlockNotFound" "Unknown block") (repo/lookup-block cid source)
+      block <-? option-to-result (problem 400 "BlockNotFound" "Unknown block") (find-block cid source)
       found <-? collect source (cid : seen) rest
       Ok (block : found)
 
@@ -81,7 +82,7 @@ get-blocks source request = do
   params <-? map-err (const (invalid "Invalid query")) (req-query request)
   let names = url-values-get-all (string-to-bytes "cids") params
   _ <-? expect (not (is-empty names)) (invalid "Expected cids")
-  found <-? collect source [] names
+  found <-? collect (repo/blocks source) [] names
   Ok (car (write-blocks found))
 
 get-proof: VerifiedRepo -> HttpWireRequest -> Answer

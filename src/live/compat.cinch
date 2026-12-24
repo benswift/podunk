@@ -4,6 +4,7 @@ import data/bytes/build (bytes-concat)
 import data/json
 import data/list
 import data/machine
+import data/nat
 import data/option
 import data/string
 import effect/http
@@ -12,8 +13,10 @@ import json (array, field, items, object)
 import live/harness
 import live/local
 import live/web
+import mst (key-height)
 import relation/eq
 import text/scan (string-starts-with)
+import text/show (nat-to-string)
 
 export compatibility
 
@@ -126,16 +129,50 @@ media-types address token = each (\media -> do
   expect (string-concat "accepts " media) (http-status sent == 200))
   ["application/json", "application/json;charset=utf-8", "Application/JSON; charset=UTF-8"]
 
-compatibility: [IO, Throw String] Unit
-compatibility = with-account (\account -> do
+-- | Record keys that all belong in the lowest node of the tree.
+#[diverges]
+low-keys: Nat -> Nat -> List String
+low-keys count n = if count == 0 then [] else
+  let key = nat-to-string n
+  in if key-height (string-to-bytes (string-concat "app.example.record/" key)) == 0
+    then key : low-keys (count - 1) (n + 1)
+    else low-keys count (n + 1)
+
+#[diverges]
+create-all: String -> String -> List String -> [IO, Throw String] Unit
+create-all address token keys = if is-empty keys then () else do
+  let made = map (\key -> step "create" [("rkey", JStr key), ("value", text-record "low")]) (take 200 keys)
+  _ <- post address "applyWrites" token (batch-of made) 200
+  create-all address token (drop 200 keys)
+
+-- | A reader would reject a tree node with more than 1,024 entries. Refuse
+-- the write that would make one, and keep serving the repository.
+full-node: [IO, Throw String] Unit
+full-node = with-account (\account -> do
   token <- token-of account
-  login <- login-body account
   serve account (\address -> do
-    idle-writes address token
-    described address token
-    by-name address token login
-    large-image address token
-    media-types address token
-    let long = string-repeat 200000 "a"
-    _ <- post address "putRecord" token (note "long" long) 200
+    let keys = low-keys 1025 0
+    create-all address token (take 1024 keys)
+    extra <- need "one more key" (last keys)
+    commits-nothing address "a full tree node" (do
+      answer <- post address "createRecord" token (note extra "one more") 400
+      error <- text-at ["error"] answer
+      expect "the write is invalid" (error == "InvalidRequest"))
+    _ <- post address "deleteRecord" token (object (target "0")) 200
     ()))
+
+compatibility: [IO, Throw String] Unit
+compatibility = do
+  with-account (\account -> do
+    token <- token-of account
+    login <- login-body account
+    serve account (\address -> do
+      idle-writes address token
+      described address token
+      by-name address token login
+      large-image address token
+      media-types address token
+      let long = string-repeat 200000 "a"
+      _ <- post address "putRecord" token (note "long" long) 200
+      ()))
+  full-node

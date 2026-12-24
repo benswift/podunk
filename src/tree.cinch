@@ -1,8 +1,11 @@
--- The Merkle search tree over a repository's records.
+-- The Merkle search tree over a repository's records. A new version shares
+-- every node that an edit does not touch.
+import blockset
 import buffer
 import category/foldable (maximum)
 import category/functor ((<$>))
-import cbor (encode)
+import category/traversable
+import cbor (encode, decode, max-entries)
 import check
 import content
 import data/bytes
@@ -13,11 +16,13 @@ import data/string
 import model
 import mst
 import path
+import relation/eq
 import relation/ord
 import syntax (key-char)
 import strings (cut)
 
 export TreeKey, tree-key, record-key, render-tree-key
+export Tree, Lookup (..), plant, open-tree, root, nodes, entries, lookup-key, insert, remove, prove
 export tree-root, tree-blocks, covering-proof
 
 -- | A key in the grammar shared by the official MST fixtures. It is looser
@@ -42,28 +47,77 @@ record-key path = TreeKey (render-path path)
 render-tree-key: TreeKey -> String
 render-tree-key (TreeKey name) = name
 
+-- Nodes.
+
+-- | A key, its record's CID and the subtree of the keys that follow it.
+data Entry = { name: String, cid: Cid, right: Subtree }
+
+data Subtree
+  | Bare
+  -- | A node known only by its CID. An edit that has to open it fails.
+  | Sealed Cid
+  -- | A node's block, its leftmost child and its entries.
+  | Open Block Subtree (List Entry)
+
+-- | The top node and its height. Only an empty tree has a `Bare` top.
+data Tree = { height: Nat, top: Subtree }
+
+empty: Tree
+empty = Tree { height = 0, top = Bare }
+
+address: Subtree -> Option Cid
+address subtree = case subtree of
+  Bare -> None
+  Sealed cid -> Some cid
+  Open block _ _ -> Some (block-cid block)
+
+link: Subtree -> Value
+link subtree = maybe Null (\cid -> Link cid) (address subtree)
+
+fields: String -> List Entry -> List Value
+fields previous items = case items of
+  [] -> []
+  item : rest ->
+    let
+      name = string-to-bytes item.name
+      shared = common-prefix (string-to-bytes previous) name
+    in Fields [
+      ("p", Integer (nat-to-i64 shared)),
+      ("k", Binary (slice name shared (bytes-len name - shared))),
+      ("v", Link item.cid),
+      ("t", link item.right)] : fields item.name rest
+
+seal-node: Subtree -> List Entry -> Block
+seal-node left items = seal DagCbor (encode (Fields [("l", link left), ("e", Items (fields "" items))]))
+
+-- | The only way to make a node. Without children or entries there is none.
+-- A reader rejects a node with too many entries.
+node: Subtree -> List Entry -> Option Subtree
+node left items = case (left, items) of
+  (Bare, []) -> Some Bare
+  _ -> do
+    _ <-? ensure (list-length items <= max-entries)
+    Some (Open (seal-node left items) left items)
+
+-- | The block at the root. An empty tree is a node without entries.
+root: Tree -> Block
+root tree = case tree.top of
+  Open block _ _ -> block
+  _ -> seal-node Bare []
+
+-- | A node's contents: its leftmost child, then its entries.
+data Span = { left: Subtree, entries: List Entry }
+
+-- | The span that starts with an entry, given what follows its key.
+item-before: Subtree -> Entry -> Span -> Span
+item-before left item after = Span { left, entries = Entry { ..item, right = after.left } : after.entries }
+
+-- Building a whole tree.
+
 data Leaf = { name: String, level: Nat, cid: Cid }
 
 leaf: (TreeKey, Cid) -> Leaf
 leaf (TreeKey name, cid) = Leaf { name, level = key-height (string-to-bytes name), cid }
-
--- | The nodes a caller wants back along with the root.
-data Coverage
-  | Entire
-  | Paths (List String)
-
--- An exact pivot needs both neighbouring spines for a later merge, so
--- both bounds are inclusive.
-within: Option String -> Option String -> Coverage -> Coverage
-within low high coverage = case coverage of
-  Entire -> Entire
-  Paths keys -> Paths (filter (\key -> maybe True (key >= _) low && maybe True (key <= _) high) keys)
-
-covers: Coverage -> Bool
-covers coverage = case coverage of
-  Paths [] -> False
-  Paths _ -> True
-  Entire -> True
 
 -- | The leaves of one node, split around the entries at its own height.
 data Layer
@@ -77,68 +131,338 @@ partition-level height pending leaves = case leaves of
     if item.level == height then Pivot (reverse pending) item (partition-level height [] rest)
     else partition-level height (item : pending) rest
 
-entry: String -> Leaf -> Value -> Value
-entry previous item right =
-  let
-    name = string-to-bytes item.name
-    shared = common-prefix (string-to-bytes previous) name
-    suffix = slice name shared (bytes-len name - shared)
-  in Fields [
-    ("p", Integer (nat-to-i64 shared)),
-    ("k", Binary suffix),
-    ("v", Link item.cid),
-    ("t", right)]
+grow: Nat -> List Leaf -> Option Subtree
+grow height leaves = do
+  found <-? fill height (partition-level height [] leaves)
+  node found.left found.entries
 
--- | What goes into a node: its leftmost child, its entries and the blocks
--- below it that a caller wants.
-data Contents = { left: Value, entries: List Value, below: List Block }
+child: Nat -> List Leaf -> Option Subtree
+child height leaves = case leaves of
+  [] -> Some Bare
+  _ -> if height == 0 then None else grow (height - 1) leaves
 
-node: Coverage -> Nat -> List Leaf -> Option (Block, List Block)
-node coverage height leaves = do
-  found <-? contents coverage height None (partition-level height [] leaves)
-  Some (seal DagCbor (encode (Fields [("l", found.left), ("e", Items found.entries)])), found.below)
-
-child: Coverage -> Nat -> List Leaf -> Option (Value, List Block)
-child coverage height leaves = case leaves of
-  [] -> Some (Null, [])
-  _ -> if height == 0 then None else do
-    (root, children) <-? node coverage (height - 1) leaves
-    Some (Link (block-cid root), if covers coverage then root : children else [])
-
--- | What a node holds after the entry named `previous`, or all of it. The
--- leftmost child here is that entry's right child.
-contents: Coverage -> Nat -> Option String -> Layer -> Option Contents
-contents coverage height previous layer = case layer of
+fill: Nat -> Layer -> Option Span
+fill height layer = case layer of
   Final lower -> do
-    (left, below) <-? child (within previous None coverage) height lower
-    Some (Contents { left, entries = [], below })
+    left <-? child height lower
+    Some (Span { left, entries = [] })
   Pivot lower item rest -> do
-    (left, below) <-? child (within previous (Some item.name) coverage) height lower
-    after <-? contents coverage height (Some item.name) rest
-    let first = entry (from-option "" previous) item after.left
-    Some (Contents { left, entries = first : after.entries, below = append-list below after.below })
+    left <-? child height lower
+    after <-? fill height rest
+    Some (item-before left (Entry { name = item.name, cid = item.cid, right = Bare }) after)
 
-build: Coverage -> List (TreeKey, Cid) -> Option (Block, List Block)
-build coverage index = do
+-- | Build the tree over a complete index, in any order. None if a key
+-- repeats or a node would have too many entries.
+plant: List (TreeKey, Cid) -> Option Tree
+plant index = do
   let leaves = sort-by (comparing (.name)) (map leaf index)
-  _ <-? ensure (rising leaves)
-  node coverage (from-option 0 (maximum (map (.level) leaves))) leaves
+  _ <-? ensure (rising (map (.name) leaves))
+  let height = from-option 0 (maximum (map (.level) leaves))
+  top <-? grow height leaves
+  Some (Tree { height, top })
 
--- | Whether no key repeats in sorted leaves.
-rising: List Leaf -> Bool
-rising leaves = case leaves of
-  first : second : rest -> first.name < second.name && rising (second : rest)
+rising: List String -> Bool
+rising names = case names of
+  first : second : rest -> first < second && rising (second : rest)
   _ -> True
 
--- | Build every node of the tree over a complete index.
+-- Reading.
+
+-- | Every node's block, with the root first.
+nodes: Tree -> List Block
+nodes tree = case tree.top of
+  Bare -> [root tree]
+  top -> below top
+
+below: Subtree -> List Block
+below subtree = case subtree of
+  Open block left items -> block : append-list (below left) (below-items items)
+  _ -> []
+
+below-items: List Entry -> List Block
+below-items items = case items of
+  [] -> []
+  item : rest -> append-list (below item.right) (below-items rest)
+
+-- | The visible keys and record CIDs in key order.
+listed: Subtree -> List (String, Cid)
+listed subtree = case subtree of
+  Open _ left items -> append-list (listed left) (listed-items items)
+  _ -> []
+
+listed-items: List Entry -> List (String, Cid)
+listed-items items = case items of
+  [] -> []
+  item : rest -> (item.name, item.cid) : append-list (listed item.right) (listed-items rest)
+
+-- | Whether every node of the tree is there.
+complete: Subtree -> Bool
+complete subtree = case subtree of
+  Bare -> True
+  Sealed _ -> False
+  Open _ left items -> complete left && complete-items items
+
+complete-items: List Entry -> Bool
+complete-items items = case items of
+  [] -> True
+  item : rest -> complete item.right && complete-items rest
+
+-- | Every key and record CID in order. None if part of the tree is sealed.
+entries: Tree -> Option (List (TreeKey, Cid))
+entries tree =
+  if complete tree.top then Some (map (\(name, cid) -> (TreeKey name, cid)) (listed tree.top)) else None
+
+-- | What a tree says about a key.
+data Lookup
+  | Found Cid
+  | Missing
+  -- | The key would be in a part that is sealed.
+  | Unknown
+
+lookup-key: TreeKey -> Tree -> Lookup
+lookup-key (TreeKey name) tree = seek name tree.top
+
+seek: String -> Subtree -> Lookup
+seek name subtree = case subtree of
+  Bare -> Missing
+  Sealed _ -> Unknown
+  Open _ left items -> seek-span name left items
+
+seek-span: String -> Subtree -> List Entry -> Lookup
+seek-span name left items = case items of
+  item : rest | item.name < name -> seek-span name item.right rest
+  item : _ | item.name == name -> Found item.cid
+  _ -> seek name left
+
+-- | The nodes needed to prove that these keys are or are not there, with the
+-- root first. None if the tree is sealed on the way to one.
+prove: List TreeKey -> Tree -> Option (List Block)
+prove keys tree = do
+  _ <-? ensure (not (is-empty keys))
+  case tree.top of
+    Bare -> Some [root tree]
+    top -> cover (map render-tree-key keys) top
+
+cover: List String -> Subtree -> Option (List Block)
+cover keys subtree = case (keys, subtree) of
+  ([], _) -> Some []
+  (_, Bare) -> Some []
+  (_, Sealed _) -> None
+  (_, Open block left items) -> (\found -> block : found) <$> cover-span keys None left items
+
+-- An exact match needs both neighbouring spines for a later merge, so both
+-- bounds are inclusive.
+cover-span: List String -> Option String -> Subtree -> List Entry -> Option (List Block)
+cover-span keys low left items = case items of
+  [] -> cover (within low None keys) left
+  item : rest -> do
+    first <-? cover (within low (Some item.name) keys) left
+    others <-? cover-span keys (Some item.name) item.right rest
+    Some (append-list first others)
+
+within: Option String -> Option String -> List String -> List String
+within low high keys = filter (\key -> maybe True (key >= _) low && maybe True (key <= _) high) keys
+
+-- Editing.
+
+-- | Cut a subtree around a key it does not hold.
+split: String -> Subtree -> Option (Subtree, Subtree)
+split name subtree = case subtree of
+  Bare -> Some (Bare, Bare)
+  Sealed _ -> None
+  Open _ left items -> do
+    (before, after) <-? cut-span name left items
+    low <-? node before.left before.entries
+    high <-? node after.left after.entries
+    Some (low, high)
+
+cut-span: String -> Subtree -> List Entry -> Option (Span, Span)
+cut-span name left items = case items of
+  item : rest | item.name < name -> do
+    (before, after) <-? cut-span name item.right rest
+    Some (item-before left item before, after)
+  _ -> do
+    (low, high) <-? split name left
+    Some (Span { left = low, entries = [] }, Span { left = high, entries = items })
+
+-- | Join two subtrees of one height whose keys do not overlap.
+merge: Subtree -> Subtree -> Option Subtree
+merge before after = case (before, after) of
+  (Bare, _) -> Some after
+  (_, Bare) -> Some before
+  (Open _ left items, Open _ first others) -> do
+    joined <-? join-span left items first others
+    node joined.left joined.entries
+  _ -> None
+
+join-span: Subtree -> List Entry -> Subtree -> List Entry -> Option Span
+join-span left items first others = case items of
+  [] -> do
+    middle <-? merge left first
+    Some (Span { left = middle, entries = others })
+  item : rest -> do
+    after <-? join-span item.right rest first others
+    Some (item-before left item after)
+
+-- | Set a key that belongs `depth` levels below this subtree.
+place: Nat -> String -> Cid -> Subtree -> Option Subtree
+place depth name cid subtree = case subtree of
+  Sealed _ -> None
+  Bare -> place-in depth name cid Bare []
+  Open _ left items -> place-in depth name cid left items
+
+place-in: Nat -> String -> Cid -> Subtree -> List Entry -> Option Subtree
+place-in depth name cid left items = do
+  after <-? place-span depth name cid left items
+  node after.left after.entries
+
+place-span: Nat -> String -> Cid -> Subtree -> List Entry -> Option Span
+place-span depth name cid left items = case items of
+  item : rest | item.name < name -> do
+    after <-? place-span depth name cid item.right rest
+    Some (item-before left item after)
+  item : rest | depth == 0 && item.name == name -> Some (Span { left, entries = Entry { ..item, cid } : rest })
+  _ -> if depth == 0 then do
+      (low, high) <-? split name left
+      Some (Span { left = low, entries = Entry { name, cid, right = high } : items })
+    else do
+      lower <-? place (depth - 1) name cid left
+      Some (Span { left = lower, entries = items })
+
+-- | Add empty levels above a subtree.
+raise: Nat -> Subtree -> Option Subtree
+raise levels subtree = if levels == 0 then Some subtree else do
+  above <-? node subtree []
+  raise (levels - 1) above
+
+-- | Set a record's CID, whether or not the key is there. None means that the
+-- edit needs a sealed node or would overfill one.
+insert: TreeKey -> Cid -> Tree -> Option Tree
+insert (TreeKey name) cid tree = do
+  let level = key-height (string-to-bytes name)
+  let height = case tree.top of
+        Bare -> level
+        _ -> tree.height
+  if height < level then do
+      raised <-? raise (level - height) tree.top
+      top <-? place 0 name cid raised
+      Some (Tree { height = level, top })
+    else do
+      top <-? place (height - level) name cid tree.top
+      Some (Tree { height, top })
+
+take-span: String -> Subtree -> List Entry -> Option Span
+take-span name left items = case items of
+  item : rest | item.name == name -> do
+    joined <-? merge left item.right
+    Some (Span { left = joined, entries = rest })
+  item : rest | item.name < name -> do
+    after <-? take-span name item.right rest
+    Some (item-before left item after)
+  _ -> do
+    lower <-? take-out name left
+    Some (Span { left = lower, entries = items })
+
+take-out: String -> Subtree -> Option Subtree
+take-out name subtree = case subtree of
+  Open _ left items -> do
+    after <-? take-span name left items
+    node after.left after.entries
+  _ -> None
+
+-- | Drop levels above the highest key.
+trim: Nat -> Subtree -> Tree
+trim height top = case top of
+  Open _ left [] | height > 0 -> trim (height - 1) left
+  Bare -> empty
+  _ -> Tree { height, top }
+
+-- | Remove a key. None also means that it was not there.
+remove: TreeKey -> Tree -> Option Tree
+remove (TreeKey name) tree = trim tree.height <$> take-out name tree.top
+
+-- Loading from blocks.
+
+-- | A key has at most 128 pairs of leading zero bits.
+max-height: Nat
+max-height = 128
+
+-- | Load the nodes that are present and leave the others sealed. None unless
+-- each node is the canonical one for its keys, height and children.
+open-tree: Cid -> BlockSet -> Option Tree
+open-tree cid blocks = do
+  height <-? height-of blocks max-height cid
+  top <-? load-node blocks height cid
+  let tree = trim height top
+  _ <-? ensure (block-cid (root tree) == cid && rising (map (\(name, _) -> name) (listed top)))
+  Some tree
+
+-- | The height of a node: that of its first key, or one above its child.
+height-of: BlockSet -> Nat -> Cid -> Option Nat
+height-of blocks fuel cid = if fuel == 0 then None else do
+  block <-? find-block cid blocks
+  value <-? decode (block-bytes block)
+  case value of
+    Fields [("e", Items (Fields (("k", Binary name) : _) : _)), _] -> Some (key-height name)
+    Fields [("e", Items []), ("l", Link below-it)] -> (_ + 1) <$> height-of blocks (fuel - 1) below-it
+    Fields [("e", Items []), ("l", Null)] -> Some 0
+    _ -> None
+
+load-node: BlockSet -> Nat -> Cid -> Option Subtree
+load-node blocks height cid = case find-block cid blocks of
+  None -> Some (Sealed cid)
+  Some block -> do
+    value <-? decode (block-bytes block)
+    case value of
+      Fields [("e", Items items), ("l", first)] -> do
+        left <-? load-child blocks height first
+        found <-? load-entries blocks height "" items
+        node left found
+      _ -> None
+
+load-child: BlockSet -> Nat -> Value -> Option Subtree
+load-child blocks height value = case value of
+  Null -> Some Bare
+  Link cid -> if height == 0 then None else do
+    found <-? load-node blocks (height - 1) cid
+    -- This fails for an empty node, which has no place inside a tree.
+    _ <-? ensure (address found == Some cid)
+    Some found
+  _ -> None
+
+load-entries: BlockSet -> Nat -> String -> List Value -> Option (List Entry)
+load-entries blocks height previous items = case items of
+  [] -> Some []
+  Fields [("k", Binary suffix), ("p", Integer shared), ("t", after), ("v", Link cid)] : rest -> do
+    TreeKey name <-? expand-key previous shared suffix
+    _ <-? ensure (key-height (string-to-bytes name) == height)
+    right <-? load-child blocks height after
+    others <-? load-entries blocks height name rest
+    Some (Entry { name, cid, right } : others)
+  _ -> None
+
+expand-key: String -> I64 -> Bytes -> Option TreeKey
+expand-key previous shared suffix = do
+  size <-? checked-nat-from-i64 shared
+  prefix <-? try-slice (string-to-bytes previous) 0 size
+  start <-? string-from-bytes prefix
+  end <-? string-from-bytes suffix
+  tree-key (string-concat start end)
+
+-- Trees that are built for one question.
+
+-- | The root block and every other node of the tree over an index.
 tree-blocks: List (TreeKey, Cid) -> Option (Block, List Block)
-tree-blocks index = build Entire index
+tree-blocks index = do
+  tree <-? plant index
+  Some (root tree, drop 1 (nodes tree))
 
 tree-root: List (TreeKey, Cid) -> Option Cid
-tree-root index = (\(root, _) -> block-cid root) <$> tree-blocks index
+tree-root index = (\tree -> block-cid (root tree)) <$> plant index
 
--- | Build only the nodes needed to prove the given keys.
+-- | Only the nodes needed to prove the given keys.
 covering-proof: List (TreeKey, Cid) -> List TreeKey -> Option (Block, List Block)
 covering-proof index keys = do
-  _ <-? ensure (not (is-empty keys))
-  build (Paths (map render-tree-key keys)) index
+  tree <-? plant index
+  found <-? prove keys tree
+  Some (root tree, drop 1 found)

@@ -1,5 +1,6 @@
 -- Properties of the codecs and the tree over generated repositories.
 import batch hiding (holds)
+import blockset
 import car
 import category/functor ((<$>))
 import cbor (encode, decode)
@@ -13,17 +14,21 @@ import data/option
 import data/ordering
 import data/result
 import data/string
+import diff
 import effect/test
 import effect/test/property
 import json (object)
 import lexicon
 import model
+import mst (key-height)
 import offline/inputs
 import path
 import relation/eq
 import restore
+import syntax (render-key)
 import text/show (nat-to-string)
-import tree
+import tree hiding (entries)
+import undo
 
 export property-cases, write-cases
 
@@ -117,12 +122,93 @@ repeats-fail index = case index of
   [] -> True
   first : _ -> is-none (tree-blocks (append-list index [first]))
 
+-- | An index and some edits to it: a key and its new content, or None.
+gen-edits: Gen (List (TreeKey, Cid), List (Nat, Option Nat))
+gen-edits = gen-pair gen-index (gen-map distinct-edits (gen-list 12 (gen-pair (gen-nat 400) (gen-one-of [
+  gen-element [None], gen-map (\n -> Some n) (gen-nat 6)]))))
+
+distinct-edits: List (Nat, Option Nat) -> List (Nat, Option Nat)
+distinct-edits drawn = foldl (\seen (n, wanted) -> if any (\(other, _) -> other == n) seen then seen else (n, wanted) : seen) [] drawn
+
+-- | Apply an edit to the index, to the tree and to the list of changes. An
+-- edit that changes nothing is left out.
+type Version = (List (TreeKey, Cid), (Tree, List Change))
+
+edit-both: Version -> (Nat, Option Nat) -> Option Version
+edit-both (index, (tree, done)) (n, wanted) = do
+  key <-? tree-key (string-concat "a.b.c/" (nat-to-string n))
+  path <-? repo-path "a.b.c" (nat-to-string n)
+  let others = filter (\(other, _) -> render-tree-key other /= render-tree-key key) index
+  let before = (\(_, cid) -> cid) <$> find (\(other, _) -> render-tree-key other == render-tree-key key) index
+  let after = (\size -> identify DagCbor (bytes-new size)) <$> wanted
+  case (before, after) of
+    (None, None) -> Some (index, (tree, done))
+    (Some old, Some cid) | old == cid -> Some (index, (tree, done))
+    (Some old, None) -> (\next -> (others, (next, Deleted path old : done))) <$> remove key tree
+    (None, Some cid) -> (\next -> ((key, cid) : others, (next, Created path cid : done))) <$> insert key cid tree
+    (Some old, Some cid) -> (\next -> ((key, cid) : others, (next, Updated path old cid : done))) <$> insert key cid tree
+
+edit-all: Version -> List (Nat, Option Nat) -> Option Version
+edit-all version edits = case edits of
+  [] -> Some version
+  edit : rest -> do
+    next <-? edit-both version edit
+    edit-all next rest
+
+node-names: Tree -> List String
+node-names tree = map (\block -> render-cid (block-cid block)) (nodes tree)
+
+-- | Editing a tree gives the nodes of one built from the final index.
+edits-agree: (List (TreeKey, Cid), List (Nat, Option Nat)) -> Bool
+edits-agree (index, edits) = from-option False (do
+  tree <-? plant index
+  (final, (edited, _)) <-? edit-all (index, (tree, [])) edits
+  built <-? plant final
+  Some (node-names edited == node-names built))
+
+-- | The proof of a commit is enough to undo it, and shows a missing change.
+undoes: (List (TreeKey, Cid), List (Nat, Option Nat)) -> Bool
+undoes (index, edits) = from-option False (do
+  tree <-? plant index
+  (_, (edited, done)) <-? edit-all (index, (tree, [])) edits
+  if is-empty done then Some True else do
+    found <-? prove (map (\change -> record-key (changed-path change)) done) edited
+    let before = block-cid (root tree)
+    let after = block-cid (root edited)
+    Some (inverts before after done (block-set found) && not (inverts before after (drop 1 done) (block-set found))))
+
+-- | Keys that all belong in the lowest node.
+#[diverges]
+low-keys: Nat -> Nat -> List TreeKey
+low-keys count n = if count == 0 then [] else
+  let name = string-concat "a.b.c/" (nat-to-string n)
+  in case tree-key name of
+    Some key | key-height (string-to-bytes name) == 0 -> key : low-keys (count - 1) (n + 1)
+    _ -> low-keys count (n + 1)
+
+full-node: TestCase
+full-node = TestCase "a tree node holds 1,024 entries" (\_ ->
+  let
+    cid = identify DagCbor (bytes-new 0)
+    keys = low-keys 1025 0
+    most = plant (map (\key -> (key, cid)) (take 1024 keys))
+  in [
+    assert "at the limit" (is-some most),
+    assert "one more when building" (is-none (plant (map (\key -> (key, cid)) keys))),
+    assert "one more when editing" (is-none (do
+      tree <-? most
+      key <-? last keys
+      insert key cid tree))])
+
 property-cases: List TestCase
 property-cases = [
   holds-for "a generated value survives its block" (gen-value 3) survives,
   holds-for "a generated tree gives back its records" gen-index restores,
   holds-for "a repeated key has no tree" gen-index repeats-fail,
-  holds-for "a damaged archive is not a tree" gen-damage damage-shows]
+  holds-for "a damaged archive is not a tree" gen-damage damage-shows,
+  holds-for "an edited tree has the nodes of a new one" gen-edits edits-agree,
+  holds-for "a commit's proof undoes it" gen-edits undoes,
+  full-node]
 
 -- | A write to one of a few keys: its kind, key and value.
 type Attempt = (Nat, (Nat, Nat))
@@ -152,17 +238,21 @@ expected (kind, (key, _)) taken =
     2 -> Some (key : others)
     _ -> if exists then Some others else None
 
--- | Whether writes succeed, fail and leave as many records as the model says.
-follows: Catalog -> List (RepoPath, Value) -> List Nat -> List Attempt -> [IO] Bool
-follows catalog records taken steps = case steps of
-  [] -> list-length records == list-length taken
+-- | Whether writes succeed and fail as the model says.
+follows: Catalog -> List Nat -> List Attempt -> [IO] Bool
+follows catalog taken steps = case steps of
+  [] -> True
   step : rest -> case write-of step of
     None -> False
     Some write -> do
-      outcome <- apply-writes catalog Skip records [write]
+      let present = map nat-to-string taken
+      outcome <- edits catalog Skip (\path -> elem (render-key path.key) present) [write]
       case (outcome, expected step taken) of
-        (Ok next, Some keys) -> follows catalog next keys rest
-        (Err _, None) -> follows catalog records taken rest
+        (Ok [(path, value)], Some keys) ->
+          if path == write-path write && is-some value == elem (render-key path.key) (map nat-to-string keys)
+            then follows catalog keys rest
+            else False
+        (Err _, None) -> follows catalog taken rest
         _ -> False
 
 -- | Run an effectful property on generated values. It cannot shrink them.
@@ -177,5 +267,5 @@ write-cases: [IO] List TestCase
 write-cases = case parse-catalog (object []) of
   None -> [broken "an empty catalogue"]
   Some catalog -> do
-    good <- trials gen-steps (follows catalog [] []) (prop-seed 9) 500
+    good <- trials gen-steps (follows catalog []) (prop-seed 9) 500
     [TestCase "writes find the records they name" (\_ -> [assert "every trial" good])]

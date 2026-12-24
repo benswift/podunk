@@ -1,9 +1,10 @@
--- Verification of complete repository archives, and reads from a verified one.
+-- Verification of complete repository archives, reads from a verified one and
+-- the versions that follow it.
 import blockset
 import car
 import category/functor ((<$>))
 import category/traversable
-import cbor (decode)
+import cbor (encode, decode)
 import check
 import commit
 import content
@@ -12,11 +13,12 @@ import data/hash-map
 import data/list
 import data/option
 import data/string
-import diff (Index)
+import diff
 import identity
 import model
 import path
 import relation/eq
+import relation/ord
 import restore
 import signatures
 import syntax
@@ -24,13 +26,15 @@ import tree
 
 export VerifiedRepo, Record (..), verify-repo
 export owner, rev, head-cid, data-root, archive, records, contents, index
-export lookup-record, lookup-block, record-uri, record-proof
+export has-record, lookup-record, blocks, record-uri, record-proof
+export Draft, draft, draft-commit, draft-changes, draft-records, accept
 
-data Record = { path: RepoPath, cid: Cid, value: Value }
+data Record = { path: RepoPath, cid: Cid, value: Value, block: Block }
 
--- | An archive whose signature, tree and records have all been checked, with
--- what the check found in it. Only `verify-repo` constructs one.
-data VerifiedRepo = { commit: Commit, head: Cid, records: List Record, archive: Bytes, blocks: BlockSet }
+-- | A repository whose signature, tree and records have all been checked.
+-- Only `verify-repo` and `accept` construct one. `top` is the commit, and
+-- the records are in key order.
+data VerifiedRepo = { commit: Commit, top: Block, tree: Tree, records: List Record, archive: Bytes }
 
 owner: VerifiedRepo -> Did
 owner repo = repo.commit.owner
@@ -40,13 +44,13 @@ rev repo = repo.commit.rev
 
 -- | The CID of the signed commit.
 head-cid: VerifiedRepo -> Cid
-head-cid repo = repo.head
+head-cid repo = block-cid repo.top
 
 -- | The CID of the record tree.
 data-root: VerifiedRepo -> Cid
 data-root repo = repo.commit.root
 
--- | The exact bytes that were verified.
+-- | The exact bytes that were signed.
 archive: VerifiedRepo -> Bytes
 archive repo = bytes-clone repo.archive
 
@@ -60,11 +64,20 @@ contents repo = map (\item -> (item.path, item.value)) repo.records
 index: VerifiedRepo -> Index
 index repo = map (\item -> (item.path, item.cid)) repo.records
 
+has-record: VerifiedRepo -> RepoPath -> Bool
+has-record repo path = is-some (record-cid repo path)
+
+record-cid: VerifiedRepo -> RepoPath -> Option Cid
+record-cid repo path = case lookup-key (record-key path) repo.tree of
+  Found cid -> Some cid
+  _ -> None
+
 lookup-record: RepoPath -> VerifiedRepo -> Option Record
 lookup-record path repo = find (\item -> item.path == path) repo.records
 
-lookup-block: Cid -> VerifiedRepo -> Option Block
-lookup-block cid repo = find-block cid repo.blocks
+-- | Every block, indexed for several lookups.
+blocks: VerifiedRepo -> BlockSet
+blocks repo = block-set (repo.top : append-list (nodes repo.tree) (map (.block) repo.records))
 
 record-uri: VerifiedRepo -> RepoPath -> String
 record-uri repo path = render-uri (RecordUri (ByDid (owner repo)) path)
@@ -76,23 +89,24 @@ verify-repo expected input = do
   let archive = bytes-clone input
   (head, sections) <-? read-car archive
   _ <-? ensure (cid-codec head == DagCbor)
-  let blocks = block-set sections
-  (top, others) <-? take-block head blocks
-  value <-? decode (block-bytes top)
+  (top, others) <-? take-block head (block-set sections)
+  commit <-? signed-commit expected top
+  (tree, payloads) <-? restore-index commit.root others
+  listed <-? entries tree
+  records <-? traverse (load-record payloads) listed
+  let known = hash-map-from-pairs (map (\item -> (item.cid, True)) records)
+  _ <-? ensure (all (\cid -> is-some (hash-map-lookup cid known)) (block-cids payloads))
+  Some (VerifiedRepo { commit, top, tree, records, archive })
+
+-- | Read a commit block that the account signed.
+signed-commit: Identity -> Block -> [IO] Option Commit
+signed-commit expected block = do
+  value <-? decode (block-bytes block)
   (commit, sig) <-? parse-commit value
   _ <-? ensure (commit.owner == expected.did)
   verdict <- verify expected.key (signed-bytes commit) sig
   _ <-? ensure (verdict == Valid)
-  loaded <-? load-records commit.root others
-  Some (VerifiedRepo { commit, head, records = loaded, archive, blocks })
-
-load-records: Cid -> BlockSet -> Option (List Record)
-load-records root blocks = do
-  (entries, payloads) <-? restore-index root blocks
-  loaded <-? traverse (load-record payloads) entries
-  let known = hash-map-from-pairs (map (\item -> (item.cid, True)) loaded)
-  _ <-? ensure (all (\cid -> is-some (hash-map-lookup cid known)) (block-cids payloads))
-  Some loaded
+  Some commit
 
 load-record: BlockSet -> (TreeKey, Cid) -> Option Record
 load-record payloads (key, cid) = do
@@ -100,24 +114,98 @@ load-record payloads (key, cid) = do
   _ <-? ensure (cid-codec cid == DagCbor)
   block <-? find-block cid payloads
   value <-? decode (block-bytes block)
-  Some (Record { path, cid, value })
+  Some (Record { path, cid, value, block })
+
+-- Proofs.
 
 -- | An archive of the commit, any records at the paths and the tree nodes
 -- that prove what is or is not there.
 record-proof: VerifiedRepo -> List RepoPath -> Option Bytes
 record-proof repo paths = do
-  commit <-? find-block repo.head repo.blocks
-  (root, nodes) <-? proof-nodes repo paths
-  let cids = foldl add-new [] (filter-map (\path -> (.cid) <$> lookup-record path repo) paths)
-  payloads <-? traverse (\cid -> find-block cid repo.blocks) (reverse cids)
-  Some (write-car commit (concat [root, payloads, nodes]))
+  found <-? if is-empty paths then Some [] else prove (map record-key paths) repo.tree
+  let payloads = foldl add-new [] (filter-map (\path -> (.block) <$> lookup-record path repo) paths)
+  Some (write-car repo.top (concat [take 1 found, reverse payloads, drop 1 found]))
 
-add-new: List Cid -> Cid -> List Cid
-add-new seen cid = if elem cid seen then seen else cid : seen
+add-new: List Block -> Block -> List Block
+add-new seen block = if any (\other -> block-cid other == block-cid block) seen then seen else block : seen
 
--- The root of the record tree, then the nodes below it.
-proof-nodes: VerifiedRepo -> List RepoPath -> Option (List Block, List Block)
-proof-nodes repo paths = if is-empty paths then Some ([], []) else do
-  let entries = map (\item -> (record-key item.path, item.cid)) repo.records
-  (root, children) <-? covering-proof entries (map record-key paths)
-  Some ([root], children)
+-- The next version.
+
+-- | The contents of a next version, before its commit is signed. `written`
+-- holds the records that are new or changed.
+data Draft = { tree: Tree, records: List Record, changes: List Change, written: List Record }
+
+draft-changes: Draft -> List Change
+draft-changes next = next.changes
+
+draft-records: Draft -> List Record
+draft-records next = next.written
+
+-- | The commit to sign for a draft.
+draft-commit: Did -> Tid -> Draft -> Commit
+draft-commit owner rev next = Commit { owner, rev, root = block-cid (root next.tree) }
+
+-- | Apply edits to different paths. None if a tree node would have too many
+-- entries. An edit that leaves a record as it was is not a change.
+draft: VerifiedRepo -> List Edit -> Option Draft
+draft repo edits = do
+  let sorted = sort-by (comparing (\(path, _) -> render-path path)) edits
+  let start = Draft { tree = repo.tree, records = repo.records, changes = [], written = [] }
+  next <-? apply-all repo sorted start
+  let (gone, kept) = partition is-deletion (reverse next.changes)
+  let written = reverse next.written
+  Some (Draft { ..next, changes = append-list kept gone, written, records = revise repo.records next.changes written })
+
+is-deletion: Change -> Bool
+is-deletion change = case change of
+  Deleted _ _ -> True
+  _ -> False
+
+apply-all: VerifiedRepo -> List Edit -> Draft -> Option Draft
+apply-all repo edits next = case edits of
+  [] -> Some next
+  edit : rest -> do
+    after <-? apply-edit repo edit next
+    apply-all repo rest after
+
+apply-edit: VerifiedRepo -> Edit -> Draft -> Option Draft
+apply-edit repo (path, wanted) next =
+  let key = record-key path
+  in case (wanted, record-cid repo path) of
+    (None, None) -> Some next
+    (None, Some old) -> do
+      tree <-? remove key next.tree
+      Some (Draft { ..next, tree, changes = Deleted path old : next.changes })
+    (Some value, before) -> do
+      let block = seal DagCbor (encode value)
+      let cid = block-cid block
+      if before == Some cid then Some next else do
+        tree <-? insert key cid next.tree
+        let change = maybe (Created path cid) (\old -> Updated path old cid) before
+        Some (Draft { ..next, tree, changes = change : next.changes, written = Record { path, cid, value, block } : next.written })
+
+-- | The records after some changes, still in key order.
+revise: List Record -> List Change -> List Record -> List Record
+revise old changed written =
+  let
+    touched = hash-map-from-pairs (map (\change -> (render-path (changed-path change), True)) changed)
+    kept = filter (\item -> is-none (hash-map-lookup-str (render-path item.path) touched)) old
+  in weave kept written
+
+-- | Join two lists of records that are each in key order.
+weave: List Record -> List Record -> List Record
+weave left right = case (left, right) of
+  (first : others, second : rest) ->
+    if render-path first.path < render-path second.path then first : weave others right
+    else second : weave left rest
+  ([], _) -> right
+  (_, []) -> left
+
+-- | Turn a draft into the version after a repository. The commit must carry
+-- the account's signature, cover the draft's tree and have a later revision.
+accept: Identity -> VerifiedRepo -> Draft -> Block -> [IO] Option VerifiedRepo
+accept expected before next top = do
+  commit <-? signed-commit expected top
+  _ <-? ensure (commit.root == block-cid (root next.tree) && commit.rev > before.commit.rev)
+  let archive = write-car top (append-list (nodes next.tree) (map (.block) next.records))
+  Some (VerifiedRepo { commit, top, tree = next.tree, records = next.records, archive })

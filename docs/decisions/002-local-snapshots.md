@@ -6,9 +6,10 @@ on an empty table. A subsequent update compares the previous signed snapshot in 
 WHERE clause. SQLite commits the single statement atomically. A stale writer
 changes zero rows. A storage error returns an HTTP error.
 
-Cinch reconstructs and verifies the entire repository before each write and
-checks the new archive before storing it. This keeps the existing importer
-and exporter on the write path. Each write requires a full rebuild.
+Cinch verifies the entire repository when the stored bytes differ from those
+it last verified. A write edits the verified tree, signs the new root and
+checks the commit from its own blocks. It then stores a complete archive, so
+its cost still grows with the size of the repository.
 Limit signed snapshots to 4 MiB and request bodies to 1,000,000 bytes at the
 write handler. The HTTP library reads the body before that check.
 
