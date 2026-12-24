@@ -58,9 +58,9 @@ accept listener wait = do
   sid <- accept-raw (listener-handle listener) millis
   if sid > 0 then Client (Socket sid) else if sid == 0 then Idle else AcceptFailed
 
--- | A request to follow the events: the response that accepts it, and the
--- number of the last event to leave out.
-data Subscription = { response: Bytes, last: Nat }
+-- | A request to follow the events: the network it comes from, the response that
+-- accepts it, and the number of the last event to leave out.
+data Subscription = { network: Network, response: Bytes, last: Nat }
 
 refuse: forall a. Socket -> String -> [IO] Option a
 refuse sock status = do
@@ -77,7 +77,7 @@ subscribe address sock request = do
     (True, Some response, Some start) -> do
       found <- before start
       case found of
-        Some last -> Some (Subscription { response, last })
+        Some last -> Some (Subscription { network = network-of request, response, last })
         None -> refuse sock "500 Internal Server Error"
     _ -> refuse sock "400 Bad Request"
 
@@ -148,7 +148,7 @@ settle sock wanted subscribers = case wanted of
   Some subscription -> do
     opened <- open sock subscription.response
     case opened of
-      Some channel -> admit channel subscription.last subscribers
+      Some channel -> admit subscription.network channel subscription.last subscribers
       None -> subscribers
 
 -- | Serve requests and subscribers until the listener fails.

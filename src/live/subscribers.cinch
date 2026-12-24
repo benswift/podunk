@@ -20,7 +20,7 @@ import live/workload (filled, median, micros)
 import numbers
 import raw-json (array, object)
 
-export cases
+export cases, besieged
 
 -- | The most subscribers that the server takes.
 places: Nat
@@ -33,9 +33,19 @@ write address token text = do
 
 -- | Run an action with this many more subscribers, oldest first.
 audience: U64 -> String -> Nat -> List Socket -> (List Socket -> [IO, Throw String] Unit) -> [IO, Throw String] Unit
-audience port query count opened action =
+audience port query count opened action = gathering (\_ -> "") port query count opened action
+
+-- | The same, with the header lines of each one. They have the numbers from this
+-- many down to 1.
+gathering: (headers: Nat -> String) -> U64 -> String -> Nat -> List Socket -> (List Socket -> [IO, Throw String] Unit) -> [IO, Throw String] Unit
+gathering headers port query count opened action =
   if count == 0 then action (reverse opened)
-  else with-subscriber port query (\sock -> audience port query (count - 1) (Cons sock opened) action)
+  else with-subscriber-from (headers count) port query (\sock ->
+    gathering headers port query (count - 1) (Cons sock opened) action)
+
+-- | The header line in which Caddy names a client.
+forwarded: String -> String
+forwarded address = string/concat-all ["X-Forwarded-For: ", address, "\r\n"]
 
 events: Nat -> Socket -> [IO, Throw String] List Bytes
 events count sock = if count == 0 then [] else do
@@ -74,16 +84,17 @@ first-number account = do
   written <- with-database account (\db -> sql db "SELECT min(seq) FROM history_v1")
   need "a number" (parse-nat 53 written)
 
--- | A full house gets the same events in order and answers to its pings. One
--- more takes the place of the newest, which comes back with its cursor and has
--- missed nothing. Nobody else is closed.
+-- | A full house gets the same events in order and answers to its pings.
+-- Everyone comes from a network of their own, so one more takes the place of the
+-- newest, which comes back with its cursor and has missed nothing. Whoever
+-- connects twice loses the first connection. Nobody else is closed.
 crowd: [IO, Throw String] Unit
 crowd = with-account (\account -> serve account (\address -> do
   token <- token-of account
   port <- port-of address
   first <- first-number account
   write address token "before"
-  audience port "?cursor=0" places [] (\full -> do
+  gathering (\number -> forwarded ("192.0.2." <> nat-to-string number)) port "?cursor=0" places [] (\full -> do
     write address token "during"
     received <- same-events 5 full
     numbered <- need "events with numbers" (traverse number-of received)
@@ -92,20 +103,43 @@ crowd = with-account (\account -> serve account (\address -> do
       ("#commit", first + 3), ("#commit", first + 4)])
     each (\sock -> write-bytes sock ping) full
     each answers full
-    (newest, others) <- need "a newest subscriber" (case reverse full of
-      last-in : earlier -> Some (last-in, earlier)
-      [] -> None)
-    with-subscriber port "" (\extra -> do
+    (oldest, newest, others) <- need "an oldest and a newest subscriber" (case full of
+      [] -> None
+      first-in : later -> case reverse later of
+        [] -> None
+        last-in : between -> Some (first-in, last-in, between))
+    with-subscriber-from (forwarded "198.51.100.1") port "" (\extra -> do
       dismissed newest
       write address token "after"
-      missed <- same-events 1 (Cons extra others)
-      with-subscriber port ("?cursor=" <> nat-to-string (first + 4)) (\returned -> do
+      missed <- same-events 1 (extra : oldest : others)
+      with-subscriber-from (forwarded "192.0.2.1") port ("?cursor=" <> nat-to-string (first + 4)) (\returned -> do
         dismissed extra
         resumed <- events 1 returned
         expect "it gets what it missed" (resumed == missed)
-        write address token "together"
-        _ <- same-events 1 (Cons returned others)
-        ())))))
+        with-subscriber-from (forwarded ("192.0.2." <> nat-to-string places)) port "" (\again -> do
+          dismissed oldest
+          write address token "together"
+          _ <- same-events 1 (again : returned : others)
+          ()))))))
+
+-- | A stranger has every place before a relay comes, and then connects again and
+-- again. The relay still gets a place and keeps it. The header lines say where
+-- each connection of the stranger comes from, and where the relay does.
+besieged: U64 -> (stranger: Nat -> String) -> (relay: String) -> [IO, Throw String] Unit
+besieged port stranger relay = gathering stranger port "" places [] (\full -> do
+  newest <- need "a newest subscriber" (last full)
+  with-subscriber-from relay port "" (\follower -> do
+    dismissed newest
+    gathering (\number -> stranger (places + number)) port "" 8 [] (\_ -> do
+      write-bytes follower ping
+      frame <- read-frame follower
+      expect "the relay keeps its place" (frame.kind == 138))))
+
+-- | One customer can have every IPv6 address that starts with the same 48 bits.
+siege: [IO, Throw String] Unit
+siege = with-account (\account -> serve account (\address -> do
+  port <- port-of address
+  besieged port (\number -> forwarded (string/concat-all ["2001:db8:1:", nat-to-string number, "::1"])) (forwarded "2001:db8:2::1")))
 
 -- | Write 14 large records in one commit, so that its event takes 840 kB. The
 -- number makes their text differ from the last ones.
@@ -219,7 +253,8 @@ read-time address = do
 cases: [IO] List test/Case
 cases = do
   a <- scenario "a full house, and one more" crowd
+  taken <- scenario "a stranger who takes every place" siege
   b <- scenario "a subscriber that stops reading" stalled
   c <- scenario "reads beside a full house" full-house
   d <- scenario "subscribers that stop inside a frame" unfinished
-  [a, b, c, d]
+  [a, taken, b, c, d]

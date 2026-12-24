@@ -4,6 +4,10 @@
 	auto_https off
 	persist_config off
 	servers {
+		# Only Fly's proxy reaches this port, and it names the client here. It keeps
+		# what a client claims in X-Forwarded-For.
+		trusted_proxies static 0.0.0.0/0 ::/0
+		client_ip_headers Fly-Client-IP
 		protocols h1
 		timeouts {
 			read_header 5s

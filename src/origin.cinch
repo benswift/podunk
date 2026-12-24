@@ -1,12 +1,19 @@
--- The server's own name, and which hosts and browsers it trusts.
+-- The server's own name, which hosts and browsers it trusts, and where a request
+-- comes from.
 import address
+import buffer (split-bytes)
 import config (local-handle)
+import data/net-ip as net-ip
+import data/option as option
 import identifiers
+import numbers (from-big-endian)
+import reply (single-header)
 import strings (cut)
 import text/http (WireRequest, req-header-values, req-host)
 import text/scan (string-downcase-ascii)
 
 export service-did, trusted-host, browser-request
+export Network, network-of
 
 -- | The server's DID, from the address that clients use. It listens on
 -- 127.0.0.1 either way, and a proxy ends TLS for a public name.
@@ -31,3 +38,25 @@ trusted-host address request =
 -- | Browsers always send Origin on a WebSocket upgrade. Relays do not.
 browser-request: WireRequest -> Bool
 browser-request request = not (is-empty (req-header-values request "Origin"))
+
+-- | What one client may have to itself.
+data Network
+  -- | An IPv4 address.
+  | Ipv4 Nat
+  -- | The IPv6 addresses that start with these 48 bits.
+  | Ipv6 Nat
+  -- | No proxy says where the request comes from.
+  | Unknown
+  deriving (Eq)
+
+-- | Where a request comes from, by the header that deploy/routes.caddy sets. A
+-- process on this machine can claim any address.
+network-of: WireRequest -> Network
+network-of request = option/from Unknown (do
+  text <-? single-header request "X-Forwarded-For"
+  client <-? to-option (net-ip/parse-addr text)
+  case net-ip/addr-as4 client of
+    Some address -> Some (Ipv4 (from-big-endian address))
+    None -> do
+      (site, _) <-? split-bytes 6 (net-ip/addr-as16 client)
+      Some (Ipv6 (from-big-endian site)))

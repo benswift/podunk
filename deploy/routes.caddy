@@ -17,6 +17,8 @@ request_body {
 # below give subscriptions, small answers and large answers a count each.
 handle @relay {
 	reverse_proxy tcp/127.0.0.1:{$PDS_PORT:2583} {
+		# The PDS shares out its places by where a subscriber comes from.
+		header_up X-Forwarded-For {client_ip}
 		request_buffers 2KB
 		header_up -Authorization
 		header_up -Cookie

@@ -20,8 +20,8 @@ import text/scan (string-contains, string-ends-with, string-split-on, string-sta
 
 export since, with-socket, write-socket, read-within, reply-status, drained
 export trusting, dial-tls, write-tls, tls-status, upgrade-request, get-request
-export with-subscriber, Frame (..), read-frame, event-number, ping, write-bytes, answers,
-  answers-ping
+export with-subscriber, with-subscriber-from, Frame (..), read-frame, event-number, ping,
+  write-bytes, answers, answers-ping
 
 -- | The milliseconds since a reading of the monotonic clock.
 since: U64 -> [IO] U64
@@ -88,8 +88,12 @@ upgraded head = string-starts-with "HTTP/1.1 101 " head
 
 -- | Run an action with a subscriber. The query names its cursor, if it has one.
 with-subscriber: forall a. U64 -> (query: String) -> (Socket -> [IO, Throw String] a) -> [IO, Throw String] a
-with-subscriber port query action = with-socket port (\sock -> do
-  write-socket sock (upgrade-from query "127.0.0.1" "")
+with-subscriber port query action = with-subscriber-from "" port query action
+
+-- | The same with extra header lines, which say where the subscriber comes from.
+with-subscriber-from: forall a. (headers: String) -> U64 -> (query: String) -> (Socket -> [IO, Throw String] a) -> [IO, Throw String] a
+with-subscriber-from headers port query action = with-socket port (\sock -> do
+  write-socket sock (upgrade-from query "127.0.0.1" headers)
   ignore (net/set-read-timeout sock 10000)
   head <- read-upgrade sock (bytes/new 0)
   expect "the subscription opens" (upgraded head)

@@ -16,6 +16,7 @@ import live/local
 import live/plc (agrees, register, with-directory)
 import live/sockets
 import live/stub
+import live/subscribers (besieged)
 import live/web
 import raw-json (object)
 import text/json as json
@@ -174,7 +175,15 @@ exposure = with-account-on (\machine -> do
   expect ("only Caddy listens outside: " <> listening) (listening == "0100007F:0A17\n00000000000000000000000000000000:1F90")
   each (\program -> do
     found <- privileges machine program
-    expect (string/concat-all [program, " has no privileges: ", found]) (found == unprivileged)) ["start.sh", "server", "caddy"])
+    expect (string/concat-all [program, " has no privileges: ", found]) (found == unprivileged)) ["start.sh", "server", "caddy"]
+  port <- port-of machine.address
+  besieged port (\number -> through-fly "192.0.2.1" ("198.51.100." <> nat-to-string number)) (through-fly "192.0.2.2" "192.0.2.2"))
+
+-- | What Fly's proxy says about a client. It replaces the first header and adds to
+-- what the client claims in the second.
+through-fly: (client: String) -> (claimed: String) -> String
+through-fly client claimed = string/concat-all [
+  "Fly-Client-IP: ", client, "\r\nX-Forwarded-For: ", claimed, ", ", client, ", 203.0.113.1\r\n"]
 
 -- | The first events that the server replays.
 replayed: Machine -> Nat -> [IO, Throw String] List Bytes

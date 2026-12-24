@@ -95,7 +95,8 @@ These points add to the guide or say how podunk applies it.
 - A parameter of type `[IO] a` can run at most once. Take `Unit -> [IO] a` to
   run it again, as `times` in src/live/harness.cinch does.
 - Matching on a borrowed value gives references to its fields. Use `copyOut`
-  to read a machine word through `Ref r a`.
+  to read a machine word through `Ref r a`, or a type made of them. A type that
+  holds a `String` gives "no Copy evidence".
 
 ## Types and evidence
 

@@ -232,10 +232,13 @@ next event to everyone who is missing the same one, then answers one waiting
 request. When nobody is missing an event it waits up to 50 ms for a request and
 starts again.
 
-One more subscriber takes the place of the newest, so a crowd can't push out the
-relays that came first. When a connection closes, Indigo's relay comes back at
-once and gets its last event again. It counts that event against its limits for
-each server, such as 2,500 an hour, and stops reading when it reaches one.
+When every place is taken and one more subscriber comes, the network with the most
+subscribers loses its newest one. A network is an IPv4 address or the first 48 bits
+of an IPv6 address, and Caddy names the address in X-Forwarded-For. A stranger with
+one network can neither keep a relay out nor close it. When its connection closes,
+Indigo's relay comes back at once and gets its last event again. It counts that
+event against its limits for each server, such as 2,500 an hour, and stops reading
+when it reaches one.
 
 A subscriber has five seconds to take a message and is then closed. The server
 waits for it, so a slow request or a slow subscriber can delay the others. After

@@ -137,16 +137,19 @@ reserve the one slot.
   wait. A request that is waiting is answered at once. Each pass then checks one
   subscriber for control frames, in turn, for 1 ms, and prepares one event for
   everyone who is missing it.
-- When the list is full, close the newest subscription to make room. Closing the
-  oldest would let a crowd push out the relays. Indigo's relay reconnects at once,
+- When the list is full, make room by closing the newest subscription from the
+  network that has the most. A network is an IPv4 address or an IPv6 /48. Closing the
+  oldest would let a stranger push out the relays, and always closing the newest
+  would let one who came first keep them out. Indigo's relay reconnects at once,
   gets its last event again and stops reading after 2,500 events in an hour. In a
   test with room for eight and 12 other relays, it stopped within four minutes.
 - Give each send a deadline and drop a subscriber that misses it.
 
 Tests: 64 subscribers receive identical frames in order; one more replaces the
-newest, which resumes from its cursor; stalled subscribers are dropped while the
-others and ordinary requests continue; 64 idle subscribers add less than 5 ms to
-the median small read.
+newest, which resumes from its cursor; a relay gets a place, and keeps it, beside a
+stranger who wants them all; stalled subscribers are dropped while the others and
+ordinary requests continue; 64 idle subscribers add less than 5 ms to the median
+small read.
 
 ### 10.5 A public hostname and did:plc accounts
 

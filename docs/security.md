@@ -8,11 +8,12 @@ A separate Claude agent reviewed 0.1.0-alpha.5 by reading the source and
 attacking the package on loopback. It reported no authentication bypass,
 scope escalation, path traversal or memory-safety error. It found several
 ways to stall the server, which 0.1.0 fixes and `mise run test:load`
-covers. In December 2026 another Claude agent attacked the
-[image for Fly](#the-fly-machine) through its public port. It found no way to read
-private data, change the account or reach a private route. Strangers could stall
-the server and push out the relay, which is fixed and covered by the same tests.
-No person outside the project has reviewed the code.
+covers. In December 2026 two more Claude agents attacked the
+[image for Fly](#the-fly-machine) through its public port, the second after the
+first one's findings were fixed. They found no way to read private data, change the
+account or reach a private route. Strangers could stall the server, push out the
+relay or keep it out, which is fixed and covered by tests. No person outside the
+project has reviewed the code.
 
 ## Access and transport
 
@@ -83,12 +84,14 @@ The server handles one request at a time.
 - Caddy cuts off a client that hasn't read its answer after 30 seconds. Until
   then 32 such clients can keep everyone else from downloading. Small requests
   and subscriptions continue.
-- There is no limit for each client. The development host answers about 400
-  small requests a second, and a flood delays everyone's requests. Relays that are
-  connected still get each event.
-- 64 subscribers can follow the events, and one more takes the place of the
-  newest. If strangers take every place before a relay comes back from a restart,
-  they can push it out again.
+- There is no limit on the requests of each client. The development host answers
+  about 400 small requests a second, and a flood delays everyone's requests. Relays
+  that are connected still get each event.
+- 64 subscribers can follow the events. When one more comes, the network with the
+  most loses its newest one, so keeping a relay out takes dozens of networks. A
+  network is an IPv4 address or the first 48 bits of an IPv6 address. In a test one
+  address connected 12,000 times in 40 seconds, before and after a restart, and never
+  closed the connection of Indigo's relay.
 - A subscriber that stops reading holds the server for five seconds once the
   buffers on the way to it are full. It is then closed, and it can come back.
   Filling the buffers takes megabytes of events. deploy/Caddyfile only forwards
@@ -198,4 +201,4 @@ open. The server holds nothing else, and nobody depends on the account.
 | Key rotation | Open. Tests change the handle and the key in a disposable directory. If the rotation key is lost, the bot needs a new account. |
 | Concurrent requests | Open. A flood of requests or slow downloads delays others, as described under [Availability](#availability). |
 | Blob quotas | Met. Only someone on the Machine can upload. |
-| Limits for each client | Open. A flood doesn't disconnect a relay, and the bot tries again every hour. |
+| Limits for each client | Met for subscriptions and open for other requests. One client can't disconnect a relay, and the bot tries again every hour after a flood. |

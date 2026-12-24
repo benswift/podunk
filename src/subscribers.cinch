@@ -6,44 +6,68 @@ import effect/time (Deadline, deadline-after, deadline-expired)
 
 import event (FutureCursor, OutdatedCursor, notice-frame)
 import identity (Identity)
+import origin (Network)
 import replay
 import wire
 
 export Subscriber, admit, dismiss
 export Wait (..), attend
 
--- | A connection and the number of the last event that it has.
+-- | The network that a subscriber comes from, its connection and the number of the
+-- last event that it has.
 data %1 Subscriber
-  | Subscriber Channel Nat
+  | Subscriber Network Channel Nat
 
 -- | The most subscribers at one time. Relays follow every server that they know
 -- of, and in December 2026 a small server had 13 of them.
 max-subscribers: Nat
 max-subscribers = 64
 
--- | Add a subscriber that has every event up to a number, behind the others. If
--- no place is left it takes the newest one's, so that a crowd can't close the
--- relays that came first. A closed relay comes straight back and counts its last
--- event again, and it stops for an hour once it has counted too many.
-admit: Channel %1 -> (last: Nat) -> List Subscriber %1 -> [IO] List Subscriber
-admit channel last subscribers = place max-subscribers (Subscriber channel last) subscribers
+-- | Add a subscriber that has every event up to a number, behind the others.
+-- When every place is taken, the network with the most subscribers gives up its
+-- newest one, so that a stranger can't keep the relays out. A relay that is
+-- closed comes straight back and counts its last event again, and it stops for an
+-- hour once it has counted too many.
+admit: Network -> Channel %1 -> (last: Nat) -> List Subscriber %1 -> [IO] List Subscriber
+admit network channel last subscribers = do
+  others <- if size subscribers < max-subscribers then subscribers
+    else close-newest (busiest network (networks subscribers)) subscribers
+  append-one others (Subscriber network channel last)
 
-place: (places: Nat) -> Subscriber %1 -> List Subscriber %1 -> [IO] List Subscriber
-place places newcomer subscribers = case subscribers of
-  [] -> Cons newcomer []
-  first : rest ->
-    if places <= 1 then do
-      dismiss (Cons first rest)
-      Cons newcomer []
+-- | The network with the most subscribers, counting the newcomer. If several have
+-- as many, the one that the newest of their subscribers comes from.
+busiest: (newcomer: Network) -> List Network -> Network
+busiest newcomer networks =
+  let count network = length-nat (filter (_ == network) (newcomer : networks))
+  in foldl (\most network -> if count network >= count most then network else most) newcomer networks
+
+networks: Ref (List Subscriber) -> List Network
+networks subscribers = case subscribers of
+  [] -> []
+  Subscriber network _ _ : rest -> copyOut network : networks rest
+
+-- | Close the newest subscriber from a network.
+close-newest: Network -> List Subscriber %1 -> [IO] List Subscriber
+close-newest chosen subscribers = case subscribers of
+  [] -> []
+  Subscriber network channel last : rest ->
+    if network == chosen && not (elem chosen (networks rest)) then do
+      finish channel
+      rest
     else do
-      others <- place (places - 1) newcomer rest
-      Cons first others
+      others <- close-newest chosen rest
+      Cons (Subscriber network channel last) others
+
+append-one: List Subscriber %1 -> Subscriber %1 -> List Subscriber
+append-one subscribers newcomer = case subscribers of
+  [] -> Cons newcomer []
+  first : rest -> Cons first (append-one rest newcomer)
 
 -- | Close every connection.
 dismiss: List Subscriber %1 -> [IO] Unit
 dismiss subscribers = case subscribers of
   [] -> ()
-  Subscriber channel _ : rest -> do
+  Subscriber _ channel _ : rest -> do
     finish channel
     dismiss rest
 
@@ -87,7 +111,7 @@ attend identity turn subscribers = case subscribers of
 behind: (high: Nat) -> Ref (List Subscriber) -> List Nat
 behind high subscribers = case subscribers of
   [] -> []
-  Subscriber _ last : rest ->
+  Subscriber _ _ last : rest ->
     let seen = copyOut last
     in if seen == high then behind high rest else seen : behind high rest
 
@@ -102,27 +126,27 @@ take-turn turn points = case points of
 deliver: Deadline -> (last: Nat) -> Option (Next last) -> List Subscriber %1 -> [IO] List Subscriber
 deliver enough last next subscribers = case subscribers of
   [] -> []
-  Subscriber channel seen : rest -> do
+  Subscriber network channel seen : rest -> do
     late <- deadline-expired enough
-    there <- if seen == last && not late then advance last next channel else Some (Subscriber channel seen)
+    there <- if seen == last && not late then advance last next network channel else Some (Subscriber network channel seen)
     others <- deliver enough last next rest
     case there of
       Some subscriber -> Cons subscriber others
       None -> others
 
 -- | Send a subscriber what follows its last event. None means that it has gone.
-advance: (last: Nat) -> Option (Next last) -> Channel %1 -> [IO] Option Subscriber
-advance last next channel = case next of
+advance: (last: Nat) -> Option (Next last) -> Network -> Channel %1 -> [IO] Option Subscriber
+advance last next network channel = case next of
   None -> do
     finish channel
     None
-  Some CaughtUp -> Some (Subscriber channel last)
+  Some CaughtUp -> Some (Subscriber network channel last)
   Some (Event seq payload) -> do
     there <-? send-event channel payload
-    Some (Subscriber there seq)
+    Some (Subscriber network there seq)
   Some (Pruned gone) -> do
     there <-? send-event channel (notice-frame OutdatedCursor)
-    Some (Subscriber there gone)
+    Some (Subscriber network there gone)
   Some Future -> do
     there <-? send-event channel (notice-frame FutureCursor)
     finish there
@@ -132,15 +156,15 @@ advance last next channel = case next of
 check: (position: Nat) -> List Subscriber %1 -> [IO] List Subscriber
 check position subscribers = case subscribers of
   [] -> []
-  Subscriber channel last : rest ->
+  Subscriber network channel last : rest ->
     if position == 0 then do
       there <- poll-control channel
       case there of
-        Some open -> Cons (Subscriber open last) rest
+        Some open -> Cons (Subscriber network open last) rest
         None -> rest
     else do
       others <- check (position - 1) rest
-      Cons (Subscriber channel last) others
+      Cons (Subscriber network channel last) others
 
 size: Ref (List Subscriber) -> Nat
 size subscribers = case subscribers of

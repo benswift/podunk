@@ -176,9 +176,9 @@ Download both files at the same revision. This checks integrity, not freshness.
 The latest signed snapshot must fit in 4 MiB. Images have a 2,000,000-byte
 limit. The server recognises PNG, JPEG and GIF headers. It retains unlinked
 image files. WebSocket replay can disclose deleted records from retained
-snapshots. Up to 64 subscribers can follow the events, and one more takes the
-place of the newest. The test account has no public DID registration or recovery
-service.
+snapshots. Up to 64 subscribers can follow the events. When one more comes, the
+network with the most loses its newest. The test account has no public DID
+registration or recovery service.
 The database keeps up to 64 snapshots including deleted records (up to 256 MiB).
 The server handles one request at a time. Each write stores the whole
 repository again. On the development host a repository of 8,000 small records
