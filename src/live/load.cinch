@@ -157,6 +157,11 @@ named-hosts = with-subject plc-subject (\account -> serve-subject plc-subject ac
   status-is port "a subscription" (upgrade-request "repository.test" "") 101
   status-is port "a foreign subscription" (upgrade-request "evil.example" "") 403))
 
+login-request: (headers: String) -> (body: String) -> String
+login-request headers body = string/concat-all [
+  "POST /xrpc/com.atproto.server.createSession HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n", headers,
+  "Content-Length: ", nat-to-string (string/byte-length body), "\r\n\r\n", body]
+
 foreign-origins: [IO, Throw String] Unit
 foreign-origins = with-account (\account -> serve account (\address -> do
   port <- port-of address
@@ -177,8 +182,12 @@ foreign-origins = with-account (\account -> serve account (\address -> do
   status "a browser subscription" (upgrade-request "127.0.0.1" "Origin: https://evil.example\r\n") 403
   -- A form post from another site needs no CORS preflight. It must not use
   -- up the owner's login budget.
-  let form = "POST /xrpc/com.atproto.server.createSession HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
-  times 15 (\_ -> status "a form post" form 400)
+  times 15 (\_ -> status "a form post" (login-request "Content-Type: text/plain\r\n" "{}") 400)
+  -- Nor may the body supply the media type. White space at the start of a body
+  -- doesn't continue the headers.
+  let headers = " x: 1\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n"
+  times 15 (\_ -> status "headers in a body" (login-request "" headers) 400)
+  status "a space before JSON" (login-request "Content-Type: application/json\r\n" " {}") 400
   login <- login-body account
   _ <- procedure address "createSession" "" login 200
   -- The next login removes sessions that have fully expired.

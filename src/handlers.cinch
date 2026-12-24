@@ -70,7 +70,6 @@ read-only server source request = do
 -- | The checks that come before any route's own.
 admit: Address -> WireRequest -> [IO] Result WireResponse (Status, Route)
 admit address request = do
-  _ <-? expect (header-names-ok request) (invalid "Unexpected header")
   trusted <- trusted-host address request
   _ <-? expect trusted (invalid "Unrecognised host")
   route <-? parse-route request
