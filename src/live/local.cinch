@@ -8,6 +8,8 @@ import live/harness
 import live/web
 import raw-json (object)
 
+export Subject (..), web-subject, hosted-subject, plc-subject, with-subject, serve-subject,
+  document-of
 export test-did, owner, new-account, with-account, serve, launch-local, node, stream, token-of,
   login-body, target, note, text-record, signing-key, export-to
 
@@ -18,15 +20,40 @@ test-did = "did:web:repository.test"
 owner: List (String, String)
 owner = [("did", test-did)]
 
+-- | An account to test, and the public name of its server if there is one.
+data Subject = { did: String, name: String, host: Option String }
+
+-- | A did:web account whose domain is also its server.
+web-subject: Subject
+web-subject = Subject { did = test-did, name = "repository.test", host = None }
+
+-- | A did:web account on a server with another name.
+hosted-subject: Subject
+hosted-subject = Subject { did = "did:web:person.test", name = "person.test", host = Some "repository.test" }
+
+-- | A did:plc account on a server with another name.
+plc-subject: Subject
+plc-subject = Subject { did = "did:plc:podunktestaccountaaaaaaa", name = "person.test", host = Some "repository.test" }
+
+create: Subject -> String -> [IO, Throw String] Unit
+create subject folder = do
+  run "sh" ["tools/init-local.sh", folder, subject.name]
+  case subject.host of
+    Some name -> store (folder <> "/service.host") (string/to-bytes name)
+    None -> ()
+
 new-account: String -> [IO, Throw String] Unit
-new-account folder = run "sh" ["tools/init-local.sh", folder, "repository.test"]
+new-account folder = create web-subject folder
 
 -- | Run an action with the folder of a new account.
-with-account: forall a. (String -> [IO, Throw String] a) -> [IO, Throw String] a
-with-account action = with-folder (\root -> do
-  let account = string/concat root "/account"
-  new-account account
+with-subject: forall a. Subject -> (String -> [IO, Throw String] a) -> [IO, Throw String] a
+with-subject subject action = with-folder (\root -> do
+  let account = root <> "/account"
+  create subject account
   action account)
+
+with-account: forall a. (String -> [IO, Throw String] a) -> [IO, Throw String] a
+with-account action = with-subject web-subject action
 
 launch-local: String -> List String -> [IO, Throw String] Launch
 launch-local account args = do
@@ -34,10 +61,13 @@ launch-local account args = do
   Launch { program, args, folder = Some account, env = [] }
 
 -- | Serve an account over HTTP on a free port.
-serve: forall a. String -> (String -> [IO, Throw String] a) -> [IO, Throw String] a
-serve account action = do
-  launch <- launch-local account ["local", test-did]
+serve-subject: forall a. Subject -> String -> (String -> [IO, Throw String] a) -> [IO, Throw String] a
+serve-subject subject account action = do
+  launch <- launch-local account ["local", subject.did]
   with-server launch action
+
+serve: forall a. String -> (String -> [IO, Throw String] a) -> [IO, Throw String] a
+serve account action = serve-subject web-subject account action
 
 -- | Run a Node script, which prints its own failures.
 node: List String -> [IO, Throw String] Unit
@@ -70,10 +100,16 @@ text-record text = object [("$type", JStr "app.example.record"), ("text", JStr t
 note: String -> String -> Json
 note key text = object (concat [target key, [("record", text-record text)]])
 
--- | The did:key in the DID document that a server publishes.
+-- | The DID document that a server gives for its account.
+document-of: Subject -> String -> [IO, Throw String] Json
+document-of subject address = do
+  answer <- query address "identity.resolveDid" [("did", subject.did)] 200
+  at ["didDoc"] answer
+
+-- | The did:key in the account's DID document.
 signing-key: String -> [IO, Throw String] String
 signing-key address = do
-  document <- did-document address
+  document <- document-of web-subject address
   methods <- at ["verificationMethod"] document
   method <- need "a verification method" (first-item methods)
   key <- text-at ["publicKeyMultibase"] method

@@ -2,7 +2,7 @@
 
 | Method | Status | Independent check |
 |---|---|---|
-| [com.atproto.server.describeServer](https://github.com/bluesky-social/atproto/blob/c359beb45a1565b88ccae524c5ba6215e45d2bff/lexicons/com/atproto/server/describeServer.json) | local service DID and empty signup domain list | @atproto/pds 0.7.2 |
+| [com.atproto.server.describeServer](https://github.com/bluesky-social/atproto/blob/c359beb45a1565b88ccae524c5ba6215e45d2bff/lexicons/com/atproto/server/describeServer.json) | service DID from the port or the public hostname, empty signup domain list | @atproto/pds 0.7.2 |
 | com.atproto.repo.getRecord | local DID or handle, collection, rkey and optional CID | TypeScript records and cidForLex |
 | com.atproto.repo.listRecords | local DID or handle, cursor, limit, reverse | official client pagination in both directions |
 | com.atproto.repo.applyWrites | atomic batch, unique paths, commit metadata and a result for each write | official client rollback and stale swap tests |
@@ -10,9 +10,9 @@
 | com.atproto.sync.listBlobs | linked CIDs in ascending order, cursor and limit, no since filter | shared image references and deletion compared with the official PDS |
 | com.atproto.sync.getRepoStatus | local DID only | official client |
 | com.atproto.server.activateAccount, com.atproto.server.deactivateAccount | operator token, local status and stream events | restart, rollback, session revocation and two-server migration |
-| com.atproto.repo.describeRepo | matching did:web and handle | official client |
-| com.atproto.identity.resolveHandle | configured did:web host | @atproto/common-web |
-| com.atproto.identity.resolveDid | configured did:web host | signing key checked against the CAR |
+| com.atproto.repo.describeRepo | did:plc, or did:web with the same domain as the handle | official client |
+| com.atproto.identity.resolveHandle | the account's own handle | official client |
+| com.atproto.identity.resolveDid | the account's own DID, did:plc or did:web | @atproto/common-web, signing key checked against the CAR |
 | com.atproto.sync.getRepo | full CAR only | byte comparison with TypeScript export |
 | com.atproto.sync.getRecord | current signed inclusion or absence proof | @atproto/repo verifyProofs after restart and deletion |
 | com.atproto.sync.getBlocks | rootless CAR, current snapshot only | official client and byte comparison with record proof |

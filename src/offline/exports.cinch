@@ -23,7 +23,7 @@ sealed = [
   ("dpop", ["Thumbprint"]),
   ("event", ["CheckedEvent"]),
   ("head", ["Head"]),
-  ("identifiers", ["RecordKey", "Tid", "Did", "ServiceDid", "Handle", "Nsid"]),
+  ("identifiers", ["RecordKey", "Tid", "Did", "ServiceDid", "Handle", "Hostname", "Nsid"]),
   ("repository", ["VerifiedRepo", "Draft"]),
   ("scopes", ["Permissions"]),
   ("session", ["LiveSession"]),

@@ -18,10 +18,10 @@ status and approve OAuth requests. An app password can create sessions
 with broad repository access. Keep both out of browser storage, command
 arguments and logs.
 
-The server answers requests for 127.0.0.1, localhost and the configured
-handle. It rejects other Host values, so a website cannot read it by
-pointing a hostname at the loopback address. It also rejects WebSocket
-upgrades that carry an Origin header.
+The server answers requests for 127.0.0.1, localhost, the configured handle
+and its public name, if it has one. It rejects other Host values, so a website
+cannot read it by pointing a hostname at the loopback address. It also rejects
+WebSocket upgrades that carry an Origin header.
 
 The Caddy ingress test checks HTTPS and WSS with a private CA. The
 read-only allowlist excludes the private OAuth and operator routes.

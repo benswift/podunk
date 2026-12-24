@@ -7,7 +7,8 @@ import effect/fs as fs
 import identifiers
 import loopback (Port, parse-port)
 
-export read-file, local-handle, AppView (..), appview, OAuthClient (..), oauth-client, settings-ok
+export read-file, local-handle, AppView (..), appview, OAuthClient (..), oauth-client,
+  Settings (..), settings
 
 read-file: String -> [IO] Option Bytes
 read-file name = to-option (fs/read (path/from-string name))
@@ -76,11 +77,18 @@ client-setting = do
 oauth-client: [IO] Option OAuthClient
 oauth-client = value-of client-setting
 
--- | Whether every setting is absent or usable. The server checks this before
--- it starts, so that a typing error cannot turn a feature off unnoticed.
-settings-ok: [IO] Bool
-settings-ok = do
+-- | What the server takes from its settings when it starts.
+data Settings = {
+  -- | The server's public name. Without one, only this machine can reach it.
+  host: Option Hostname}
+
+-- | The settings, if every file is absent or usable. The server needs them to
+-- start, so a typing error cannot turn a feature off unnoticed.
+settings: [IO] Option Settings
+settings = do
   name <- handle-setting
   view <- appview-setting
   client <- client-setting
-  usable name && usable view && usable client
+  host <- setting parse-hostname "service.host"
+  _ <-? ensure (usable name && usable view && usable client && usable host)
+  Some (Settings { host = value-of host })

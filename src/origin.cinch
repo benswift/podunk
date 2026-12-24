@@ -1,20 +1,35 @@
--- Which hosts and browsers the server trusts.
+-- Where the server is reached, and which hosts and browsers it trusts.
 import config (local-handle)
 import identifiers
 import strings (cut)
 import text/http (WireRequest, req-header-values, req-host)
 import text/scan (string-downcase-ascii)
 
-export trusted-host, browser-request
+export Address (..), service-did, trusted-host, browser-request
+
+-- | Where clients reach the server. It listens on 127.0.0.1 either way.
+data Address
+  -- | A port on this machine.
+  | Loopback U64
+  -- | A public name, through a proxy that ends TLS.
+  | Public Hostname
+
+service-did: Address -> ServiceDid
+service-did address = case address of
+  Loopback port -> loopback-service port
+  Public host -> public-service host
 
 -- | A page on another site can point its own hostname at 127.0.0.1. Only
--- loopback names and the configured handle identify this server.
-trusted-host: WireRequest -> [IO] Bool
-trusted-host request =
+-- loopback names, the public name and the configured handle identify this server.
+trusted-host: Address -> WireRequest -> [IO] Bool
+trusted-host address request =
   let
     authority = req-host request
     host = string-downcase-ascii (maybe authority fst (cut ":" authority))
-  in elem host ["127.0.0.1", "localhost"] ||
+    public = case address of
+      Loopback _ -> False
+      Public name -> host == render-hostname name
+  in public || elem host ["127.0.0.1", "localhost"] ||
     maybe False (\name -> host == string-downcase-ascii (render-handle name)) local-handle
 
 -- | Browsers always send Origin on a WebSocket upgrade. Relays do not.

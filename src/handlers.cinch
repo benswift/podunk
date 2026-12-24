@@ -8,6 +8,7 @@ import config (local-handle)
 import credentials
 import data/bytes as bytes
 import data/result as result
+import data/string as string
 import formats (parse-datetime)
 import head
 import identifiers
@@ -15,7 +16,7 @@ import identity
 import lexicon (Catalog)
 import model
 import oauth
-import origin (trusted-host)
+import origin
 import queries
 import raw-json (object, parse)
 import reply
@@ -42,8 +43,7 @@ data Site
   -- | The writable account in the working directory.
   | Local Account
 
--- | The server's own DID and its loopback HTTP origin.
-data Server = { service: ServiceDid, origin: String, site: Site }
+data Server = { address: Address, site: Site }
 
 -- | Answer a request, given the last head that verified. Gives back the one
 -- to use for the next request.
@@ -51,7 +51,7 @@ respond: Server -> Option Head -> WireRequest -> [IO] (WireResponse, Option Head
 respond server held request = case server.site of
   ReadOnly source -> (settle (read-only server source request), held)
   Local account -> do
-    admitted <- admit request
+    admitted <- admit server.address request
     case admitted of
       Err refusal -> (refusal, held)
       Ok (status, route) -> do
@@ -62,15 +62,15 @@ read-only: Server -> Option VerifiedRepo -> WireRequest -> Answer
 read-only server source request = do
   route <-? parse-route request
   case (route, source) of
-    (DescribeServer, _) -> Ok (describe-server server.service)
+    (DescribeServer, _) -> Ok (describe-server server.address)
     (Read query, Some repo) -> repository-query query repo None request
     _ -> Err unknown-method
 
 -- | The checks that come before any route's own.
-admit: WireRequest -> [IO] Result WireResponse (Status, Route)
-admit request = do
+admit: Address -> WireRequest -> [IO] Result WireResponse (Status, Route)
+admit address request = do
   _ <-? expect (header-names-ok request) (invalid "Unexpected header")
-  trusted <- trusted-host request
+  trusted <- trusted-host address request
   _ <-? expect trusted (invalid "Unrecognised host")
   route <-? parse-route request
   _ <-? charge (budget route request)
@@ -88,7 +88,7 @@ account-response server account status route held request =
     GetAttestation -> reading (\head ->
       Ok (http/response-bytes 200 "application/octet-stream" (attestation head)))
     GetBlob -> reading (\head -> blob-query (verified head) request)
-    DescribeRepo -> reading (\head -> description-query identity (verified head) request)
+    DescribeRepo -> reading (\head -> description-query server.address identity (verified head) request)
     Read query -> reading (\head -> do
       alias <- local-handle
       repository-query query (verified head) alias request)
@@ -97,18 +97,24 @@ account-response server account status route held request =
       case written of
         Ok (response, head) -> (Ok response, Some head)
         Err refusal -> (Err refusal, held)
-    DescribeServer -> keep held (Ok (describe-server server.service))
+    DescribeServer -> keep held (Ok (describe-server server.address))
     GetRepoStatus -> keep held (status-query owner status request)
-    Resolve lookup -> keep held (identity-query lookup identity request)
+    Resolve lookup -> keep held (identity-query lookup server.address identity request)
     View method -> keep held (view-response owner method request)
-    Session action -> keep held (session-response (Parties { service = server.service, owner }) action request)
-    OAuth endpoint -> keep held (case account.transport of
-      Plain -> Ok (oauth/respond server.origin owner endpoint request)
-      Hybrid -> Err (invalid "Loopback OAuth only"))
+    Session action -> keep held (session-response (Parties { service = service-did server.address, owner }) action request)
+    OAuth endpoint -> keep held (do
+      origin <-? result/from-option (invalid "Loopback OAuth only") (oauth-origin server account)
+      Ok (oauth/respond origin owner endpoint request))
     UploadBlob -> keep held (do
       allowed <-? authority server account request
       upload-response allowed request)
     ChangeStatus wanted -> keep held (change-status identity held wanted request)
+
+-- | The origin for OAuth, which works over plain HTTP on this machine only.
+oauth-origin: Server -> Account -> Option String
+oauth-origin server account = case (server.address, account.transport) of
+  (Loopback port, Plain) -> Some (string/concat "http://127.0.0.1:" (string/from-u64 port))
+  _ -> None
 
 -- | An answer that leaves the held head as it was.
 keep: Option Head -> ([IO] Answer) -> [IO] (Answer, Option Head)
@@ -138,8 +144,9 @@ charge drawn = case drawn of
     Exhausted -> Err (resp-with-header (problem 429 "RateLimitExceeded" "Request budget exhausted") "Retry-After" "60")
     BudgetUnavailable -> Err (problem 503 "InternalServerError" "Rate limit unavailable")
 
-describe-server: ServiceDid -> WireResponse
-describe-server service = reply 200 (object [("did", JStr (render-service service)), ("availableUserDomains", JArrEnd)])
+describe-server: Address -> WireResponse
+describe-server address =
+  reply 200 (object [("did", JStr (render-service (service-did address))), ("availableUserDomains", JArrEnd)])
 
 -- | A success with nothing to say.
 empty: WireResponse
@@ -182,10 +189,10 @@ live-session request message = case check-live (credential request) of
 authority: Server -> Account -> WireRequest -> [IO] Result WireResponse Authority
 authority server account request =
   let presented = credential request
-  in case (presented, account.transport) of
-    (DPoP _, Hybrid) -> Err (problem 401 "InvalidToken" "Loopback OAuth only")
-    (DPoP _, Plain) -> do
-      permissions <-? granted server.origin account.identity.did request
+  in case presented of
+    DPoP _ -> do
+      origin <-? result/from-option (problem 401 "InvalidToken" "Loopback OAuth only") (oauth-origin server account)
+      permissions <-? granted origin account.identity.did request
       Ok (ByGrant permissions)
     _ -> case operator presented of
       Some who -> Ok (ByOperator who)

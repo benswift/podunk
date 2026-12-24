@@ -3,6 +3,7 @@ import account
 import blobs (retrieve)
 import blockset
 import car (write-blocks)
+import category/functor ((<$>))
 import check
 import config (local-handle)
 import content
@@ -13,6 +14,7 @@ import identifiers
 import identity
 import listing
 import model (Fields, Text, to-json)
+import origin (Address, Loopback, Public)
 import raw-json (object)
 import reply
 import repo-path
@@ -158,12 +160,26 @@ status-query owner status request = do
   _ <-? expect (req-query-param request "did" == Some did) not-found
   Ok (reply 200 (to-json (Fields (("did", Text did) : status-fields status))))
 
--- | The account's handle and DID document, if the two agree.
-published: Identity -> [IO] Result WireResponse (Handle, Json)
-published identity = do
+-- | The account's handle. For a did:web account that is the domain in its DID.
+own-handle: Did -> [IO] Result WireResponse Handle
+own-handle owner = do
   name <-? result/from-option (invalid "No configured handle") local-handle
-  document <-? result/from-option (invalid "Local DID and handle do not match") (web-document identity name)
-  Ok (name, document)
+  let agrees = case did-method owner of
+        Some Plc -> True
+        Some (Web domain) -> parse-handle (render-hostname domain) == Some name
+        None -> False
+  _ <-? expect agrees (invalid "Local DID and handle do not match")
+  Ok name
+
+-- | The account's DID document. A server without a public name can only make
+-- one for a did:web account, whose own domain then stands for the server.
+own-document: Address -> Identity -> Handle -> Result WireResponse Json
+own-document address identity name = do
+  host <-? result/from-option (invalid "No public hostname") (case (address, did-method identity.did) of
+    (Public host, _) -> Some host
+    (Loopback _, Some (Web domain)) -> Some domain
+    (Loopback _, _) -> None)
+  Ok (did-document identity name host)
 
 -- | The public ways to resolve this account.
 data Lookup
@@ -172,25 +188,29 @@ data Lookup
   | ResolveHandle
   | ResolveDid
 
-identity-query: Lookup -> Identity -> WireRequest -> [IO] Answer
-identity-query lookup identity request = do
+identity-query: Lookup -> Address -> Identity -> WireRequest -> [IO] Answer
+identity-query lookup address identity request = do
   let did = render-did identity.did
-  (name, document) <-? published identity
+  name <-? own-handle identity.did
   case lookup of
     HandleDid -> Ok (http/response-bytes 200 "text/plain" (string/to-bytes did))
-    DidDocument -> Ok (reply 200 document)
+    DidDocument -> case did-method identity.did of
+      Some Plc -> Err (problem 404 "NotFound" "The PLC directory has this account's DID document")
+      _ -> reply 200 <$> own-document address identity name
     ResolveHandle -> do
       let asked = req-query-param request "handle"
       _ <-? expect (maybe False (\text -> parse-handle text == Some name) asked) (problem 400 "HandleNotFound" "Unknown handle")
       Ok (reply 200 (object [("did", JStr did)]))
     ResolveDid -> do
       _ <-? expect (req-query-param request "did" == Some did) (problem 400 "DidNotFound" "Unknown DID")
+      document <-? own-document address identity name
       Ok (reply 200 (object [("didDoc", document)]))
 
 -- | Describe the repository to a client that names it by DID or handle.
-description-query: Identity -> VerifiedRepo -> WireRequest -> [IO] Answer
-description-query identity source request = do
-  (name, document) <-? published identity
+description-query: Address -> Identity -> VerifiedRepo -> WireRequest -> [IO] Answer
+description-query address identity source request = do
+  name <-? own-handle identity.did
+  document <-? own-document address identity name
   actor <-? require request "repo" "Expected repo"
   _ <-? expect-repo source (Some name) actor
   Ok (reply 200 (describe-repo source name document))

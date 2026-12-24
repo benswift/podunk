@@ -42,6 +42,24 @@ systemctl daemon-reload
 systemctl enable --now podunk
 ```
 
+## Public name
+
+The server listens on 127.0.0.1 only. To put it behind a proxy that ends TLS,
+write the public hostname to `service.host` in the account directory, in lower
+case and without a trailing newline, and restart the server.
+
+```sh
+printf '%s' pds.example.com >"$HOME/.podunk-test/service.host"
+```
+
+The server then answers to that name, calls itself `did:web:pds.example.com`
+and gives `https://pds.example.com` as the endpoint in the account's DID
+document. It stops serving OAuth, which is for clients on this machine.
+
+Start a did:plc account with its DID, as in `server local did:plc:…`. Its
+handle can be any domain that you control. The handle of a did:web account must
+be the domain in its DID.
+
 ## Backup and restore
 
 Keep a trusted copy of `mldsa.pub` outside the account directory.

@@ -39,9 +39,9 @@ func check(err error) {
 	}
 }
 
-func parse(doc identity.DIDDocument, host string) identity.Identity {
+func parse(doc identity.DIDDocument, did, host string) identity.Identity {
 	ident := identity.ParseIdentity(&doc)
-	if ident.DID.String() != "did:web:repository.test" || ident.PDSEndpoint() != "https://repository.test" {
+	if ident.DID.String() != did || ident.PDSEndpoint() != "https://repository.test" {
 		log.Fatal("unexpected local identity")
 	}
 	// Substitute only the transport address in the isolated directory.
@@ -65,6 +65,7 @@ func describe(evt *stream.XRPCStreamEvent) string {
 
 func main() {
 	ca := flag.String("ca", "", "certificate of an HTTPS server")
+	did := flag.String("did", "did:web:repository.test", "the account's DID")
 	returns := flag.Bool("returns", false, "wait for the account to come back")
 	flag.Parse()
 	port, state := flag.Arg(0), flag.Arg(1)
@@ -113,7 +114,7 @@ func main() {
 	check(input.Decode(&doc))
 	// The relay keeps an identity until an #identity event clears it.
 	network := identity.NewMockDirectory()
-	network.Insert(parse(doc, host))
+	network.Insert(parse(doc, *did, host))
 	dir := identity.NewCacheDirectory(network, 0, 0, time.Minute, time.Minute)
 	db, err := cliutil.SetupDatabase("sqlite://:memory:", 40)
 	check(err)
@@ -159,7 +160,7 @@ func main() {
 	}
 	check(input.Decode(&back))
 	target.Store(&url.URL{Scheme: "http", Host: "127.0.0.1:" + back.Port})
-	network.Insert(parse(back.Document, host))
+	network.Insert(parse(back.Document, *did, host))
 	away.Unlock()
 	_, err = c.ConsumeEvents(6)
 	// Print what arrived even if something is missing.

@@ -58,6 +58,7 @@ These points add to the guide or say how podunk applies it.
 | early exit with one error type | `write-records` in src/writes.cinch |
 | results from C turned into constructors | `save` in src/storage.cinch |
 | a type that ties a result to an argument | `Next` in src/replay.cinch |
+| facts that must agree, all made from one value | `Address` in src/origin.cinch |
 | a position that lets a parser recurse | `read-frame` in src/car.cinch |
 | recursion that the termination checker accepts | `take-all` in src/restore.cinch |
 | one table from requests to a type | `parse-route` in src/routes.cinch |

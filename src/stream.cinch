@@ -11,7 +11,7 @@ import effect/net as net
 import effect/time (Deadline, deadline-after)
 import head (Head)
 import identity (Identity)
-import origin (browser-request, trusted-host)
+import origin
 import replay (earliest, latest)
 import subscribers
 import text/http (WireRequest, WireResponse, req-path)
@@ -23,6 +23,7 @@ export Service (..), serve-local, http-limits
 -- | A listening socket and what answers on it.
 data Service = {
   listener: Listener,
+  address: Address,
   respond: Option Head -> WireRequest -> [IO] (WireResponse, Option Head),
   identity: Identity}
 
@@ -66,9 +67,9 @@ refuse sock status = do
     "HTTP/1.1 ", status, "\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"])))
   None
 
-subscribe: Socket -> WireRequest -> [IO] Option Subscription
-subscribe sock request = do
-  trusted <- trusted-host request
+subscribe: Address -> Socket -> WireRequest -> [IO] Option Subscription
+subscribe address sock request = do
+  trusted <- trusted-host address request
   let allowed = trusted && not (browser-request request)
   case (allowed, handshake request, parse-start request) of
     (False, _, _) -> refuse sock "403 Forbidden"
@@ -92,7 +93,7 @@ before start = case start of
 dispatch: Service -> Socket -> Option Head -> Incoming -> [IO] (Option Subscription, Option Head)
 dispatch service sock held incoming =
   if req-path incoming.request == "/xrpc/com.atproto.sync.subscribeRepos" then do
-      subscription <- subscribe sock incoming.request
+      subscription <- subscribe service.address sock incoming.request
       (subscription, held)
   else do
     (response, next) <- service.respond held incoming.request

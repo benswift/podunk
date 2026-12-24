@@ -137,13 +137,31 @@ subscribes edge wanted = do
 relay-allowlist: [IO, Throw String] Unit
 relay-allowlist = behind-edge "192.0.2.1/32" (\_ _ edge -> subscribes edge 404)
 
+-- | Send a request, which must get this status.
+status-is: U64 -> (name: String) -> (request: String) -> Nat -> [IO, Throw String] Unit
+status-is port name request wanted = with-socket port (\sock -> do
+  got <- reply-status sock request
+  expect (string/concat-all [name, ": status ", nat-to-string got, ", expected ", nat-to-string wanted]) (got == wanted))
+
+-- | A server with a public name answers to that name and to the handle.
+named-hosts: [IO, Throw String] Unit
+named-hosts = with-subject plc-subject (\account -> serve-subject plc-subject account (\address -> do
+  port <- port-of address
+  let path = "/xrpc/com.atproto.sync.getLatestCommit?did=" <> plc-subject.did
+  let reads name wanted = status-is port ("Host " <> name) (get-request path name "Connection: close\r\n") wanted
+  reads "Repository.Test:443" 200
+  reads "person.test" 200
+  reads "127.0.0.1" 200
+  reads "evil.example" 400
+  reads "repository.test.evil.example" 400
+  status-is port "a subscription" (upgrade-request "repository.test" "") 101
+  status-is port "a foreign subscription" (upgrade-request "evil.example" "") 403))
+
 foreign-origins: [IO, Throw String] Unit
 foreign-origins = with-account (\account -> serve account (\address -> do
   port <- port-of address
   number <- need "a port" (checked-u64-to-nat port)
-  let status name request wanted = with-socket port (\sock -> do
-        got <- reply-status sock request
-        expect (string/concat-all [name, ": status ", nat-to-string got, ", expected ", nat-to-string wanted]) (got == wanted))
+  let status = status-is port
   let reads path name wanted = status ("Host " <> name) (get-request path name "Connection: close\r\n") wanted
   reads head-path "127.0.0.1" 200
   reads head-path ("localhost:" <> nat-to-string number) 200
@@ -196,7 +214,8 @@ cases = do
   b <- scenario "a trickled WebSocket frame" trickled-frame
   c <- scenario "only the relay can subscribe" relay-allowlist
   d <- scenario "foreign hosts, origins and form posts" foreign-origins
+  named <- scenario "the names of a server" named-hosts
   e <- scenario "a silent TLS connection" silent-tls
   f <- scenario "4,000 records" many-records
   crowded <- subscribers/cases
-  append [a, b, c, d, e, f] crowded
+  append [a, b, c, d, named, e, f] crowded

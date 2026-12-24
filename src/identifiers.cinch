@@ -16,8 +16,9 @@ import text/scan (string-downcase-ascii)
 
 export RecordKey, parse-key, render-key, key-char
 export Tid, ClockId, parse-tid, render-tid, tid-key, tid-at, tid-after, tid-beside, tid-micros
-export Did, parse-did, render-did
-export ServiceDid, parse-service, render-service
+export Did, parse-did, render-did, Method (..), did-method
+export Hostname, parse-hostname, render-hostname
+export ServiceDid, parse-service, render-service, public-service, loopback-service
 export Handle, parse-handle, render-handle
 export AtIdentifier (..), parse-identifier, render-identifier, names-account
 export Nsid, parse-nsid, render-nsid
@@ -34,7 +35,21 @@ data Did
   | Did String
   deriving (Eq)
 
--- | The DID of a server, which is never the DID of an account.
+-- | A public DNS name in lower case. It becomes part of a DID, and two DIDs
+-- that differ in case are different.
+data Hostname
+  | Hostname String
+  deriving (Eq)
+
+-- | The DID methods of the AT Protocol.
+data Method
+  -- | A directory holds the DID document.
+  | Plc
+  -- | This domain serves the DID document.
+  | Web Hostname
+
+-- | The DID of a server. It has its own type, so that the compiler rejects it
+-- where the DID of an account belongs.
 data ServiceDid
   | ServiceDid Did
 
@@ -43,6 +58,14 @@ parse-service text = ServiceDid <$> parse-did text
 
 render-service: ServiceDid -> String
 render-service (ServiceDid did) = render-did did
+
+-- | The DID of a server with a public name.
+public-service: Hostname -> ServiceDid
+public-service (Hostname host) = ServiceDid (Did (string/concat "did:web:" host))
+
+-- | The DID of a server that listens on a port of this machine.
+loopback-service: (port: U64) -> ServiceDid
+loopback-service port = ServiceDid (Did (string/concat "did:web:localhost%3A" (string/from-u64 port)))
 
 data Handle
   | Handle String
@@ -84,6 +107,9 @@ render-did (Did text) = text
 
 render-handle: Handle -> String
 render-handle (Handle text) = text
+
+render-hostname: Hostname -> String
+render-hostname (Hostname text) = text
 
 render-nsid: Nsid -> String
 render-nsid (Nsid text) = text
@@ -168,6 +194,22 @@ parse-did text = do
   _ <-? ensure (did-end final && all did-char (unpack name))
   Some (Did text)
 
+plc-char: Char -> Bool
+plc-char c = is-ascii-lower c || (c >= '2' && c <= '7')
+
+-- | The method of a DID, if the AT Protocol allows it. A did:web identifier
+-- with a port or a path has none.
+did-method: Did -> Option Method
+did-method (Did text) = do
+  rest <-? strip-prefix "did:" text
+  (method, name) <-? cut ":" rest
+  case method of
+    "plc" -> do
+      _ <-? ensure (string/byte-length name == 24 && all plc-char (unpack name))
+      Some Plc
+    "web" -> Web <$> parse-hostname name
+    _ -> None
+
 -- | A domain label: letters, digits and inner hyphens.
 label-ok: List Char -> Bool
 label-ok chars = case (head chars, last chars) of
@@ -179,13 +221,18 @@ label-ok chars = case (head chars, last chars) of
 starts-alpha: List Char -> Bool
 starts-alpha chars = maybe False is-ascii-alpha (head chars)
 
-parse-handle: String -> Option Handle
-parse-handle text = do
-  _ <-? ensure (string/byte-length text <= 253)
+-- | A domain name of at least two labels, which cannot be an IP address.
+domain-ok: String -> Bool
+domain-ok text =
   let labels = split '.' text
-  top <-? last labels
-  _ <-? ensure (length labels >= 2 && all label-ok labels && starts-alpha top)
-  Some (Handle text)
+  in string/byte-length text <= 253 && length labels >= 2 && all label-ok labels &&
+    maybe False starts-alpha (last labels)
+
+parse-handle: String -> Option Handle
+parse-handle text = if domain-ok text then Some (Handle text) else None
+
+parse-hostname: String -> Option Hostname
+parse-hostname text = if domain-ok text && string-downcase-ascii text == text then Some (Hostname text) else None
 
 -- | A reversed domain of at least two labels, then an alphanumeric name.
 parse-nsid: String -> Option Nsid

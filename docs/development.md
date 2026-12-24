@@ -203,6 +203,10 @@ printed URL. The document describes an HTTPS service at the configured
 host. The server does not configure DNS, issue a publicly trusted
 certificate or verify ownership of the host. Keep this test isolated.
 
+The tests also run a did:plc account and a did:web account on a server with
+another name. src/live/local.cinch describes these accounts. The server takes
+its name from [`service.host`](../deploy/README.md#public-name).
+
 ## Isolated relay
 
 Run `mise run setup:integration` and `mise run setup:relay` once after

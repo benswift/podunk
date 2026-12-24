@@ -1,10 +1,10 @@
--- An account's identity and its did:web document.
+-- An account's identity and its DID document.
 import data/string as string
 import identifiers
 import raw-json (array, object, strings)
 import signatures
 
-export Identity (..), parse-identity, web-document
+export Identity (..), parse-identity, did-document
 
 -- | A DID and the signing key its repository must verify against.
 data Identity = { did: Did, key: PublicKey }
@@ -16,12 +16,11 @@ parse-identity owner did-key = do
   key <-? parse-did-key did-key
   Some (Identity { did, key })
 
--- | The DID document for a did:web identifier that matches the handle.
-web-document: Identity -> Handle -> Option Json
-web-document identity name =
+-- | The DID document of an account on the server with this public name.
+did-document: Identity -> Handle -> Hostname -> Json
+did-document identity name host =
   let
     did = render-did identity.did
-    host = render-handle name
     method = object [
       ("id", JStr (string/concat did "#atproto")),
       ("type", JStr "Multikey"),
@@ -30,9 +29,9 @@ web-document identity name =
     service = object [
       ("id", JStr "#atproto_pds"),
       ("type", JStr "AtprotoPersonalDataServer"),
-      ("serviceEndpoint", JStr (string/concat "https://" host))]
-  in if did /= string/concat "did:web:" host then None else Some (object [
+      ("serviceEndpoint", JStr (string/concat "https://" (render-hostname host)))]
+  in object [
     ("id", JStr did),
-    ("alsoKnownAs", strings [string/concat "at://" host]),
+    ("alsoKnownAs", strings [string/concat "at://" (render-handle name)]),
     ("verificationMethod", array [method]),
-    ("service", array [service])])
+    ("service", array [service])]

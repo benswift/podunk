@@ -17,8 +17,7 @@ import text/uri as uri
 
 export Call (..), port-of, send, send-to, bearer, json-type
 export query, query-as, post, procedure
-export body-json, load-json, did-document, first-item, at, text-at, same, read-json, with-fields,
-  car-type
+export body-json, load-json, first-item, at, text-at, same, read-json, with-fields, car-type
 
 -- | A request. The path includes any query.
 data Call = { method: String, path: String, headers: List (String, String), body: Option Bytes }
@@ -117,13 +116,6 @@ load-json: String -> [IO, Throw String] Json
 load-json name = do
   raw <- load-bytes name
   read-json name raw
-
--- | The DID document that a server publishes for its account.
-did-document: String -> [IO, Throw String] Json
-did-document address = do
-  response <- send address (Call { method = "GET", path = "/.well-known/did.json", headers = [], body = None })
-  expect "the DID document is served" (http/status response == 200)
-  body-json response
 
 first-item: Json -> Option Json
 first-item json = case json of

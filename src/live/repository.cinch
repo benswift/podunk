@@ -434,7 +434,7 @@ batches account token address = do
 -- | The account's signing identity, from its DID document.
 published-identity: String -> [IO, Throw String] Identity
 published-identity address = do
-  document <- did-document address
+  document <- document-of web-subject address
   methods <- at ["verificationMethod"] document
   method <- need "a verification method" (first-item methods)
   key <- text-at ["publicKeyMultibase"] method
@@ -595,26 +595,39 @@ writes = with-account (\account -> do
   upgraded account token program)
 
 -- | Run the official client against a new account, with a restart between phases.
-client: [IO, Throw String] Unit
-client = with-account (\account -> each (\phase ->
-  serve account (\address -> node ["tools/pds/client.mjs", address, account, phase])) ["create", "resume"])
+client: Subject -> [IO, Throw String] Unit
+client subject = with-subject subject (\account -> each (\phase ->
+  serve-subject subject account (\address ->
+    node ["tools/pds/client.mjs", address, account, phase, subject.did])) ["create", "resume"])
+
+-- | The official client finds the account and the server that hosts it.
+found: Subject -> [IO, Throw String] Unit
+found subject = with-subject subject (\account -> serve-subject subject account (\address -> located subject address))
+
+located: Subject -> String -> [IO, Throw String] Unit
+located subject address = node (append ["tools/pds/identity.mjs", address, subject.did, subject.name]
+  (maybe [] (\name -> [name]) subject.host))
+
+discovery: [IO, Throw String] Unit
+discovery = each found [hosted-subject, plc-subject]
 
 -- | Discovery works on the port an operator chose. A settings file that
 -- cannot be used stops the server.
-discovery: [IO, Throw String] Unit
-discovery = with-account (\account -> do
+settings: [IO, Throw String] Unit
+settings = with-account (\account -> do
   address <- serve account (\address -> address)
   port <- need "a loopback address" (strip-prefix "http://127.0.0.1:" address)
   launch <- launch-local account ["local", test-did, port]
   with-server launch (\again -> do
     expect "the server uses the port it was given" (again == address)
-    node ["tools/pds/identity.mjs", again])
+    located web-subject again)
   program <- server-path
   each (\(name, text) -> do
     let file = string/concat-all [account, "/", name]
     store file (string/to-bytes text)
     ends-with 4 account program ["local", test-did]
-    run "rm" [file]) [("appview.port", "4000"), ("oauth.host", "client.test\n"), ("account.handle", "not a handle")])
+    run "rm" [file]) [("appview.port", "4000"), ("oauth.host", "client.test\n"), ("service.host", "https://podunk.test"),
+      ("service.host", "Podunk.test"), ("account.handle", "not a handle")])
 
 -- | Subscribe to the server at a path, with accounts from an init script.
 subscriptions: String -> String -> [IO, Throw String] Unit
@@ -638,8 +651,10 @@ cases = do
   c <- scenario "serving signed repositories" snapshots
   h <- scenario "TypeScript reads repositories signed in Cinch" exported
   d <- scenario "writes, rollback, events, TLS and upgrade" writes
-  e <- scenario "the official client" client
-  f <- scenario "DID and handle discovery" discovery
+  e <- scenario "the official client" (client web-subject)
+  j <- scenario "the official client with a did:plc account" (client plc-subject)
+  f <- scenario "discovery on a server with a public name" discovery
+  k <- scenario "discovery and settings on a chosen port" settings
   g <- scenario "live and replayed subscriptions" (subscriptions ".work/server" "tools/init-local.sh")
   i <- scenario "details that clients rely on" compatibility
-  [a, b, c, h, d, e, f, g, i]
+  [a, b, c, h, d, e, j, f, k, g, i]

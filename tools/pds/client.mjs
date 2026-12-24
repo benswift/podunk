@@ -9,10 +9,10 @@ import { createHmac, createPublicKey, ECDH } from 'node:crypto'
 import { join } from 'node:path'
 import { AtpAgent } from '@atproto/api'
 
-const [service, dir, phase] = process.argv.slice(2)
+const [service, dir, phase, did = 'did:web:repository.test'] = process.argv.slice(2)
 assert.equal(new URL(service).hostname, '127.0.0.1')
 const agent = new AtpAgent({ service })
-const did = 'did:web:repository.test'
+const audience = (await agent.com.atproto.server.describeServer()).data.did
 const collection = 'app.bsky.feed.post'
 const target = { repo: did, collection, rkey: '3jzfcijpj2z2a' }
 const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
@@ -23,6 +23,7 @@ const check = (token, scope) => {
   assert.equal(createHmac('sha256', read('session.key')).update(head + '.' + payload).digest('base64url') === signature, true)
   const claims = JSON.parse(Buffer.from(payload, 'base64url'))
   assert.equal(claims.sub, did)
+  assert.equal(claims.aud, audience)
   assert.equal(claims.scope, scope)
   assert.ok(claims.exp > Date.now() / 1000)
 }

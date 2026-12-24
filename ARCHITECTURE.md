@@ -52,17 +52,28 @@ errors, src/oauth.cinch to OAuth errors and src/server.cinch to exit codes.
 A failure of the server's own storage gives a 5xx response, because a client
 signs out when a 4xx response calls its session or grant invalid.
 
-`trusted-host` accepts loopback names and the configured handle. WebSocket
-upgrades must also carry no Origin. Each socket operation has a timeout and
-each control frame has one deadline, because a slow client would otherwise
-hold the only thread.
+`trusted-host` accepts loopback names, the configured handle and the public
+name in `service.host`. WebSocket upgrades must also carry no Origin. Each
+socket operation has a timeout and each control frame has one deadline, because
+a slow client would otherwise hold the only thread.
 
 ## Identifiers and paths
 
-Only the parsers in src/identifiers.cinch can make a DID, handle, NSID, record
-key or TID. The DID of a server has its own type, `ServiceDid`. A `RepoPath` pairs an NSID with a record key. An `AtUri` is a
-repository, a collection or a record. Rendering gives back the exact input.
-There is no separate canonical form for comparing identities.
+Only src/identifiers.cinch can make a DID, handle, hostname, NSID, record key
+or TID. The DID of a server has its own type, `ServiceDid`. A `RepoPath` pairs
+an NSID with a record key. An `AtUri` is a repository, a collection or a record.
+Rendering gives back the exact input. There is no separate canonical form for
+comparing identities.
+
+An `Address` in src/origin.cinch is a port on this machine or a public
+hostname. The server's own DID and the names it answers to come from it, and
+so does the endpoint in the account's DID document. The server listens on
+127.0.0.1 either way, and a proxy ends TLS for a public name.
+
+An account can use did:web or did:plc. The handle of a did:web account is the
+domain in its DID, and the server publishes its DID document. The PLC directory
+publishes the document of a did:plc account, so `did.json` gives HTTP 404 and
+`resolveDid` returns what the server expects the document to say.
 
 ## Data model
 
@@ -245,8 +256,9 @@ Restoring a backup also restores its status.
 
 ## OAuth
 
-The issuer is the bound socket's address. The server ignores Host and
-forwarding headers when it checks DPoP targets.
+OAuth works over plain HTTP on this machine only. A server with a public name
+or its own TLS rejects it. The issuer is the bound socket's address. The server
+ignores Host and forwarding headers when it checks DPoP targets.
 
 | Step | Module | What it binds |
 | --- | --- | --- |

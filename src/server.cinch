@@ -1,7 +1,7 @@
 -- The server's command line and its listening socket.
 import catalog
 import check
-import config (read-file, settings-ok)
+import config (Settings, read-file, settings)
 import content
 import crypto/tls as tls
 import data/path as path
@@ -18,6 +18,7 @@ import identifiers
 import identity
 import lexicon (parse-catalog)
 import migration
+import origin
 import raw-json (parse)
 import recovery
 import repository (verify-repo)
@@ -80,40 +81,41 @@ load-tls = do
 announce: String -> String -> [IO] Unit
 announce scheme address = ioWrite (string/to-bytes (string/concat-all [scheme, "://", address, "\n"]))
 
--- | A loopback server names itself by its port.
-service-did: String -> Option ServiceDid
-service-did address = do
-  port <-? strip-prefix "127.0.0.1:" address
-  parse-service (string/concat "did:web:localhost%3A" port)
+bound-port: String -> Option U64
+bound-port bound = do
+  port <-? strip-prefix "127.0.0.1:" bound
+  to-option (parse-uint port 10 16)
 
-serve: Site -> Option Head -> Listener -> [IO] Result Failure Unit
-serve site first listener = do
-  address <-? map-err (const NetworkFailed) (net/listener-addr listener)
-  service <-? result/from-option BadArguments (service-did address)
-  let server = Server { service, origin = string/concat "http://" address, site }
+serve: Site -> Option Hostname -> Option Head -> Listener -> [IO] Result Failure Unit
+serve site host first listener = do
+  bound <-? map-err (const NetworkFailed) (net/listener-addr listener)
+  port <-? result/from-option NetworkFailed (bound-port bound)
+  let address = maybe (Loopback port) Public host
+  let server = Server { address, site }
   -- These loops serve one handler and cannot hold a head between requests.
   let hdl = server/handler-func (\request -> fst (respond server None request))
   case site of
     ReadOnly _ -> do
-      announce "http" address
+      announce "http" bound
       _ <-? map-err (const NetworkFailed) (server/serve-listener-n http-limits listener 0 hdl)
       Ok ()
     Local account -> case account.transport of
       Plain -> do
-        announce "http" address
-        serve-local (Service { listener, respond = respond server, identity = account.identity }) first
+        announce "http" bound
+        serve-local (Service { listener, address, respond = respond server, identity = account.identity }) first
         Err NetworkFailed
       Hybrid -> do
         tls <-? result/from-option TlsUnavailable load-tls
-        announce "https" address
+        announce "https" bound
         accept-tls tls listener hdl
         Err NetworkFailed
 
--- | Serve a site on a loopback port. Port zero takes any free one.
-listen: Site -> Option Head -> U64 -> [IO] Result Failure Unit
-listen site first port = do
+-- | Serve a site on a loopback port, and under a public name if there is one.
+-- Port zero takes any free port.
+listen: Site -> Option Hostname -> Option Head -> U64 -> [IO] Result Failure Unit
+listen site host first port = do
   listener <-? map-err (const NetworkFailed) (net/listen "127.0.0.1" port)
-  served <- serve site first listener
+  served <- serve site host first listener
   _ <-? map-err (const NetworkFailed) (net/listener-close listener)
   served
 
@@ -126,12 +128,11 @@ parse-listen-port text = map-err (const BadArguments) (parse-uint text 10 16)
 run-local: Transport -> String -> U64 -> [IO] Result Failure Unit
 run-local transport did port = do
   owner <-? parse-owner did
-  usable <- settings-ok
-  _ <-? expect usable InvalidData
+  chosen <-? result/from-option InvalidData settings
   (identity, first) <-? result/from-option InvalidData (startup Serve owner)
   schemas <-? result/from-option InvalidData (parse (string/to-bytes catalog/text))
   catalog <-? result/from-option InvalidData (parse-catalog schemas)
-  listen (Local (Account { identity, transport, catalog })) (Some first) port
+  listen (Local (Account { identity, transport, catalog })) chosen.host (Some first) port
 
 run-upgrade: String -> [IO] Result Failure Unit
 run-upgrade did = do
@@ -160,11 +161,11 @@ run-fixture did did-key file = do
   identity <-? result/from-option BadArguments (parse-identity did did-key)
   archive <-? read-archive file
   source <-? result/from-option InvalidData (verify-repo identity archive)
-  listen (ReadOnly (Some source)) None 0
+  listen (ReadOnly (Some source)) None None 0
 
 run: List String -> [IO] Result Failure Unit
 run args = case args of
-  [] -> listen (ReadOnly None) None 0
+  [] -> listen (ReadOnly None) None None 0
   ["recover", did, head, pin-file] -> run-recover did head pin-file
   ["import", did, key, head, file] -> run-import did key head file
   ["upgrade", did] -> run-upgrade did
