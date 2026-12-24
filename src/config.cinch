@@ -52,11 +52,11 @@ local-handle: [IO] Option Handle
 local-handle = value-of handle-setting
 
 -- | The AppView on this host that answers forwarded queries.
-data AppView = { did: Did, port: Port }
+data AppView = { did: ServiceDid, port: Port }
 
 appview-setting: [IO] Setting AppView
 appview-setting = do
-  did <- setting parse-did "appview.did"
+  did <- setting parse-service "appview.did"
   port <- setting parse-port "appview.port"
   both (\did port -> AppView { did, port }) did port
 

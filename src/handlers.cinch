@@ -43,7 +43,7 @@ data Site
   | Local Account
 
 -- | The server's own DID and its loopback HTTP origin.
-data Server = { service: Did, origin: String, site: Site }
+data Server = { service: ServiceDid, origin: String, site: Site }
 
 -- | Answer a request, given the last head that verified. Gives back the one
 -- to use for the next request.
@@ -138,8 +138,8 @@ charge drawn = case drawn of
     Exhausted -> Err (resp-with-header (problem 429 "RateLimitExceeded" "Request budget exhausted") "Retry-After" "60")
     BudgetUnavailable -> Err (problem 503 "InternalServerError" "Rate limit unavailable")
 
-describe-server: Did -> WireResponse
-describe-server service = reply 200 (object [("did", JStr (render-did service)), ("availableUserDomains", JArrEnd)])
+describe-server: ServiceDid -> WireResponse
+describe-server service = reply 200 (object [("did", JStr (render-service service)), ("availableUserDomains", JArrEnd)])
 
 -- | A success with nothing to say.
 empty: WireResponse

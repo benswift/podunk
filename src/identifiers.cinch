@@ -17,6 +17,7 @@ import text/scan (string-downcase-ascii)
 export RecordKey, parse-key, render-key, key-char
 export Tid, ClockId, parse-tid, render-tid, tid-key, tid-at, tid-after, tid-beside
 export Did, parse-did, render-did
+export ServiceDid, parse-service, render-service
 export Handle, parse-handle, render-handle
 export AtIdentifier (..), parse-identifier, render-identifier, names-account
 export Nsid, parse-nsid, render-nsid
@@ -32,6 +33,16 @@ data Tid
 data Did
   | Did String
   deriving (Eq)
+
+-- | The DID of a server, which is never the DID of an account.
+data ServiceDid
+  | ServiceDid Did
+
+parse-service: String -> Option ServiceDid
+parse-service text = ServiceDid <$> parse-did text
+
+render-service: ServiceDid -> String
+render-service (ServiceDid did) = render-did did
 
 data Handle
   | Handle String

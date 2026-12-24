@@ -30,14 +30,14 @@ method-name method = case method of
   GetProfile -> "app.bsky.actor.getProfile"
 
 -- | A token that lets the AppView answer one method for one minute.
-service-token: Did -> Did -> ViewMethod -> [IO] Option String
+service-token: Did -> ServiceDid -> ViewMethod -> [IO] Option String
 service-token owner audience method = do
   now <-? now-seconds
   nonce <- random/hex 16
   let header = object [("alg", JStr "ES256"), ("typ", JStr "JWT")]
   let claims = object [
         ("iss", JStr (render-did owner)),
-        ("aud", JStr (render-did audience)),
+        ("aud", JStr (render-service audience)),
         ("lxm", JStr (method-name method)),
         ("jti", JStr nonce),
         ("iat", JNum (to-int now)),

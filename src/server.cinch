@@ -81,10 +81,10 @@ announce: String -> String -> [IO] Unit
 announce scheme address = ioWrite (string/to-bytes (string/concat-all [scheme, "://", address, "\n"]))
 
 -- | A loopback server names itself by its port.
-service-did: String -> Option Did
+service-did: String -> Option ServiceDid
 service-did address = do
   port <-? strip-prefix "127.0.0.1:" address
-  parse-did (string/concat "did:web:localhost%3A" port)
+  parse-service (string/concat "did:web:localhost%3A" port)
 
 serve: Site -> Option Head -> Listener -> [IO] Result Failure Unit
 serve site first listener = do

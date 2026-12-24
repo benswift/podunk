@@ -21,7 +21,7 @@ export Parties (..), SessionAction (..), SessionError (..)
 export perform, LiveSession, check-live
 
 -- | The server that issues a token and the account it is for.
-data Parties = { service: Did, owner: Did }
+data Parties = { service: ServiceDid, owner: Did }
 
 data SessionAction
   | Inspect
@@ -122,7 +122,7 @@ mint secret parties now kind = do
         ("scope", JStr scope),
         ("jti", JStr nonce),
         ("sub", JStr (render-did parties.owner)),
-        ("aud", JStr (render-did parties.service)),
+        ("aud", JStr (render-service parties.service)),
         ("iat", JNum (to-int now)),
         ("exp", JNum (to-int (now + lifetime kind)))]
   let input = signing-input header claims
