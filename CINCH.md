@@ -222,6 +222,14 @@ Use Clang 21. Clang 18 rejects the LLVM return attribute
 `range(i64 -1, 2)` in base.ll. The compiler keeps its cache outside the
 project. The first `cinch check` on a cold cache compiles the base library.
 
+The seed links a precompiled standard library. When it makes a program its own
+copy of a library function that builds a closure, that copy can name a function
+which the precompiled object doesn't export. Clang then reports ``use of undefined
+value '@category/foldable.any.lam0@OO.app'``. An unrelated import can bring this on
+or make it go away. With `CINCH_BASE_ARTIFACT=0` the seed compiles the library
+into the program, which takes as long. tools/build-native.sh does that for the
+live tests.
+
 Setup builds the seed in release mode, because a debug seed is several times
 slower. These are times in seconds on the development host with a warm base
 library. The six checks and builds ran at the same time.

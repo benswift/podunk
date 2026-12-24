@@ -17,7 +17,12 @@ case "$target" in
         set -- "$@" --native-object .work/accept.o
         database=storage
         ;;
-    live) database=testing ;;
+    live)
+        # With the precompiled library, this program refers to a function that
+        # nothing defines. See "Building" in CINCH.md.
+        export CINCH_BASE_ARTIFACT=0
+        database=testing
+        ;;
     *) database= ;;
 esac
 if [ "$database" ]; then
