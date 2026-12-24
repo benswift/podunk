@@ -98,7 +98,7 @@ depends = ["package", "bot-build"]
 run = "sh tools/fly-image.sh"
 
 [tasks."test:fly"]
-depends = ["fly-image", "live-build"]
+depends = ["fly-image", "relay-build", "live-build"]
 run = ".work/live fly"
 timeout = "5m"
 
@@ -107,11 +107,13 @@ depends = ["package", "live-build"]
 run = ".work/live package"
 timeout = "5m"
 
-[tasks."setup:relay"]
-run = ["sh tools/setup.sh relay", "cd .work/indigo && go build -mod=readonly -o ../test-relay ../../tools/relay/main.go"]
+[tasks.relay-build]
+run = "go build -C .work/indigo -mod=readonly -o ../test-relay ../../tools/relay/main.go"
+sources = ["tools/relay/main.go", "tools/setup.sh"]
+outputs = [".work/test-relay"]
 
 [tasks."test:relay"]
-depends = ["server-build", "live-build"]
+depends = ["server-build", "relay-build", "live-build"]
 run = ".work/live relay"
 timeout = "5m"
 

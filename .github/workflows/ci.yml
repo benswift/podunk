@@ -77,9 +77,7 @@ jobs:
         run: mise run test:load
       - name: Exercise strict Indigo relay on loopback
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: |
-          mise run setup:relay
-          mise run test:relay
+        run: mise run test:relay
       - name: Index two local repositories with the official AppView
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |

@@ -211,10 +211,9 @@ its name from [`service.host`](../deploy/README.md#public-name).
 
 ## Isolated relay
 
-Run `mise run setup:integration` and `mise run setup:relay` once after
-setup. The relay task builds the test harness inside a pinned Indigo
-checkout with Go. After installation `mise run test:relay` uses only
-loopback sockets, temporary databases and disposable keys.
+Run `mise run setup:integration` once after setup. `mise run test:relay`
+builds the test harness inside a pinned Indigo checkout with Go. The test
+uses only loopback sockets, temporary databases and disposable keys.
 
 The same test runs against the official TypeScript PDS and Cinch. It
 compares each write response to the corresponding downstream event
@@ -290,9 +289,8 @@ While a file called bot.stop exists, it does nothing.
 ## The image for Fly
 
 On Linux x86_64 with rootless Podman 5, `mise run test:fly` builds the image in
-[deploy/fly](../deploy/fly/README.md) and tests it. Run `mise run setup:relay` and
-`mise run setup:appview` first. The build downloads Ubuntu's packages, and the
-tests use no public network.
+[deploy/fly](../deploy/fly/README.md) and tests it. Run `mise run setup:appview`
+first. The build downloads Ubuntu's packages, and the tests use no public network.
 
 They check the open ports and routes, the privileges of each program, what
 survives a restart, and an account that podunk can't use. The last one follows
