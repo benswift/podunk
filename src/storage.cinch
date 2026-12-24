@@ -9,15 +9,13 @@ import data/nat as nat
 import data/option as option
 
 export Snapshot (..), load-snapshot, load-stored, open-snapshot
-export SaveResult (..), create-head, replace-head, clear-restored-grants
+export SaveError (..), create-head, replace-head, clear-restored-grants
 
 -- | A stored head: the signed CAR and its detached ML-DSA signature.
 -- `packed` holds the exact stored bytes, which guard the next write.
 data Snapshot = { packed: Bytes, archive: Bytes, attestation: Bytes }
 
-data SaveResult
-  -- | What is now stored.
-  | Saved Snapshot
+data SaveError
   -- | The stored head was not the expected one.
   | Stale
   | SaveFailed
@@ -28,9 +26,9 @@ foreign import ccall "pds_clear_grants" clear-grants-raw: I64 -> I64 -> [IO] I64
 
 -- | Attest an archive and store it in place of the given bytes, or as the
 -- first head if there are none. The event goes with it.
-save: Option Bytes -> Bytes -> Option Bytes -> [IO] SaveResult
+save: Option Bytes -> Bytes -> Option Bytes -> [IO] Result SaveError Snapshot
 save previous archive event = case attest archive of
-  None -> SaveFailed
+  None -> Err SaveFailed
   Some sig -> do
     -- An empty buffer tells the C code that there should be no head.
     let expected = option/from (bytes/new 0) previous
@@ -41,17 +39,17 @@ save previous archive event = case attest archive of
       (bytes-data next) (bytes/len-i64 next)
       (bytes-data body) (bytes/len-i64 body))))
     case status of
-      1 -> Saved (Snapshot { packed = next, archive, attestation = sig })
-      0 -> Stale
-      _ -> SaveFailed
+      1 -> Ok (Snapshot { packed = next, archive, attestation = sig })
+      0 -> Err Stale
+      _ -> Err SaveFailed
 
 -- | Store the first head. `Stale` means the account already has one.
-create-head: Bytes -> [IO] SaveResult
+create-head: Bytes -> [IO] Result SaveError Snapshot
 create-head archive = save None archive None
 
 -- | Replace a head if its stored bytes are still those the caller verified,
 -- and keep the commit event if there is one.
-replace-head: Bytes -> Bytes -> Option Bytes -> [IO] SaveResult
+replace-head: Bytes -> Bytes -> Option Bytes -> [IO] Result SaveError Snapshot
 replace-head previous archive event = save (Some previous) archive event
 
 -- | The stored bytes, before any check.
@@ -77,7 +75,7 @@ load-snapshot = do
   open-snapshot packed
 
 -- | Drop every credential if the head is still the one just verified.
-clear-restored-grants: Bytes -> [IO] Option Unit
+clear-restored-grants: Bytes -> [IO] Result SaveError Unit
 clear-restored-grants packed = do
   status <- hold packed (clear-grants-raw (bytes-data packed) (bytes/len-i64 packed))
-  ensure (status == 1)
+  expect (status == 1) SaveFailed

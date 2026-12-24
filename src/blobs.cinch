@@ -15,7 +15,7 @@ import repository (VerifiedRepo)
 import repository as repository
 
 export references, linked-blobs
-export UploadError (..), upload, retrieve, all-valid
+export UploadError (..), upload, retrieve, check-stored
 
 data UploadError
   | UnsupportedImage
@@ -79,8 +79,9 @@ valid blob = case read-blob blob.cid of
   Some (mime, body) -> mime == blob.mime && bytes/len-i64 body == blob.size
   None -> False
 
--- | Check each reference against the stored file.
-all-valid: List Blob -> [IO] Bool
-all-valid blobs = case blobs of
-  [] -> True
-  blob : rest -> valid blob && all-valid rest
+-- | Check each reference against the stored file. The error names the first
+-- image that is missing or not as described.
+check-stored: List Blob -> [IO] Result Cid Unit
+check-stored blobs = case blobs of
+  [] -> Ok ()
+  blob : rest -> if valid blob then check-stored rest else Err blob.cid

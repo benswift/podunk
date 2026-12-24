@@ -49,18 +49,15 @@ create-first did = do
   built <-? local-repo did rev []
   result <- create-head built.archive
   case result of
-    Saved _ -> Some ()
+    Ok _ -> Some ()
     -- There is a head already.
-    Stale -> Some ()
-    SaveFailed -> None
+    Err Stale -> Some ()
+    Err SaveFailed -> None
 
 -- | An archive from before attestations is stored on its own.
 attest-stored: Identity -> [IO] Option Unit
 attest-stored identity = do
   stored <-? load-stored
   _ <-? verify-repo identity stored
-  result <- replace-head stored stored None
-  case result of
-    Saved _ -> Some ()
-    Stale -> None
-    SaveFailed -> None
+  _ <-? to-option (replace-head stored stored None)
+  Some ()

@@ -33,14 +33,13 @@ import-archive signer expected archive = do
   _ <-? expect (repository/head-cid source == expected) BadArchive
   rev <-? result/from-option ImportFailed revision-now
   _ <-? expect (rev > repository/rev source) ClockBehind
-  stored <- blobs/all-valid (linked-blobs source)
-  _ <-? expect stored MissingBlob
+  _ <-? map-err (const MissingBlob) (check-stored (linked-blobs source))
   built <-? result/from-option ImportFailed (local-repo signer.did rev (repository/contents source))
   target <-? result/from-option ImportFailed (verify-repo (Identity { ..signer, key = built.public }) built.archive)
   -- The same record tree proves that every path and record CID survived.
   _ <-? expect (repository/data-root target == repository/data-root source) ImportFailed
   result <- create-head built.archive
   case result of
-    Saved _ -> Ok ()
-    Stale -> Err HeadExists
-    SaveFailed -> Err ImportFailed
+    Ok _ -> Ok ()
+    Err Stale -> Err HeadExists
+    Err SaveFailed -> Err ImportFailed

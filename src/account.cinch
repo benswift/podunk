@@ -2,7 +2,7 @@
 import check
 import model
 
-export Status (..), status, set-status, status-fields
+export Status (..), StatusError (..), status, set-status, status-fields
 export Budget (..), Allowance (..), spend
 
 data Status
@@ -24,11 +24,14 @@ status = case active-raw 0 of
   0 -> Some Deactivated
   _ -> None
 
--- | Record a transition and its event. None means that storage failed.
-set-status: Status -> [IO] Option Unit
+data StatusError
+  | StatusNotStored
+
+-- | Record a transition and its event.
+set-status: Status -> [IO] Result StatusError Unit
 set-status status = do
   result <- active-raw (case status of Active -> 1; Deactivated -> 2)
-  ensure (result >= 0)
+  expect (result >= 0) StatusNotStored
 
 -- | Independent 60-second request windows.
 data Budget

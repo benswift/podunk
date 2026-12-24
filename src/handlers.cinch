@@ -245,7 +245,7 @@ change-status identity held wanted request = do
   _ <-? case wanted of
     Active -> result/map (const ()) (stored identity held)
     Deactivated -> Ok ()
-  _ <-? result/from-option (internal "Account transition failed") (set-status wanted)
+  _ <-? map-err (const (internal "Account transition failed")) (set-status wanted)
   Ok empty
 
 -- | The optional `deleteAfter` advice. It is checked and not acted on.

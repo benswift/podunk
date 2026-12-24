@@ -111,16 +111,15 @@ settled changes next = case changes of
 persist: Identity -> Head -> Tid -> Draft -> [IO] Result WriteError Head
 persist identity head rev draft = do
   -- Unchanged records had their blobs checked when they were written.
-  stored <- blobs/all-valid (concat-map (\item -> blobs/references item.value) (draft-records draft))
-  _ <-? expect stored InvalidWrite
+  _ <-? map-err (const InvalidWrite) (check-stored (concat-map (\item -> blobs/references item.value) (draft-records draft)))
   next <-? result/from-option WriteUnavailable (next-repo identity head.repo rev draft)
   slice <-? result/from-option InvalidWrite (slice-of next (draft-changes draft))
   _ <-? expect (proves head.repo next slice) WriteUnavailable
   result <- replace-head head.snapshot.packed (repository/archive next) (Some (stored-event head.repo next slice))
   case result of
-    Saved snapshot -> Ok (Head { repo = next, snapshot })
-    Stale -> Err SwapConflict
-    SaveFailed -> Err WriteUnavailable
+    Ok snapshot -> Ok (Head { repo = next, snapshot })
+    Err Stale -> Err SwapConflict
+    Err SaveFailed -> Err WriteUnavailable
 
 -- | Carry out a request. Gives the response and the head it leaves behind.
 write-records: Catalog -> Identity -> Head -> Authority -> Procedure -> Bytes -> [IO] Result WriteError (Json, Head)
