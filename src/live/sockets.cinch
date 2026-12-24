@@ -13,7 +13,7 @@ import live/harness
 import numbers
 import text/scan (string-contains, string-split-on)
 
-export since, with-socket, write-socket, reply-status
+export since, with-socket, write-socket, read-within, reply-status
 export trusting, dial-tls, write-tls, tls-status, upgrade-request, get-request
 
 -- | The milliseconds since a reading of the monotonic clock.
@@ -37,12 +37,18 @@ write-socket sock text = do
   _ <- need "the server takes the request" (to-option sent)
   ()
 
+-- | What arrives next, within this many milliseconds.
+read-within: Socket -> U64 -> [IO] Option Bytes
+read-within sock milliseconds = do
+  _ <-? to-option (net/set-read-timeout sock milliseconds)
+  to-option (net/read-timeout sock 16384)
+
 -- | The status in the answer to a request.
 reply-status: Socket -> String -> [IO, Throw String] Nat
 reply-status sock request = do
   write-socket sock request
-  reply <- net/read-timeout sock 5000
-  head <- need "the server answers" (to-option reply)
+  reply <- read-within sock 5000
+  head <- need "the server answers" reply
   status-in head
 
 status-in: Bytes -> [Throw String] Nat

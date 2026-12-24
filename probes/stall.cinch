@@ -1,5 +1,6 @@
 -- A stalled connection must not prevent a second worker from replying. This
 -- starts .work/workers, which serves two connections and then ends.
+import data/option as option
 import data/path as path
 import data/string as string
 import effect/net (Socket)
@@ -11,10 +12,11 @@ import text/strconv (parse-uint)
 
 -- | Send a byte and wait up to five seconds for the answer.
 answered: Socket -> [IO] Bool
-answered sock = do
-  sent <- net/write sock (string/to-bytes "x")
-  reply <- net/read-timeout sock 5000
-  is-some (to-option sent) && to-option reply == Some (string/to-bytes "ok")
+answered sock = option/from False (do
+  _ <-? to-option (net/set-read-timeout sock 5000)
+  _ <-? to-option (net/write sock (string/to-bytes "x"))
+  reply <-? to-option (net/read-timeout sock 16)
+  Some (reply == string/to-bytes "ok"))
 
 exercise: Child -> [IO] Option Bool
 exercise workers = do
