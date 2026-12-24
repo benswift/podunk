@@ -11,7 +11,7 @@ uv = "latest"
 ruff = "latest"
 
 [env]
-_.path = [".work/llvm/usr/lib/llvm-21/bin", ".work/cinch/seed/target/debug"]
+_.path = [".work/llvm/usr/lib/llvm-21/bin", ".work/cinch/seed/target/release"]
 
 [tasks.setup]
 run = "sh tools/setup.sh"

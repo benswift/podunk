@@ -23,5 +23,19 @@ fi
 checkout .work/cinch iand675/cinch "$(cat tools/cinch-revision)"
 checkout .work/atproto bluesky-social/atproto c359beb45a1565b88ccae524c5ba6215e45d2bff
 (cd .work/indigo && go build -mod=readonly -o ../indigo-history ../../tools/indigo/history.go)
-cargo build --locked --manifest-path .work/cinch/seed/Cargo.toml --bin cinch
+seed=.work/cinch/seed
+stamp=$seed/target/release/podunk-stamp
+archive=$seed/runtime/target/release/libcinchruntime.a
+wanted="$(cat tools/cinch-revision) $(rustc --version)"
+if [ "$(cat "$stamp" 2>/dev/null || true)" = "$wanted" ]; then
+    # The compiler rebuilds its runtime when a source file is newer, and a
+    # restored cache is older than a fresh checkout.
+    if [ -f "$archive" ]; then
+        touch "$archive"
+    fi
+else
+    # The seed's own Cargo configuration allows one job.
+    cargo build --release --locked -j "$(getconf _NPROCESSORS_ONLN)" --manifest-path "$seed/Cargo.toml" --bin cinch
+    printf '%s\n' "$wanted" >"$stamp"
+fi
 npm ci --prefix tools/reference --ignore-scripts --no-audit --no-fund
