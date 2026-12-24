@@ -1,4 +1,4 @@
-# podunk 0.1.1
+# podunk
 
 For isolated testing on Linux. Use a disposable identity. The server binds to
 127.0.0.1. Anyone on the host can read published records and linked images.
@@ -108,9 +108,9 @@ image files. WebSocket replay can disclose deleted records from retained
 snapshots. Only one subscription is supported on the local port. The test account
 has no public DID registration or recovery service.
 The database keeps up to 64 snapshots including deleted records (up to 256 MiB).
-The server handles one request at a time and verifies the whole repository
-for each. On the development host a read took about 0.1 s per 1,000 small
-records and a write about 0.3 s.
+The server handles one request at a time. Each write stores the whole
+repository again. On the development host a repository of 8,000 small records
+took 2 ms for a read and 26 ms for a write.
 
 ## Optional local AppView
 
