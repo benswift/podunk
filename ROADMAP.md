@@ -83,23 +83,21 @@ Stages 10 to 12 have a [detailed plan](docs/plan.md).
 - [x] 9. Keep records and tree indexes in typed values from decoding to response. Match 168 responses against the previous server.
 - [x] 9. Review the full implementation for clear structure and full use of the type system.
 - [ ] 9. Investigate the [possible upstream bugs](https://github.com/benswift/podunk/issues?q=is%3Aissue%20label%3A%22possible%20upstream%20bug%22) and report the ones that aren't our mistake.
-- [ ] 9. Move the compiler pin once the [SHA-512 build failure](CINCH.md#sha-512-on-later-revisions) is fixed upstream.
 - [x] 9. Bound slow clients, control frames and silent TLS connections. Reject foreign hosts and browser WebSockets.
 - [x] 9. Kill the server during a write and check that acknowledged writes survive.
 - [x] 9. Reuse the verified repository until the stored bytes change.
-- [ ] 10.1. Serve several subscribers, on worker threads if the compiler allows it.
-- [ ] 10.2. Keep event numbers increasing across an import or a restore.
-- [ ] 10.3. Serve under a configured public hostname.
-- [ ] 10.4. Package the server for one always-on Fly Machine with a volume.
-- [ ] 10.5. Take encrypted backups off the Machine and rehearse a restore.
-- [ ] 10.6. Create a did:plc with a recovery key held off the server, and ask a relay to crawl the server.
+- [ ] 10.1. Move to current upstream Cinch and build against it every day.
+- [ ] 10.2. Give values types that stop the mistakes found by making them on purpose.
+- [ ] 10.3. Keep event numbers increasing across an import, and announce identity changes.
+- [ ] 10.4. Serve eight subscribers without slowing other requests.
+- [ ] 10.5. Serve under a configured public hostname, for did:web and did:plc accounts.
+- [ ] 10.6. Create a did:plc in Cinch with a rotation key held off the server.
 - [ ] 10.7. Write an unofficial Cinch news bot in Cinch.
-- [ ] 10.8. Run the bot's account on the public network for a month.
-- [ ] 10.9. Serve public traffic without Caddy, once podunk does at least as well under load.
-- [ ] 11.1. Generate Cinch types, parsers and XRPC route signatures from Lexicon files.
-- [ ] 11.2. Store records and blocks separately, with a storage limit and a blob lifecycle.
-- [ ] 11.3. Host several accounts, with invite codes and operator controls.
-- [ ] 12. Explore each area that [diamondback](https://github.com/haileyok/diamondback) covers and record how Cinch and Rattle differ.
+- [ ] 10.8. Package the server for one Fly Machine and rehearse the launch locally.
+- [ ] 10.9. Copy the public repository off the Machine, send alerts and rehearse a restore.
+- [ ] 10.10. Run the bot's account on the public network for a month.
+- [ ] 11. Choose the next work from the month's results: concurrent requests, public traffic without Caddy, separate block storage, several accounts and types from Lexicons.
+- [ ] 12. Compare Cinch with Rattle in three areas that [diamondback](https://github.com/haileyok/diamondback) covers: the record tree, storage and trust.
 
 ## Release criteria
 
