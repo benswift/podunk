@@ -5,10 +5,11 @@ off in the roadmap and update this file when a design changes.
 
 ## Goal
 
-Run podunk on the public network for a month with one real account, an
-unofficial bot that posts news about Cinch. Use what the month shows to decide
-how podunk should host several accounts. Compare Cinch with Rattle in three
-areas that [diamondback](https://github.com/haileyok/diamondback) covers.
+Run podunk on the public network for a month with one real account. Podunk Post
+is an unofficial bot that posts news about Cinch and reposts what people make
+with it. Use what the month shows to decide how podunk should host several
+accounts. Compare Cinch with Rattle in three areas that
+[diamondback](https://github.com/haileyok/diamondback) covers.
 
 Podunk should stay a good example of Cinch, for people and for agents. A feature
 that needs unidiomatic Cinch waits, and the reason goes in
@@ -19,20 +20,21 @@ AppView proxying beyond the current four queries, email and private data.
 
 ## Decisions
 
-| Question                              | Decision                                                                                         |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Which Cinch?                          | Current upstream, however fast it moves.                                                         |
-| How much should the types say?        | Enough to stop a mistake that someone could make, with a compiler message that leads to the fix. |
-| Which kind of DID?                    | did:plc, created by a tool written in Cinch.                                                     |
-| Who holds the PLC rotation key?       | Ben, in his password manager. There is one key, and it never reaches the server.                 |
-| Which hostname?                       | One new domain for both the server and the handle. Ben registers it before launch.               |
-| What does the bot post?               | A daily digest of merged pull requests, and a post for each release that isn't a pre-release.    |
-| Where do copies and alerts come from? | A scheduled GitHub Actions workflow.                                                             |
-| Who are several accounts for?         | Decided after the month.                                                                         |
-| Are types generated from Lexicons?    | Later, as an example. Nothing waits for it.                                                      |
-| How far does the comparison go?       | Three areas in one document.                                                                     |
+| Question                              | Decision                                                                                               |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Which Cinch?                          | Current upstream, however fast it moves.                                                               |
+| How much should the types say?        | Enough to stop a mistake that someone could make, with a compiler message that leads to the fix.       |
+| Which kind of DID?                    | did:plc, created by a tool written in Cinch.                                                           |
+| Who holds the PLC rotation key?       | Ben, in his password manager. There is one key, and it never reaches the server.                       |
+| Which hostname?                       | `podunk-post.fly.dev`, which is free, for both the server and the handle. The handle can change later. |
+| What does the bot post?               | A daily digest of merged pull requests, and a post for each release that isn't a pre-release.          |
+| What does the bot repost?             | Posts that tag it, once Ben has liked them from his own account.                                       |
+| Where do copies and alerts come from? | A scheduled GitHub Actions workflow.                                                                   |
+| Who are several accounts for?         | Decided after the month.                                                                               |
+| Are types generated from Lexicons?    | Later, as an example. Nothing waits for it.                                                            |
+| How far does the comparison go?       | Three areas in one document.                                                                           |
 
-The bot's name is still open. Ask Ian about it before launch.
+Tell Ian about the bot before launch.
 
 Ben approves each of these steps when it comes up: a PLC operation, a Fly
 deployment, the first crawl request, the bot's first post, and anything else on
@@ -60,20 +62,20 @@ These facts, checked at version 0.2.0, shape the plan.
 
 ## Order of work
 
-| Step  | Result                                               | Depends on                 |
-| ----- | ---------------------------------------------------- | -------------------------- |
-| 10.1  | Current upstream Cinch, and a daily build against it |                            |
-| 10.2  | Types that stop the mistakes found in the audit      | 10.1                       |
-| 10.3  | Event numbers that survive a restore                 | 10.1                       |
-| 10.4  | Eight subscribers on the present loop                | 10.3                       |
-| 10.5  | A public hostname and did:plc accounts               | 10.1                       |
-| 10.6  | A tool that creates the DID                          | 10.5                       |
-| 10.7  | The bot                                              | 10.1                       |
-| 10.8  | A container for Fly, tested locally                  | 10.4 to 10.7               |
-| 10.9  | Copies, alerts and a rehearsed restore               | 10.8                       |
-| 10.10 | Launch, then a month of running                      | all of the above           |
-| 11    | Work chosen from what the month shows                | 10.10                      |
-| 12    | The comparison with diamondback                      | can start during the month |
+| Step  | Result                                                    | Depends on                 |
+| ----- | --------------------------------------------------------- | -------------------------- |
+| 10.1  | Current upstream Cinch, and a daily build against it      |                            |
+| 10.2  | Types that stop the mistakes found in the audit           | 10.1                       |
+| 10.3  | Event numbers that survive a restore                      | 10.1                       |
+| 10.4  | Eight subscribers on the present loop                     | 10.3                       |
+| 10.5  | A public hostname and did:plc accounts                    | 10.1                       |
+| 10.6  | A tool that creates the DID, and a handle that can change | 10.5                       |
+| 10.7  | The bot                                                   | 10.1                       |
+| 10.8  | A container for Fly, tested locally                       | 10.4 to 10.7               |
+| 10.9  | Copies, alerts and a rehearsed restore                    | 10.8                       |
+| 10.10 | Launch, then a month of running                           | all of the above           |
+| 11    | Work chosen from what the month shows                     | 10.10                      |
+| 12    | The comparison with diamondback                           | can start during the month |
 
 ## Stage 10: a public bot
 
@@ -146,7 +148,8 @@ small read stays under 5 ms.
 
 Add `service.host` to src/config.cinch as an optional, validated setting. When
 it is set, the server uses `did:web:HOST` as its service DID and `https://HOST`
-as its origin, and accepts that Host. It still listens on 127.0.0.1 only.
+as the endpoint in the account's DID document, and accepts that Host. It offers
+no OAuth, which works on loopback only. It still listens on 127.0.0.1 only.
 Without the setting nothing changes.
 
 Answer for an account of either DID method. `atproto-did` and `resolveHandle`
@@ -170,12 +173,20 @@ rotation key.
   sends it to the directory.
 
 Later operations, such as a new signing key, use Bluesky's
-[goat](https://github.com/bluesky-social/goat). Rehearse one on the local
-directory that `test:appview` runs.
+[goat](https://github.com/bluesky-social/goat). Rehearse a new signing key and a
+new handle on the local directory that `test:appview` runs.
+
+The handle can move to another domain without losing followers, because they
+follow the DID. That takes one PLC operation, a new `account.handle` and a
+restart. The server then sends `#identity`, so that relays and the AppView read
+the DID document again. It does so whenever it starts with a handle or a
+hostname that it hasn't announced.
 
 Tests: `@did-plc/lib` accepts the operation and computes the same DID; the local
 directory accepts it and serves a document that equals the server's own; a
-changed operation is not sent; swapping the two keys does not compile.
+changed operation is not sent; swapping the two keys does not compile; a
+subscriber sees one `#identity` after the handle changes and none after an
+ordinary restart.
 
 ### 10.7 The bot
 
@@ -195,27 +206,33 @@ checks certificates but does not apply its own time limits to a stalled server.
   with `swapRecord: null` fails if the record exists, so a retry cannot post
   twice. Keep the last day handled in a state file, so that a post Ben deletes
   stays deleted.
-- End each run with `requestCrawl`. A relay ignores it while it is connected, and
-  stops trying after about five minutes of failed connections until it is asked
-  again.
+- Read the newest likes in Ben's public repository, which needs no credentials,
+  and repost each liked post that tags the account. Likes on other posts do
+  nothing. The repost takes the record key of the like, so a retry cannot repost
+  twice, and the bot removes the repost when the like is gone.
+- End each run with `requestCrawl`. A relay ignores it while it is connected,
+  and stops trying after about five minutes of failed connections until it is
+  asked again.
 - `bot preview` prints what would be posted. A stop file prevents posting while
   the server keeps running.
 
-The bot never replies, likes, follows or mentions anyone. The
-profile has the `bot` self-label, as the
+The bot never replies, likes, follows or mentions anyone, and it reposts only
+posts that tag it. Anyone can tag it, so Ben's like keeps spam out. The profile
+has the `bot` self-label, as the
 [bot tutorial](https://atproto.com/guides/bot-tutorial) recommends. The display
-name and the description both say "unofficial", and the description says who
-runs it.
+name is Podunk Post. The description says that the bot is unofficial, who runs
+it, and that people can tag it to share what they have made.
 
 Tests: replay saved GitHub responses through a local podunk; kill the bot
 between posting and saving, run it again and find one post; check long titles,
 emoji, hostile titles, a day with no pull requests and each kind of failed
-response.
+response; like a post that tags the account and one that doesn't, and find one
+repost; take the like back and find none.
 
 ### 10.8 The Fly container
 
-One Machine with one volume, in Sydney. Fly's proxy ends TLS, so Caddy needs no
-certificate.
+One Machine with one volume, in Sydney, in an app called `podunk-post`. Fly's
+proxy ends TLS for `podunk-post.fly.dev`, so Caddy needs no certificate.
 
 - Build the image from the release package on Ubuntu 26.04 and run it as an
   unprivileged user.
@@ -233,11 +250,11 @@ Keep the files in deploy/fly. Test the image with Podman in CI: only the public
 routes answer from outside, the process has no extra privileges, and a restart
 keeps the head and the event numbers.
 
-Then rehearse the launch without the live network, from an empty volume to a post
-that reaches a relay's subscriber. Use the container, the local PLC directory and
-tools/relay. Indigo's own relay program accepts public hosts only, so extend
-tools/relay with the `describeServer` check that a crawl request makes and with
-lookups in the local directory.
+Then rehearse the launch without the live network, from an empty volume to a
+post that reaches a relay's subscriber. Use the container, the local PLC
+directory and tools/relay. Indigo's own relay program accepts public hosts only,
+so extend tools/relay with the `describeServer` check that a crawl request makes
+and with lookups in the local directory.
 
 ### 10.9 Copies, alerts and a restore
 
@@ -286,6 +303,7 @@ Then:
    cursor, so events from before that moment may never arrive.
 6. Write the profile, make the first post and find it through the public
    AppView.
+7. Tag the account from Ben's account, like that post and see it reposted.
 
 To back out, deactivate the account, which relays report, and stop the Machine.
 The DID stays, and the rotation key can move it to another server.
@@ -336,16 +354,17 @@ it. Share a draft with Hailey before publishing claims about diamondback.
 
 ## Risks
 
-| Risk                                                            | Response                                                                                                   |
-| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| An upstream change breaks the build or changes behaviour        | The daily build shows it within a day, and every suite runs before the pin moves                           |
-| The volume or the Machine is lost                               | Hourly public copies, the keys in Ben's password manager, and a rehearsed import                                            |
-| Two Machines run at once and fork the repository                | One Machine and one volume, with no automatic scaling                                                      |
-| The rotation key leaks or is lost                               | A thief could take over the identity, and without the key it can't move or change keys. Accepted for a bot |
-| The signing key leaks                                           | Replace it with a PLC operation, rehearsed on the local directory, and an import under the new key         |
-| The server hangs without exiting                                | The workflow reports it within an hour or two, and Ben restarts the Machine                                |
-| The bot annoys people or misrepresents Cinch                    | At most one digest a day, "unofficial" in the name and description, a stop file, and Ian told first        |
-| Nobody independent has reviewed the cryptography or the runtime | Only the bot's account uses the server until someone has                                                   |
+| Risk                                                            | Response                                                                                                                  |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| An upstream change breaks the build or changes behaviour        | The daily build shows it within a day, and every suite runs before the pin moves                                          |
+| The volume or the Machine is lost                               | Hourly public copies, the keys in Ben's password manager, and a rehearsed import                                          |
+| Two Machines run at once and fork the repository                | One Machine and one volume, with no automatic scaling                                                                     |
+| The rotation key leaks or is lost                               | A thief could take over the identity, and without the key it can't move or change keys. Accepted for a bot                |
+| The signing key leaks                                           | Replace it with a PLC operation, rehearsed on the local directory, and an import under the new key                        |
+| The server hangs without exiting                                | The workflow reports it within an hour or two, and Ben restarts the Machine                                               |
+| The bot annoys people or misrepresents Cinch                    | At most one digest a day, reposts only after Ben's like, "unofficial" in the description, a stop file, and Ian told first |
+| Fly takes the hostname back, or someone else gets it            | The DID and the followers don't depend on it. Move the account to another name with one PLC operation                     |
+| Nobody independent has reviewed the cryptography or the runtime | Only the bot's account uses the server until someone has                                                                  |
 
 ## Working through it
 
