@@ -1,0 +1,154 @@
+-- Two commits through the pinned Indigo relay, directly and through Caddy.
+import algebra/semigroup
+import category/functor ((<$>))
+import data/bytes
+import data/json
+import data/list
+import data/option
+import data/result
+import data/string
+import effect/http
+import effect/process
+import effect/test
+import effect/throw
+import json (array, object)
+import live/edge
+import live/harness
+import live/local
+import live/web
+import numbers
+import relation/eq
+import strings (strip-prefix)
+import text/json (print-json)
+import text/scan (string-strip)
+import text/show (nat-to-string)
+
+export relay-cases
+
+-- | Subscribe a relay to a server, write twice and compare what an
+-- independent subscriber gets from the relay. The options are the port for
+-- the relay to use and, for HTTPS, the certificate to trust.
+forwarded: String -> String -> List String -> Json -> String -> [IO, Throw String] Unit
+forwarded address state options document token = do
+  did <- text-at ["id"] document
+  expect "the relay knows the account" (did == test-did)
+  run "mkdir" [state]
+  let relay = Launch { program = ".work/test-relay", args = concat [take 1 options, [state], drop 1 options], folder = None, env = [("LOG_ENABLED", "false")] }
+  with-child relay (\child -> do
+    sent <- child-write-stdin child (string-to-bytes (print-json document <> "\n"))
+    _ <- need "the relay reads the DID document" (result-to-option sent)
+    ready <- read-line child
+    expect "the relay subscribes" (ready == "subscribed")
+    first <- commit address token "first"
+    second <- commit address token "second"
+    printed <- read-rest child
+    expect "the relay forwards both commits" (string-strip printed == string-concat-all [first, "\n", second])
+    ended <- child-wait child
+    expect "the relay succeeds" (result-to-option ended == Some 0))
+
+commit: String -> String -> String -> [IO, Throw String] String
+commit address token text = do
+  result <- post address "putRecord" token (note "one" text) 200
+  cid <- text-at ["commit", "cid"] result
+  rev <- text-at ["commit", "rev"] result
+  string-concat-all ["commit ", cid, " ", rev]
+
+-- | The official test PDS has no public DID document, so make one.
+reference-document: Json -> [Throw String] Json
+reference-document session = do
+  did <- text-at ["did"] session
+  signing <- text-at ["signing"] session
+  key <- need "a did:key" (strip-prefix "did:key:" signing)
+  object [
+    ("id", JStr did),
+    ("verificationMethod", array [object [
+      ("id", JStr (did <> "#atproto")), ("controller", JStr did),
+      ("type", JStr "Multikey"), ("publicKeyMultibase", JStr key)]]),
+    ("service", array [object [
+      ("id", JStr "#atproto_pds"), ("type", JStr "AtprotoPersonalDataServer"),
+      ("serviceEndpoint", JStr "https://repository.test")]])]
+
+port-text: String -> [Throw String] String
+port-text address = need "a loopback address" (strip-prefix "http://127.0.0.1:" address)
+
+official: [IO, Throw String] Unit
+official = with-folder (\root -> do
+  let reference = Launch { program = "node", args = ["tools/pds/start.mjs", root, "relay"], folder = None, env = [("LOG_ENABLED", "false")] }
+  with-server reference (\address -> do
+    session <- load-json (root <> "/session.json")
+    document <- reference-document session
+    token <- text-at ["token"] session
+    port <- port-text address
+    forwarded address (root <> "/reference") [port] document token))
+
+direct: [IO, Throw String] Unit
+direct = with-account (\account -> serve account (\address -> do
+  document <- did-document address
+  token <- token-of account
+  port <- port-text address
+  forwarded address (account <> "/relay") [port] document token))
+
+secure: [IO, Throw String] Unit
+secure = with-account (\account -> serve account (\address -> with-folder (\root ->
+  with-edge root address "127.0.0.1/32" (\edge -> do
+    raw <- fetch edge "GET" "/.well-known/did.json" 200
+    document <- read-json "did.json" raw
+    published <- did-document address
+    same "the DID document" document published
+    each (\(method, path) -> do
+      _ <- fetch edge method path 404
+      ()) private-paths
+    token <- token-of account
+    port <- need "a port" (nat-to-string <$> checked-u64-to-nat edge.port)
+    forwarded address (root <> "/secure") [port, edge.certificate] document token
+    hidden address token edge))))
+
+-- | Endpoints that the edge does not expose.
+private-paths: List (String, String)
+private-paths = [
+  ("GET", "/local/archive.mldsa65"),
+  ("GET", "/.well-known/oauth-authorization-server"),
+  ("POST", "/oauth/token"),
+  ("POST", "/oauth/revoke"),
+  ("POST", "/xrpc/com.atproto.server.deactivateAccount"),
+  ("GET", "/xrpc/com.atproto.server.getSession"),
+  ("POST", "/xrpc/com.atproto.repo.putRecord")]
+
+-- | Deactivation hides the repository from the public, and activation
+-- brings the same archive back.
+hidden: String -> String -> Edge -> [IO, Throw String] Unit
+hidden address token edge = do
+  let archive = "/xrpc/com.atproto.sync.getRepo?did=" <> test-did
+  before <- fetch edge "GET" archive 200
+  expect "the archive is public" (bytes-len before > 0)
+  switched address token "deactivateAccount" (Some (string-to-bytes "{}"))
+  active-is edge False
+  raw <- fetch edge "GET" archive 400
+  answer <- read-json "getRepo" raw
+  error <- text-at ["error"] answer
+  expect "the archive is hidden" (error == "RepoDeactivated")
+  switched address token "activateAccount" None
+  active-is edge True
+  after <- fetch edge "GET" archive 200
+  expect "the archive is the same" (after == before)
+
+-- | Change the account's status, which gives an empty answer.
+switched: String -> String -> String -> Option Bytes -> [IO, Throw String] Unit
+switched address token operation body = do
+  response <- send address (Call { method = "POST", path = "/xrpc/com.atproto.server." <> operation,
+    headers = json-type : bearer token, body })
+  expect (operation <> " succeeds") (http-status response == 200)
+
+active-is: Edge -> Bool -> [IO, Throw String] Unit
+active-is edge wanted = do
+  raw <- fetch edge "GET" ("/xrpc/com.atproto.sync.getRepoStatus?did=" <> test-did) 200
+  status <- read-json "getRepoStatus" raw
+  active <- at ["active"] status
+  same "active" active (JBool wanted)
+
+relay-cases: [IO] List TestCase
+relay-cases = do
+  a <- scenario "a relay for the official PDS" official
+  b <- scenario "a relay for Podunk" direct
+  c <- scenario "a relay over HTTPS, and what the edge exposes" secure
+  [a, b, c]

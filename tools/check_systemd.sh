@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-archive=$(uv run --no-project python -B -c 'import sys; sys.path.insert(0,"tools"); from package_local import ARCHIVE; print(ARCHIVE)')
+archive=$(sh tools/package.sh name)
 test "$(podman info --format '{{.Host.Security.Rootless}}')" = true
 # systemd needs mount namespaces to apply the unit sandbox. Keep this
 # capability confined to rootless Podman, with no host mounts or network.

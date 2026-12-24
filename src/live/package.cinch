@@ -1,0 +1,196 @@
+-- The release archive, extracted: its scripts, recovery from a backup, and
+-- the official AppView.
+import algebra/semigroup
+import data/json
+import data/list
+import data/machine
+import data/option
+import data/path (path-from-string)
+import data/result
+import data/string
+import effect/file (file-stat-mode, fs-stat)
+import effect/file-utils (rm-r)
+import effect/fs (fs-list)
+import effect/http
+import effect/test
+import effect/throw
+import live/database
+import live/harness
+import live/local
+import live/oauth (consent)
+import live/repository (subscriptions)
+import live/web
+import relation/eq
+import text/scan (string-split-on, string-starts-with, string-strip)
+
+export package-cases, appview-cases
+
+-- | Extract the archive and return its top folder.
+extract: String -> [IO, Throw String] String
+extract root = do
+  printed <- output-of "sh" ["tools/package.sh", "name"] ""
+  name <- need "the archive's name" (string-from-bytes printed)
+  let archive = string-strip name
+  run "tar" ["-xzf", archive, "-C", root]
+  file <- need "the archive's folder" (last (string-split-on "/" archive))
+  folder <- need "a .tar.gz archive" (nth 0 (string-split-on ".tar.gz" file))
+  string-concat-all [root, "/", folder]
+
+copy-folder: String -> String -> [IO, Throw String] Unit
+copy-folder from to = run "cp" ["-R", "-p", from, to]
+
+-- | Serve an account with the server from the archive.
+serve-with: forall a. String -> String -> (String -> [IO, Throw String] a) -> [IO, Throw String] a
+serve-with server account action =
+  with-server (Launch { program = server, args = ["local", test-did], folder = Some account, env = [] }) action
+
+client: String -> String -> String -> [IO, Throw String] Unit
+client address account phase = node ["tools/pds/client.mjs", address, account, phase]
+
+packaged-consent: [IO, Throw String] Unit
+packaged-consent = with-folder (\root -> do
+  top <- extract root
+  consent (top <> "/bin/server") (top <> "/bin") (top <> "/ClientCaddyfile") [])
+
+packaged-stream: [IO, Throw String] Unit
+packaged-stream = with-folder (\root -> do
+  top <- extract root
+  subscriptions (top <> "/bin/server") (top <> "/bin/init-local.sh"))
+
+-- | Publish an image, recover a copy of the account, and carry on.
+restored: [IO, Throw String] Unit
+restored = with-folder (\root -> do
+  top <- extract root
+  let binaries = top <> "/bin"
+  let server = binaries <> "/server"
+  let account = root <> "/account"
+  -- The scripts must work with only the system's programs.
+  run "sh" ["-c", "cd \"$1\" && exec env -i PATH=/usr/bin:/bin \"$2\" \"$3\"", "sh", root, binaries <> "/init-local.sh", account]
+  serve-with server account (\address -> client address account "create")
+  recovery binaries account root
+  let copy = root <> "/restored"
+  copy-folder account copy
+  serve-with server copy (\address -> client address copy "resume"))
+
+recovery: String -> String -> String -> [IO, Throw String] Unit
+recovery binaries account root = do
+  let server = binaries <> "/server"
+  let pin = root <> "/trusted.pub"
+  let copy = root <> "/recovery"
+  trusted <- load-bytes (account <> "/mldsa.pub")
+  store pin trusted
+  head <- serve-with server account (\address -> do
+    head <- query address "sync.getLatestCommit" [("did", test-did)] 200
+    -- A real challenge gives the recovery a ticket to delete.
+    response <- send address (Call { method = "POST", path = "/oauth/par",
+      headers = [("Content-Type", "application/x-www-form-urlencoded")], body = Some (string-to-bytes "") })
+    expect "a request without a proof gets a nonce"
+      (http-status response == 400 && is-some (http-header response "DPoP-Nonce"))
+    head)
+  copy-folder account copy
+  details <- load-json (copy <> "/client.json")
+  cid <- text-at ["cid"] details
+  older <- text-at ["root"] details
+  latest <- text-at ["cid"] head
+  rolled-back server copy (string-concat-all [copy, "/blobs/", cid]) older latest pin
+  replaced-secrets binaries account copy older latest pin
+  serve-with server copy (\address -> do
+    kept <- query address "sync.getLatestCommit" [("did", test-did)] 200
+    same "the head" kept head
+    login <- login-body account
+    _ <- procedure address "createSession" "" login 401
+    token <- token-of account
+    _ <- procedure address "deactivateAccount" token (JObjEnd) 401
+    client address copy "recovered")
+
+-- | The server's recovery command deletes every grant or changes nothing.
+rolled-back: String -> String -> String -> String -> String -> String -> [IO, Throw String] Unit
+rolled-back server copy blob older latest pin = with-database copy (\db -> do
+  let counts = "SELECT (SELECT count(*) FROM session_v1), (SELECT count(*) FROM ticket_v1)"
+  let recovers status did cid key = ends-with status copy server ["recover", did, cid, key]
+  some <- sql db "SELECT (SELECT count(*) FROM session_v1) > 0 AND (SELECT count(*) FROM ticket_v1) > 0"
+  expect "the backup has sessions and tickets" (some == "1")
+  initial <- sql db counts
+  recovers 4 test-did older pin
+  recovers 4 test-did latest (copy <> "/tls.crt")
+  recovers 4 "did:web:wrong.test" latest pin
+  image <- load-bytes blob
+  shorter <- without-last image
+  store blob shorter
+  recovers 8 test-did latest pin
+  store blob image
+  _ <- sql db "CREATE TRIGGER stop_recovery BEFORE DELETE ON ticket_v1 BEGIN SELECT RAISE(ABORT,'rollback'); END"
+  recovers 5 test-did latest pin
+  same-counts <- sql db counts
+  expect "a failed recovery deletes nothing" (same-counts == initial)
+  _ <- sql db "DROP TRIGGER stop_recovery"
+  recovers 0 test-did latest pin
+  none <- sql db counts
+  expect "a recovery deletes every grant" (none == "0|0")
+  recovers 0 test-did latest pin)
+
+-- | The operator's script also replaces the secrets, if the head is right.
+replaced-secrets: String -> String -> String -> String -> String -> String -> [IO, Throw String] Unit
+replaced-secrets binaries account copy older latest pin = do
+  let script = binaries <> "/recover.sh"
+  let secrets = ["access.token", "app-password", "session.key"]
+  refused <- status-of script [copy, test-did, older, pin] ""
+  let (code, _) = refused
+  expect "the script refuses an older head" (code == 4)
+  each (\name -> do
+    before <- load-bytes (string-concat-all [account, "/", name])
+    after <- load-bytes (string-concat-all [copy, "/", name])
+    expect (name <> " is unchanged") (before == after)) secrets
+  run script [copy, test-did, latest, pin]
+  each (\name -> do
+    let file = string-concat-all [copy, "/", name]
+    before <- load-bytes (string-concat-all [account, "/", name])
+    after <- load-bytes file
+    expect (name <> " is new") (before /= after)
+    found <- fs-stat (path-from-string file)
+    details <- need "file details" (result-to-option found)
+    -- The low nine bits are the permissions, 0600.
+    expect (name <> " is private") (bit-and-u32 (file-stat-mode details) 511 == 384)) secrets
+  listed <- fs-list (path-from-string copy)
+  names <- need "the files of the account" (result-to-option listed)
+  expect "no temporary files remain" (not (any (string-starts-with ".restore.") names))
+
+-- | A folder in /tmp, because a socket's path has a short limit.
+with-short-folder: (String -> [IO, Throw String] Unit) -> [IO, Throw String] Unit
+with-short-folder action = do
+  made <- output-of "mktemp" ["-d", "/tmp/podunk.XXXXXX"] ""
+  name <- need "a temporary folder" (string-from-bytes made)
+  let folder = string-strip name
+  outcome <- try-result (action folder)
+  ignore (rm-r (path-from-string folder))
+  try-throw outcome
+
+-- | The official AppView and PLC directory, on a disposable database.
+appview: [IO, Throw String] Unit
+appview = with-short-folder (\root -> do
+  top <- extract root
+  let db = root <> "/db"
+  _ <- output-of "initdb" ["-D", db, "-U", "postgres", "--auth-local=trust", "--auth-host=reject", "--no-locale", "-E", "UTF8"] ""
+  let control args = run "pg_ctl" (concat [["-D", db, "-w", "-s"], args])
+  -- The database keeps its standard output open, so give it the log.
+  run "sh" ["-c", "exec pg_ctl -D \"$1\" -w -s -l \"$2\" -o \"$3\" start >/dev/null", "sh", db, root <> "/log",
+    string-concat-all ["-k ", root, " -c listen_addresses='' -F"]]
+  outcome <- try-result (do
+    result <- status-with "node" ["--no-experimental-webstorage", "--dns-result-order=ipv4first", "tools/appview/social.mjs"]
+      [("PGHOST", root), ("PDS_BIN", top <> "/bin"), ("LOG_ENABLED", "false")] ""
+    let (code, _) = result
+    expect "social.mjs succeeds" (code == 0))
+  control ["-m", "immediate", "stop"]
+  try-throw outcome)
+
+package-cases: [IO] List TestCase
+package-cases = do
+  a <- scenario "the packaged approval script" packaged-consent
+  b <- scenario "subscriptions to the packaged server" packaged-stream
+  c <- scenario "restoring a backup with the packaged scripts" restored
+  [a, b, c]
+
+appview-cases: [IO] List TestCase
+appview-cases = do
+  indexed <- scenario "the official AppView and PLC directory" appview
+  [indexed]

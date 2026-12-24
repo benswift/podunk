@@ -1,6 +1,7 @@
 -- Reading a signed repository over HTTP, and writing one that TypeScript,
 -- OpenSSL and SQLite agree on.
 import algebra/semigroup
+import assemble
 import attestation (proof-size)
 import buffer (split-bytes)
 import category/traversable
@@ -23,12 +24,16 @@ import live/database
 import live/harness
 import live/local
 import live/web
+import model
 import numbers
 import offline/inputs (load)
+import path
 import relation/eq
 import relation/ord
 import repository (VerifiedRepo, verify-repo)
+import signatures
 import strings (strip-prefix)
+import syntax
 import text/base64 (base64-decode, base64-encode)
 import text/hex (hex-decode)
 import text/json (print-json)
@@ -36,7 +41,7 @@ import text/scan (string-contains, string-starts-with, string-ends-with)
 import text/show (nat-to-string)
 import text/strconv (parse-int)
 
-export repository-cases
+export repository-cases, subscriptions
 
 describe: String
 describe = "/xrpc/com.atproto.server.describeServer"
@@ -122,8 +127,7 @@ compared = with-folder (\root -> do
   let reference = Launch { program = "node", args = ["tools/pds/start.mjs", root], folder = None, env = [("LOG_ENABLED", "false")] }
   expected <- with-server reference (\address -> do
     description address
-    raw <- load-bytes (root <> "/session.json")
-    session <- read-json "session.json" raw
+    session <- load-json (root <> "/session.json")
     did <- text-at ["did"] session
     token <- text-at ["token"] session
     workflow address did token)
@@ -149,12 +153,46 @@ snapshots = do
   with-folder (\root -> do
     each (signed-sample root keys) samples)
 
-each: forall a. (a -> [IO, Throw String] Unit) -> List a -> [IO, Throw String] Unit
-each action listed = case listed of
-  [] -> ()
-  item : rest -> do
-    action item
-    each action rest
+-- | Sign the records of each fixture with a new key, for TypeScript to read.
+exported: [IO, Throw String] Unit
+exported = do
+  found <- load "fixtures/repositories.json"
+  samples <- need "the fixture is a list" (do
+    listed <-? found
+    items listed)
+  signed <- signed-again samples
+  _ <- output-of "node" ["tools/reference/import.mjs"] (print-json (array signed))
+  ()
+
+signed-again: List Json -> [IO, Throw String] (List Json)
+signed-again samples = case samples of
+  [] -> []
+  sample : rest -> do
+    one <- sign-sample sample
+    others <- signed-again rest
+    one : others
+
+sign-sample: Json -> [IO, Throw String] Json
+sign-sample sample = do
+  algorithm <- text-at ["algorithm"] sample
+  did <- text-at ["did"] sample
+  rev <- text-at ["rev"] sample
+  records <- at ["records"] sample
+  curve <- need "a curve" (parse-algorithm algorithm)
+  owner <- need "a DID" (parse-did did)
+  revision <- need "a revision" (parse-tid rev)
+  contents <- need "records" (do
+    named <-? members records
+    traverse named-record named)
+  made <- once-repo curve owner revision contents
+  built <- need "a signed repository" made
+  with-fields [("publicKey", JStr (base64-encode (key-point built.public))), ("car", JStr (base64-encode built.archive))] sample
+
+named-record: (String, Json) -> Option (RepoPath, Value)
+named-record (name, json) = do
+  path <-? parse-path name
+  value <-? record-from-json json
+  Some (path, value)
 
 signed-sample: String -> List String -> Json -> [IO, Throw String] Unit
 signed-sample root keys sample = do
@@ -404,17 +442,11 @@ batches account token address = do
 -- | The account's signing identity, from its DID document.
 published-identity: String -> [IO, Throw String] Identity
 published-identity address = do
-  response <- send address (Call { method = "GET", path = "/.well-known/did.json", headers = [], body = None })
-  document <- body-json response
+  document <- did-document address
   methods <- at ["verificationMethod"] document
-  method <- need "one verification method" (bind-first (items methods))
+  method <- need "a verification method" (first-item methods)
   key <- text-at ["publicKeyMultibase"] method
   need "a signing key" (parse-identity test-did ("did:key:" <> key))
-
-bind-first: Option (List Json) -> Option Json
-bind-first found = case found of
-  Some (item : _) -> Some item
-  _ -> None
 
 verified: Identity -> Bytes -> [IO, Throw String] VerifiedRepo
 verified signer archive = do
@@ -584,22 +616,29 @@ discovery = with-account (\account -> do
     expect "the server uses the port it was given" (again == address)
     node ["tools/pds/identity.mjs", again]))
 
-subscriptions: [IO, Throw String] Unit
-subscriptions = do
-  with-account (stream ["limits"])
-  with-account (stream ["first", "resume"])
-
-stream: List String -> String -> [IO, Throw String] Unit
-stream phases account = each (\phase ->
-  serve account (\address -> node ["tools/pds/stream.mjs", address, account, phase])) phases
+-- | Subscribe to the server at a path, with accounts from an init script.
+subscriptions: String -> String -> [IO, Throw String] Unit
+subscriptions server init = with-folder (\root -> do
+  program <- absolute server
+  let phase account name = with-server
+        (Launch { program, args = ["local", test-did], folder = Some account, env = [] })
+        (\address -> node ["tools/pds/stream.mjs", address, account, name])
+  let limited = root <> "/limits"
+  run "sh" [init, limited, "repository.test"]
+  phase limited "limits"
+  let account = root <> "/stream"
+  run "sh" [init, account, "repository.test"]
+  phase account "first"
+  phase account "resume")
 
 repository-cases: [IO] List TestCase
 repository-cases = do
   a <- scenario "a server without an account" unconfigured
   b <- scenario "the same CIDs as the official PDS" compared
   c <- scenario "serving signed repositories" snapshots
+  h <- scenario "TypeScript reads repositories signed in Cinch" exported
   d <- scenario "writes, rollback, events, TLS and upgrade" writes
   e <- scenario "the official client" client
   f <- scenario "DID and handle discovery" discovery
-  g <- scenario "live and replayed subscriptions" subscriptions
-  [a, b, c, d, e, f, g]
+  g <- scenario "live and replayed subscriptions" (subscriptions ".work/server" "tools/init-local.sh")
+  [a, b, c, h, d, e, f, g]

@@ -5,17 +5,43 @@ import data/option
 import data/string
 import effect/process
 import effect/test
+import effect/throw
 import live/accounts
+import live/load
+import live/moves
+import live/oauth
+import live/package
+import live/relay
 import live/repository
+import live/workload
 
 suite-named: String -> [IO] Option (List TestCase)
 suite-named name = case name of
   "accounts" -> Some account-cases
   "repository" -> Some repository-cases
+  "moves" -> Some move-cases
+  "oauth" -> Some oauth-cases
+  "browser" -> Some browser-cases
+  "load" -> Some load-cases
+  "relay" -> Some relay-cases
+  "package" -> Some package-cases
+  "appview" -> Some appview-cases
   _ -> None
+
+finish: ([IO, Throw String] Unit) -> [IO] Int
+finish action = do
+  outcome <- try-result action
+  case outcome of
+    Ok _ -> 0
+    Err message -> do
+      ioWrite (string-to-bytes (string-concat message "\n"))
+      1
 
 main: [IO] Int
 main = case process-args of
+  -- A second process for the load suite.
+  Ok ["trickle", port, certificate] -> finish (trickle port certificate)
+  Ok ["measure"] -> finish (print-measurements [(1, 100), (200, 100), (1000, 100), (4000, 100), (8000, 100), (70, 59000)])
   Ok [name] -> do
     found <- suite-named name
     case found of

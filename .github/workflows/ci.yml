@@ -27,7 +27,6 @@ jobs:
       - name: Select native toolchain
         run: |
           echo /usr/lib/llvm-21/bin >> "$GITHUB_PATH"
-          echo "UV_PYTHON=$(mise which python)" >> "$GITHUB_ENV"
           pkg-config --atleast-version=3.5 libcrypto
           pkg-config --modversion sqlite3
       - name: Lint workflow and shell scripts
@@ -51,7 +50,7 @@ jobs:
       - name: Build native executables
         id: build
         run: mise run build
-      - name: Check Cinch and Python
+      - name: Check Cinch
         run: mise run check
       - name: Standard library and SQLite probes
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

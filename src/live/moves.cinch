@@ -1,0 +1,146 @@
+-- Moving an account: from the official PDS, and to a new signing key.
+import algebra/semigroup
+import data/json
+import data/list
+import data/string
+import effect/test
+import effect/throw
+import live/database
+import live/harness
+import live/local
+import live/web
+import relation/eq
+import relation/ord
+
+export move-cases
+
+client: String -> String -> String -> [IO, Throw String] Unit
+client address root phase = node ["tools/pds/migration.mjs", address, root, phase]
+
+-- | Import a repository and an image that the official PDS exported.
+migration: [IO, Throw String] Unit
+migration = with-folder (\root -> do
+  let reference = Launch { program = "node", args = ["tools/pds/start.mjs", root, "relay"], folder = None, env = [("LOG_ENABLED", "false")] }
+  with-server reference (\address -> client address root "source")
+  source <- load-json (root <> "/session.json")
+  details <- load-json (root <> "/metadata.json")
+  did <- text-at ["did"] source
+  signing <- text-at ["signing"] source
+  head <- text-at ["head"] details
+  cid <- text-at ["cid"] details
+  unrelated <- text-at ["unrelated"] details
+  let account = root <> "/destination"
+  new-account account
+  program <- server-path
+  let archive = root <> "/source.car"
+  let importing status args = ends-with status account program ("import" : args)
+  importing 4 ["did:web:other.test", signing, head, archive]
+  importing 4 [did, unrelated, head, archive]
+  importing 4 [did, signing, cid, archive]
+  -- A malformed CID is a usage error, whatever the archive holds.
+  importing 2 [did, signing, "bafy", archive]
+  whole <- load-bytes archive
+  shorter <- without-last whole
+  let damaged = root <> "/truncated.car"
+  store damaged shorter
+  importing 4 [did, signing, head, damaged]
+  let good = [did, signing, head, archive]
+  let blob = string-concat-all [account, "/blobs/", cid]
+  importing 8 good
+  store blob (string-to-bytes "damaged")
+  importing 8 good
+  absent (account <> "/repo.sqlite")
+  pixel <- load-bytes (root <> "/pixel")
+  store blob pixel
+  -- A mismatched attestation key must fail before any head is stored.
+  let pin = account <> "/mldsa.pub"
+  trusted <- load-bytes pin
+  cut <- without-last trusted
+  store pin cut
+  importing 5 good
+  absent (account <> "/repo.sqlite")
+  store pin trusted
+  with-database account (\db -> do
+    _ <- sql db "BEGIN EXCLUSIVE"
+    importing 5 good
+    _ <- sql db "ROLLBACK"
+    importing 0 good
+    importing 6 good
+    rows <- sql db "SELECT (SELECT count(*) FROM history_v1), (SELECT count(*) FROM history_time_v1)"
+    expect "one snapshot with its time" (rows == "1|1"))
+  launch <- launch-local account ["local", did]
+  with-server launch (\address -> client address root "destination")
+  importing 6 good
+  with-server launch (\address -> client address root "restart")
+  importing 6 good)
+
+owner: List (String, String)
+owner = [("did", test-did)]
+
+signing-key: String -> [IO, Throw String] String
+signing-key address = do
+  document <- did-document address
+  methods <- at ["verificationMethod"] document
+  method <- need "a verification method" (first-item methods)
+  key <- text-at ["publicKeyMultibase"] method
+  "did:key:" <> key
+
+export-to: String -> String -> [IO, Throw String] Json
+export-to file address = do
+  archive <- query-as car-type address "sync.getRepo" owner 200
+  store file archive
+  query address "sync.getLatestCommit" owner 200
+
+record-one: List (String, String)
+record-one = [("repo", test-did), ("collection", "app.example.record"), ("rkey", "one")]
+
+-- | Replace the signing key of a did:web account through an offline import.
+rotation: [IO, Throw String] Unit
+rotation = with-folder (\root -> do
+  let old = root <> "/old"
+  let new = root <> "/new"
+  let fresh = root <> "/fresh"
+  new-account old
+  new-account new
+  new-account fresh
+  program <- server-path
+  retired <- token-of old
+  current <- token-of new
+  let first = root <> "/repo.car"
+  let second = root <> "/rotated.car"
+  exported <- serve old (\address -> do
+    made <- post address "putRecord" retired (note "one" "kept") 200
+    key <- signing-key address
+    head <- export-to first address
+    (made, key, head))
+  let (made, before, head) = exported
+  cid <- text-at ["cid"] head
+  ends-with 0 new program ["import", test-did, before, cid, first]
+  rotated <- serve new (\address -> do
+    key <- signing-key address
+    expect "the signing key is new" (key /= before)
+    kept <- query address "repo.getRecord" record-one 200
+    was <- at ["cid"] made
+    is <- at ["cid"] kept
+    same "the record's CID" is was
+    value <- at ["value"] kept
+    same "the record" value (text-record "kept")
+    moved <- query address "sync.getLatestCommit" owner 200
+    rev <- text-at ["rev"] head
+    later <- text-at ["rev"] moved
+    expect "the revision increases" (later > rev)
+    -- The retired operator token must not work on the new account.
+    _ <- post address "deleteRecord" retired (note "one" "kept") 401
+    _ <- post address "putRecord" current (with-fields [("record", with-fields [("n", JNum 1)] (text-record "kept"))] (note "one" "kept")) 200
+    latest <- export-to second address
+    (key, latest))
+  let (after, latest) = rotated
+  last <- text-at ["cid"] latest
+  ends-with 4 fresh program ["import", test-did, before, last, second]
+  ends-with 0 fresh program ["import", test-did, after, last, second])
+
+move-cases: [IO] List TestCase
+move-cases = do
+  moved <- scenario "import from the official PDS" migration
+  rotated <- scenario "a new signing key for a did:web account" rotation
+  [moved, rotated]

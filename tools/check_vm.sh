@@ -2,7 +2,7 @@
 set -eu
 test -w /dev/kvm
 test "$(podman info --format '{{.Host.Security.Rootless}}')" = true
-archive=$(uv run --no-project python -B -c 'import sys; sys.path.insert(0,"tools"); from package_local import ARCHIVE; print(ARCHIVE)')
+archive=$(sh tools/package.sh name)
 podman build -q -t localhost/cinch-vm-base tools/systemd
 image=$(podman build -q -t localhost/cinch-vm tools/vm)
 tmp=$(mktemp -d)

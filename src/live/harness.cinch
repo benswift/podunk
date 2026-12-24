@@ -14,7 +14,7 @@ import data/result
 import data/string
 import effect/file (fs-canonicalize)
 import effect/file-utils (rm-r, temp-dir)
-import effect/fs (fs-write)
+import effect/fs (fs-metadata, fs-write)
 import effect/process
 import effect/test
 import effect/throw
@@ -24,10 +24,10 @@ import text/scan (string-ends-with, string-strip)
 import text/show (nat-to-string)
 
 export Launch (..), Running (..)
-export scenario, expect, need
+export scenario, expect, need, each, times
 export status-of, output-of, run, ends-with, status-with
-export with-folder, with-server, with-running, with-child, read-line, absolute, server-path
-export load-bytes, load-text, store, without-last, with-first-changed, with-last-changed
+export with-folder, with-server, with-running, with-child, read-line, read-rest, absolute, server-path
+export load-bytes, load-text, store, absent, without-last, with-first-changed, with-last-changed
 
 -- | A program, its arguments, its folder and changes to its environment.
 data Launch = { program: String, args: List String, folder: Option String, env: List (String, String) }
@@ -50,6 +50,19 @@ need: forall a. String -> Option a -> [Throw String] a
 need name found = case found of
   Some value -> value
   None -> throw name
+
+-- | Run an action on each item in order.
+each: forall a. (a -> [IO, Throw String] Unit) -> List a -> [IO, Throw String] Unit
+each action listed = case listed of
+  [] -> ()
+  item : rest -> do
+    action item
+    each action rest
+
+times: Nat -> (Unit -> [IO, Throw String] Unit) -> [IO, Throw String] Unit
+times count action = if count == 0 then () else do
+  action ()
+  times (count - 1) action
 
 -- | Run a program to its end with this standard input.
 status-of: String -> List String -> String -> [IO, Throw String] (U64, Bytes)
@@ -83,6 +96,11 @@ ends-with status folder program args =
     expect (string-concat program " prints nothing") (case printed of
       Ok output -> bytes-len output == 0
       Err _ -> False)
+    complained <- child-read child Stderr 4096
+    let problem = from-option "" (do
+          raw <-? result-to-option complained
+          string-from-bytes raw)
+    expect (string-concat-all [program, " reports ", problem]) (problem == "")
     waited <- child-wait child
     code <- need (string-concat program " ends") (result-to-option waited)
     expect (string-concat-all [program, ": exit status ", number code, ", expected ", number status]) (code == status))
@@ -136,6 +154,20 @@ read-to-newline child held = do
       let all = bytes-concat [held, more] in
       if bytes-len more == 0 || ends-line all then all else read-to-newline child all
 
+-- | Everything else that a program prints before it ends.
+read-rest: Child -> [IO, Throw String] String
+read-rest child = do
+  rest <- read-to-end child (bytes-new 0)
+  need "the program prints text" (string-from-bytes rest)
+
+#[diverges]
+read-to-end: Child -> Bytes -> [IO] Bytes
+read-to-end child held = do
+  got <- child-read child Stdout 4096
+  case got of
+    Err _ -> held
+    Ok more -> if bytes-len more == 0 then held else read-to-end child (bytes-concat [held, more])
+
 ends-line: Bytes -> Bool
 ends-line bytes = from-option False (do
   text <-? string-from-bytes bytes
@@ -170,6 +202,11 @@ store: String -> Bytes -> [IO, Throw String] Unit
 store name content = do
   written <- fs-write (path-from-string name) content
   need (string-concat "cannot write " name) (result-to-option written)
+
+absent: String -> [IO, Throw String] Unit
+absent name = do
+  there <- fs-metadata (path-from-string name)
+  expect (string-concat name " does not exist") (is-none (result-to-option there))
 
 without-last: Bytes -> [Throw String] Bytes
 without-last content = need "a byte to remove" (try-slice content 0 (saturating-sub (bytes-len content) 1))

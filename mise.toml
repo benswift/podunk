@@ -2,13 +2,10 @@
 caddy = "2.11.9"
 go = "1.27.5"
 postgres = "17.11"
-python = "3.13"
 shellcheck = "latest"
 "aqua:rhysd/actionlint" = "latest"
 rust = "1.100.1"
 node = "26.15.1"
-uv = "latest"
-ruff = "latest"
 
 [env]
 _.path = [".work/llvm/usr/lib/llvm-21/bin", ".work/cinch/seed/target/release"]
@@ -25,7 +22,7 @@ sources = ["src/*.cinch", "src/offline/*.cinch", "native/*.c", "tools/build-nati
 outputs = [".work/offline"]
 
 [tasks.check]
-run = ["ruff check tools", "ruff format --check tools", "cinch check src/offline.cinch", "cinch check src/live.cinch"]
+run = ["cinch check src/server.cinch", "cinch check src/offline.cinch", "cinch check src/live.cinch"]
 
 [tasks.test]
 depends = ["offline-build"]
@@ -38,14 +35,14 @@ run = ".work/offline conformance"
 [tasks.fixtures]
 run = "node tools/reference/fixtures.mjs"
 
+[tasks.catalog]
+run = "node tools/reference/catalog.mjs"
+
 [tasks."fixtures:dpop"]
 run = "node tools/appview/dpop.mjs"
 
 [tasks.clean]
 run = "rm -rf src/build probes/build .work/*.o .work/offline .work/offline.ll* .work/server .work/server.ll* .work/pq .work/pq.ll* .work/live .work/live.ll*"
-
-[tasks.fmt]
-run = "ruff format tools"
 
 [tasks."test:integration"]
 depends = ["server-build", "live-build"]
@@ -83,25 +80,28 @@ outputs = [".work/pq"]
 
 [tasks.package]
 depends = ["server-build"]
-run = "uv run --no-project python -B tools/package_local.py"
+run = "sh tools/package.sh"
 
 [tasks."test:package"]
-depends = ["package"]
-run = "uv run --no-project python -B tools/check_package.py"
+depends = ["package", "live-build"]
+run = ".work/live package"
+timeout = "5m"
 
 [tasks."setup:relay"]
 run = ["sh tools/setup.sh relay", "cd .work/indigo && go build -mod=readonly -o ../test-relay ../../tools/relay/main.go"]
 
 [tasks."test:relay"]
-depends = ["server-build"]
-run = "LOG_ENABLED=false uv run --no-project python -B tools/check_relay.py"
+depends = ["server-build", "live-build"]
+run = ".work/live relay"
+timeout = "5m"
 
 [tasks."setup:appview"]
 run = "npm ci --prefix tools/appview --ignore-scripts --no-audit --no-fund"
 
 [tasks."test:appview"]
-depends = ["package"]
-run = "uv run --no-project python -B tools/check_appview.py"
+depends = ["package", "live-build"]
+run = ".work/live appview"
+timeout = "5m"
 
 [tasks."test:systemd"]
 depends = ["package"]
@@ -112,21 +112,25 @@ depends = ["package"]
 run = "sh tools/check_vm.sh"
 
 [tasks."test:migration"]
-depends = ["server-build"]
-run = ["uv run --no-project python -B tools/check_migration.py", "uv run --no-project python -B tools/check_rotation.py"]
+depends = ["server-build", "live-build"]
+run = ".work/live moves"
+timeout = "5m"
 
 [tasks."test:oauth"]
-depends = ["server-build"]
-run = ["uv run --no-project python -B tools/check_oauth.py", "uv run --no-project python -B tools/check_consent.py"]
+depends = ["server-build", "live-build"]
+run = ".work/live oauth"
+timeout = "5m"
 
 [tasks."test:consent-browser"]
-depends = ["server-build"]
-run = "uv run --no-project python -B tools/check_consent.py --browser"
+depends = ["server-build", "live-build"]
+run = ".work/live browser"
+timeout = "5m"
 
 [tasks."test:load"]
-depends = ["server-build"]
-run = "uv run --no-project python -B tools/check_load.py"
+depends = ["server-build", "live-build"]
+run = ".work/live load"
+timeout = "5m"
 
 [tasks.measure]
-depends = ["server-build"]
-run = "uv run --no-project python -B tools/measure.py"
+depends = ["server-build", "live-build"]
+run = ".work/live measure"

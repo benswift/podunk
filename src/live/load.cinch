@@ -1,0 +1,215 @@
+-- Slow, silent and foreign clients, and a large repository.
+import algebra/semigroup
+import data/bytes
+import data/list
+import data/machine
+import data/option
+import data/result
+import data/string
+import effect/clock (clock-monotonic-ns)
+import effect/process
+import effect/test
+import effect/throw
+import effect/tls
+import live/database
+import live/edge
+import live/harness
+import live/local
+import live/sockets
+import live/web
+import live/workload
+import numbers
+import relation/eq
+import relation/ord
+import text/show (nat-to-string)
+import text/strconv (parse-uint)
+
+export load-cases, trickle
+
+head-path: String
+head-path = "/xrpc/com.atproto.sync.getLatestCommit?did=" <> test-did
+
+host: String
+host = "repository.test"
+
+-- | A prompt request through the edge must take less than two seconds.
+prompt: String -> Edge -> [IO, Throw String] Unit
+prompt name edge = do
+  start <- clock-monotonic-ns
+  _ <- fetch edge "GET" head-path 200
+  waited <- since start
+  expect (name <> " do not delay other clients") (waited < 2000)
+
+-- | Run an action beside an account's server and an edge that lets this
+-- relay subscribe.
+behind-edge: String -> (String -> String -> Edge -> [IO, Throw String] Unit) -> [IO, Throw String] Unit
+behind-edge relay action = with-account (\account ->
+  serve account (\address -> with-folder (\root ->
+    with-edge root address relay (action account address))))
+
+-- | Open connections that each send one request and then do nothing.
+held: Nat -> Edge -> String -> [IO, Throw String] Unit
+held count edge request = if count == 0 then () else do
+  conn <- dial-tls edge.config edge.port
+  _ <- write-tls conn (string-to-bytes request)
+  held (count - 1) edge request
+
+slow-clients: [IO, Throw String] Unit
+slow-clients = behind-edge "127.0.0.1/32" (\account address edge -> do
+  token <- token-of account
+  -- Large enough that an unread download fills every socket buffer.
+  fill address token (string-concat-all (map (\_ -> "x") (iterate 60000 (_ + 1) 0))) 60
+  held 4 edge (get-request head-path host "Content-Length: 1000\r\n")
+  pause 300
+  prompt "withheld bodies" edge
+  held 4 edge (get-request ("/xrpc/com.atproto.sync.getRepo?did=" <> test-did) host "")
+  pause 1000
+  prompt "unread downloads" edge)
+
+fill: String -> String -> String -> Nat -> [IO, Throw String] Unit
+fill address token text count = if count == 0 then () else do
+  _ <- post address "putRecord" token (note (nat-to-string count) text) 200
+  fill address token text (count - 1)
+
+-- | A masked ping with the payload "A", and its answer.
+ping: Bytes
+ping = bytes-from-list [137, 129, 0, 0, 0, 0, 65]
+
+pong: Bytes
+pong = bytes-from-list [138, 1, 65]
+
+answered: forall (r: Region). TlsConn r -> [IO, Throw String] TlsConn r
+answered conn = do
+  got <- tls-read conn 16
+  (reply, next) <- need "the server answers a ping" (result-to-option got)
+  expect "the answer is a pong" (reply == pong)
+  next
+
+-- | The other process in `trickled-frame`. It holds the subscription, sends
+-- a frame one byte at a time and says when the server drops it.
+trickle: String -> String -> [IO, Throw String] Unit
+trickle port certificate = do
+  config <- trusting certificate
+  word <- need "a port" (result-to-option (parse-uint port 10 16))
+  opened <- dial-tls config word
+  asked <- write-tls opened (string-to-bytes (upgrade-request host ""))
+  (status, upgraded) <- tls-status asked
+  expect "the subscription opens" (status == 101)
+  -- A ping split in two within the deadline must keep the subscription.
+  half <- write-tls upgraded (bytes-from-list [137, 129, 0])
+  pause 100
+  whole <- write-tls half (bytes-from-list [0, 0, 0, 65])
+  kept <- answered whole
+  pause 300
+  again <- write-tls kept ping
+  ready <- answered again
+  ioWrite (string-to-bytes "held\n")
+  drip ready 131
+  ioWrite (string-to-bytes "dropped\n")
+
+-- | Send the start of a 125-byte ping slowly, until the connection closes.
+drip: forall (r: Region). TlsConn r -> Nat -> [IO, Throw String] Unit
+drip conn left =
+  if left == 0 then do
+    ended <- tls-read conn 1
+    expect "the connection has closed" (case ended of
+      Ok (rest, _) -> bytes-len rest == 0
+      Err _ -> True)
+  else do
+    sent <- tls-write conn (bytes-from-list [if left == 131 then 137 else if left == 130 then 253 else 0])
+    case sent of
+      Err _ -> ()
+      Ok (_, next) -> do
+        pause 100
+        drip next (left - 1)
+
+trickled-frame: [IO, Throw String] Unit
+trickled-frame = behind-edge "127.0.0.1/32" (\_ _ edge -> do
+  program <- absolute ".work/live"
+  port <- need "a port" (checked-u64-to-nat edge.port)
+  let client = Launch { program, args = ["trickle", nat-to-string port, edge.certificate], folder = None, env = [] }
+  with-child client (\child -> do
+    first <- read-line child
+    expect "the subscription is held" (first == "held")
+    pause 200
+    prompt "trickled frames" edge
+    prompt "trickled frames" edge
+    prompt "trickled frames" edge
+    last <- read-line child
+    expect "the server drops a trickled frame" (last == "dropped"))
+  -- The slot is free again.
+  subscribes edge 101)
+
+subscribes: Edge -> Nat -> [IO, Throw String] Unit
+subscribes edge wanted = do
+  conn <- dial-tls edge.config edge.port
+  asked <- write-tls conn (string-to-bytes (upgrade-request host ""))
+  (status, open) <- tls-status asked
+  ignore (tls-close open)
+  expect (string-concat-all ["a subscription: status ", nat-to-string status]) (status == wanted)
+
+relay-allowlist: [IO, Throw String] Unit
+relay-allowlist = behind-edge "192.0.2.1/32" (\_ _ edge -> subscribes edge 404)
+
+foreign-origins: [IO, Throw String] Unit
+foreign-origins = with-account (\account -> serve account (\address -> do
+  port <- port-of address
+  number <- need "a port" (checked-u64-to-nat port)
+  let status name request wanted = with-socket port (\sock -> do
+        got <- reply-status sock request
+        expect (string-concat-all [name, ": status ", nat-to-string got, ", expected ", nat-to-string wanted]) (got == wanted))
+  let reads path name wanted = status ("Host " <> name) (get-request path name "Connection: close\r\n") wanted
+  reads head-path "127.0.0.1" 200
+  reads head-path ("localhost:" <> nat-to-string number) 200
+  reads head-path "Repository.Test:443" 200
+  let foreign-host name = do
+        reads head-path name 400
+        reads "/local/archive.mldsa65" name 400
+  foreign-host "evil.example"
+  foreign-host "repository.test.evil.example"
+  foreign-host ""
+  status "a subscription" (upgrade-request "127.0.0.1" "") 101
+  status "a foreign subscription" (upgrade-request "evil.example" "") 403
+  status "a browser subscription" (upgrade-request "127.0.0.1" "Origin: https://evil.example\r\n") 403
+  -- A form post from another site needs no CORS preflight. It must not use
+  -- up the owner's login budget.
+  let form = "POST /xrpc/com.atproto.server.createSession HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
+  times 15 (\_ -> status "a form post" form 400)
+  login <- login-body account
+  _ <- procedure address "createSession" "" login 200
+  -- The next login removes sessions that have fully expired.
+  with-database account (\db -> do
+    _ <- sql db "UPDATE session_v1 SET access_exp=1,refresh_exp=1"
+    _ <- procedure address "createSession" "" login 200
+    left <- sql db "SELECT count(*) FROM session_v1"
+    expect "expired sessions are removed" (left == "1"))))
+
+silent-tls: [IO, Throw String] Unit
+silent-tls = with-account (\account -> do
+  launch <- launch-local account ["secure", test-did]
+  with-server launch (\address -> do
+    port <- port-of address
+    with-socket port (\_ -> do
+      pause 200
+      start <- clock-monotonic-ns
+      run "curl" ["--silent", "--show-error", "--fail", "--max-time", "12", "--cacert", account <> "/tls.crt",
+        "--curves", "X25519MLKEM768", "-o", "/dev/null", address <> head-path]
+      waited <- since start
+      expect "a silent connection is dropped" (waited < 8000))))
+
+many-records: [IO, Throw String] Unit
+many-records = do
+  timing <- measure 4000 100
+  -- A quadratic verifier needs over 20 seconds for this repository.
+  expect "reads take less than 2.5 seconds" (timing.read < 2500000)
+  expect "writes take less than 5 seconds" (timing.write < 5000000)
+
+load-cases: [IO] List TestCase
+load-cases = do
+  a <- scenario "withheld bodies and unread downloads" slow-clients
+  b <- scenario "a trickled WebSocket frame" trickled-frame
+  c <- scenario "only the relay can subscribe" relay-allowlist
+  d <- scenario "foreign hosts, origins and form posts" foreign-origins
+  e <- scenario "a silent TLS connection" silent-tls
+  f <- scenario "4,000 records" many-records
+  [a, b, c, d, e, f]

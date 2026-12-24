@@ -32,7 +32,7 @@ fixtures/trees.json includes the four known maps from [Indigo TestInteropKnownMa
 
 fixtures/repositories.json holds repositories from Repo.formatInitCommit with a fixed revision, an isolated did:web name and fixed test keys on both supported curves. The test checks the DID, revision, root and recovered documents. Import with a different expected DID or a different public key must fail.
 
-For the reverse direction the test signs the same records in Cinch with a new key on each curve. The data root must equal the TypeScript root, and Cinch must verify the result. The integration suite passes live ES256 archives to the official verifyRepoCar. TypeScript doesn't read an ES256K archive from Cinch, and the server doesn't sign with that curve.
+For the reverse direction the test signs the same records in Cinch with a new key on each curve. The data root must equal the TypeScript root, and Cinch must verify the result. The integration suite passes live ES256 archives to the official verifyRepoCar. tools/reference/import.mjs does the same for repositories signed on both curves, and compares their records, DID and revision.
 
 ## Empty tree regression
 
@@ -69,7 +69,7 @@ src/lexicon.cinch parses every document before it checks a record, so one malfor
 
 ## Local record catalogue
 
-Run `mise exec -- uv run --no-project python tools/catalog.py` with the
+Run `mise run catalog` with the
 [pinned checkout](https://github.com/bluesky-social/atproto/tree/c359beb45a1565b88ccae524c5ba6215e45d2bff)
 at .work/atproto to regenerate src/catalog.cinch. The generator follows
 references from post, like, follow and profile records in packages/pds/lexicons

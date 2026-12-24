@@ -11,7 +11,8 @@ the next increment.
   [CINCH.md](CINCH.md). Use established crypto libraries.
 - Start with the specification and upstream tests. Preserve fixtures and
   assertions. Document discrepancies and keep failures visible.
-- Use `mise exec --` for project commands and `uv` for Python. Run
+- Use `mise exec --` for project commands. Write tests in Cinch, in src/offline
+  or src/live, and use Node only to run the official libraries. Run
   `mise run check`, `mise run test` and, for server changes, `mise run test:integration`.
 - Use disposable local accounts. Get explicit approval before live network tests.
   Never commit credentials.

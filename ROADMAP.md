@@ -4,6 +4,7 @@
 - [x] 0. Run JSON, in-memory HTTP and SQLite rollback probes.
 - [ ] 0. Probe concurrency, resource management, cross-compilation and ARM Linux/macOS.
 - [x] 1. Pin fixtures, inventory six categories and distinguish assertion failures from runner errors.
+- [x] 1. Run the offline tests, the conformance report and the server tests from two Cinch programs.
 - [ ] 1. Extend differential tests and add WebSocket and account workflows.
 - [x] 2. Validate and render record keys and TIDs.
 - [x] 2. Parse and render DIDs, handles and AT identifiers.

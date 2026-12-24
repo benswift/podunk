@@ -1,0 +1,88 @@
+-- Caddy in front of a server, with the configuration that operators use.
+import algebra/semigroup
+import crypto/tls (TlsConfig)
+import data/bytes
+import data/list
+import data/machine
+import data/option
+import data/result
+import data/string
+import effect/http
+import effect/net
+import effect/process
+import effect/throw
+import live/database (pause)
+import live/harness
+import live/sockets
+import numbers
+import relation/eq
+import strings (strip-prefix)
+import text/show (nat-to-string)
+import text/strconv (parse-uint)
+
+export Edge (..), with-edge, fetch, edge-certificate
+
+data Edge = { port: U64, config: TlsConfig, certificate: String }
+
+edge-certificate: String -> [IO, Throw String] (String, String)
+edge-certificate root = do
+  let cert = root <> "/edge.crt"
+  let key = root <> "/edge.key"
+  run "sh" ["-c", "exec openssl \"$@\" 2>/dev/null", "sh", "req", "-x509", "-newkey", "ec",
+    "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1", "-subj", "/CN=repository.test",
+    "-addext", "subjectAltName=DNS:repository.test", "-keyout", key, "-out", cert]
+  (cert, key)
+
+free-port: [IO, Throw String] String
+free-port = do
+  opened <- net-listen "127.0.0.1" 0
+  listener <- need "a free port" (result-to-option opened)
+  bound <- net-listener-addr listener
+  ignore (net-listener-close listener)
+  need "a loopback port" (do
+    address <-? result-to-option bound
+    strip-prefix "127.0.0.1:" address)
+
+-- | Run an action beside Caddy. Only the relay's addresses can subscribe.
+with-edge: forall a. String -> String -> String -> (Edge -> [IO, Throw String] a) -> [IO, Throw String] a
+with-edge root address relay action = do
+  (certificate, key) <- edge-certificate root
+  upstream <- need "an HTTP address" (strip-prefix "http://127.0.0.1:" address)
+  chosen <- free-port
+  port <- need "a port number" (result-to-option (parse-uint chosen 10 16))
+  config <- trusting certificate
+  let log = root <> "/edge.log"
+  let env = [("HOME", root), ("XDG_DATA_HOME", root), ("XDG_CONFIG_HOME", root), ("PDS_PORT", upstream),
+        ("PDS_HOST", "repository.test"), ("PDS_BIND", "127.0.0.1"), ("PDS_TLS_PORT", chosen),
+        ("PDS_CERT", certificate), ("PDS_KEY", key), ("PDS_RELAY", relay)]
+  let caddy = Launch { program = "sh", args = ["-c", "exec caddy run --config deploy/Caddyfile 2>\"$1\"", "sh", log], folder = None, env }
+  with-child caddy (\_ -> do
+    listening log port 100
+    action (Edge { port, config, certificate }))
+
+-- | Wait up to five seconds for a port to accept a connection.
+listening: String -> U64 -> Nat -> [IO, Throw String] Unit
+listening log port tries = do
+  connected <- net-connect "127.0.0.1" port
+  case connected of
+    Ok sock -> ignore (net-close sock)
+    Err _ ->
+      if tries == 0 then do
+        written <- load-text log
+        throw ("Caddy did not listen: " <> written)
+      else do
+        pause 50
+        listening log port (tries - 1)
+
+-- | A request through the edge, which must have this status.
+fetch: Edge -> String -> String -> Nat -> [IO, Throw String] Bytes
+fetch edge method path status = do
+  port <- need "a port number" (checked-u64-to-nat edge.port)
+  let request = MkHttpRequest method "127.0.0.1" port path [("Host", "repository.test")] None
+  reply <- http-request-tls-max 8000000 edge.config request
+  case reply of
+    Err failure -> throw (string-concat-all [method, " ", path, ": ", render-http-error failure])
+    Ok response -> do
+      let got = http-status response
+      expect (string-concat-all [method, " ", path, ": status ", nat-to-string got, ", expected ", nat-to-string status]) (got == status)
+      http-body response

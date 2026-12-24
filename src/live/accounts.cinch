@@ -16,6 +16,7 @@ import json (object, text-field)
 import live/database
 import live/harness
 import live/local
+import live/sockets
 import live/web
 import relation/eq
 import text/show (nat-to-string)
@@ -29,27 +30,16 @@ empty = object []
 slow-request: String -> [IO, Throw String] Unit
 slow-request address = do
   port <- port-of address
-  connected <- net-connect "127.0.0.1" port
-  sock <- need "the server accepts a connection" (result-to-option connected)
   start <- clock-monotonic-ns
-  outcome <- try-result (do
-    write-text sock "GET / HTTP/1.1\r\nHost: localhost\r\n"
+  with-socket port (\sock -> do
+    write-socket sock "GET / HTTP/1.1\r\nHost: localhost\r\n"
     pause 3000
-    write-text sock "X-Test: header\r\n"
+    write-socket sock "X-Test: header\r\n"
     ended <- net-read-timeout sock 7000
     left <- need "the server closes a slow request" (result-to-option ended)
     expect "a slow request gets no answer" (bytes-len left == 0))
-  end <- clock-monotonic-ns
-  ignore (net-close sock)
-  try-throw outcome
-  let waited = wrapping-sub-u64 end start
-  expect "a slow request ends after five seconds" (waited > 4000000000 && waited < 7000000000)
-
-write-text: Socket -> String -> [IO, Throw String] Unit
-write-text sock text = do
-  sent <- net-write sock (string-to-bytes text)
-  _ <- need "the server reads" (result-to-option sent)
-  ()
+  waited <- since start
+  expect "a slow request ends after five seconds" (waited > 4000 && waited < 7000)
 
 stream: String -> String -> String -> [IO, Throw String] Unit
 stream address account phase = node ["tools/pds/stream.mjs", address, account, phase]
@@ -75,11 +65,6 @@ counts = "SELECT (SELECT active FROM account_v1), (SELECT count(*) FROM session_
 -- | The error name of an answer.
 named: String -> Json -> [Throw String] Unit
 named error answer = expect ("the error is " <> error) (text-field "error" answer == Some error)
-
-repeat: Nat -> (Unit -> [IO, Throw String] Unit) -> [IO, Throw String] Unit
-repeat count action = if count == 0 then () else do
-  action ()
-  repeat (count - 1) action
 
 deactivated: String -> Json -> String -> String -> [IO, Throw String] (String, String)
 deactivated account login admin address = do
@@ -129,12 +114,12 @@ limited account login admin access address = do
   with-database account (\db -> do
     _ <- sql db "DELETE FROM rate_v1"
     ())
-  repeat 20 (\_ -> ignore (procedure address "deactivateAccount" access empty 401))
+  times 20 (\_ -> ignore (procedure address "deactivateAccount" access empty 401))
   _ <- procedure address "activateAccount" admin empty 429
-  repeat 180 (\_ -> metadata 200 address)
+  times 180 (\_ -> metadata 200 address)
   metadata 429 address
   _ <- procedure address "createSession" "" (with-fields [("password", JStr admin)] login) 401
-  repeat 11 (\_ -> ignore (procedure address "createSession" "" login 200))
+  times 11 (\_ -> ignore (procedure address "createSession" "" login 200))
   refused <- procedure address "createSession" "" login 429
   named "RateLimitExceeded" refused
 
@@ -165,8 +150,7 @@ blobs: [IO, Throw String] Unit
 blobs = with-folder (\root -> do
   let reference = Launch { program = "node", args = ["tools/pds/start.mjs", root, "relay"], folder = None, env = [] }
   did <- with-server reference (\address -> do
-    raw <- load-bytes (root <> "/session.json")
-    session <- read-json "session.json" raw
+    session <- load-json (root <> "/session.json")
     did <- text-at ["did"] session
     token <- text-at ["token"] session
     list-blobs address did token

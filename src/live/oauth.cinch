@@ -1,0 +1,50 @@
+-- OAuth clients against the official PDS and Podunk.
+import algebra/semigroup
+import data/list
+import data/option
+import data/string
+import effect/test
+import effect/throw
+import live/harness
+import live/local
+
+export oauth-cases, browser-cases, consent
+
+-- | Both servers handle a pushed authorisation request in the same way. The
+-- public client then signs in, refreshes and revokes on Podunk.
+public-client: [IO, Throw String] Unit
+public-client = do
+  with-folder (\root -> do
+    let reference = Launch { program = "node", args = ["tools/pds/start.mjs", root], folder = None, env = [("LOG_ENABLED", "false")] }
+    with-server reference pushed)
+  with-account (\account -> serve account (\address -> do
+    pushed address
+    node ["tools/appview/oauth.mjs", address, account]))
+
+pushed: String -> [IO, Throw String] Unit
+pushed address = node ["tools/appview/oauth-par.mjs", address]
+
+-- | Browser consent for an HTTPS client, with the operator's approval script.
+-- The folders hold the programs and the client's proxy configuration.
+consent: String -> String -> String -> List String -> [IO, Throw String] Unit
+consent server scripts proxy options = with-folder (\root -> do
+  let account = root <> "/account"
+  program <- absolute server
+  run "sh" [scripts <> "/init-local.sh", account, "repository.test"]
+  let launch = Launch { program, args = ["local", test-did], folder = Some account, env = [] }
+  with-server launch (\address ->
+    node (concat [["tools/appview/consent.mjs", address, account, scripts <> "/approve.sh", proxy], options])))
+
+built-consent: List String -> [IO, Throw String] Unit
+built-consent = consent ".work/server" "tools" "deploy/ClientCaddyfile"
+
+oauth-cases: [IO] List TestCase
+oauth-cases = do
+  client <- scenario "a public client" public-client
+  approval <- scenario "consent and scoped writes" (built-consent [])
+  [client, approval]
+
+browser-cases: [IO] List TestCase
+browser-cases = do
+  approval <- scenario "consent in Chromium" (built-consent ["browser"])
+  [approval]
