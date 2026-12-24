@@ -70,8 +70,18 @@ the bot under `timeout`.
 The server handles one request at a time.
 
 - Caddy buffers request bodies and responses, so slow public clients wait
-  on Caddy. Each concurrent download can use 5 MB of Caddy's memory, and
-  Caddy sets no connection limit.
+  on Caddy.
+- [Caddy](../deploy/routes.caddy) passes on 64 small requests at a time. Archives,
+  images, blocks and lists of records can be large and stay in its memory until
+  the client has read them, so it passes on 32 of those. The others wait for up to
+  five seconds and then get a 503 response. With 700 clients that never read a
+  4 MB archive, the container for Fly used 270 MiB.
+- Caddy cuts off a client that hasn't read its answer after 30 seconds. Until
+  then 32 such clients can keep everyone else from downloading. Small requests
+  and subscriptions continue.
+- There is no limit for each client. The development host answers about 400
+  small requests a second, and a flood delays everyone's requests. Relays that are
+  connected still get each event.
 - 64 subscribers can follow the events, and one more takes the place of the
   newest. If strangers take every place before a relay comes back from a restart,
   they can push it out again.

@@ -418,8 +418,9 @@ PDS_BIND, PDS_TLS_PORT and PDS_PORT override those defaults. It uses
 a supplied certificate and disables automatic issuance. Only the listed
 GET routes pass through. PDS_RELAY lists the addresses allowed to follow
 the events and defaults to 127.0.0.1/32. Caddy buffers
-requests and responses so that a slow client does not occupy the PDS.
-There is no per-client rate limiter. Keep this test deployment isolated.
+requests and responses so that a slow client does not occupy the PDS, and
+passes on a limited number at a time. There is no limit for each client.
+Keep this test deployment isolated.
 
 ## Loopback OAuth
 

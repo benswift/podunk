@@ -22,6 +22,12 @@ export cases
 head-path: String
 head-path = "/xrpc/com.atproto.sync.getLatestCommit?did=" <> test-did
 
+events-path: String
+events-path = "/xrpc/com.atproto.sync.subscribeRepos"
+
+archive-path: String
+archive-path = "/xrpc/com.atproto.sync.getRepo?did=" <> test-did
+
 host: String
 host = "repository.test"
 
@@ -40,24 +46,31 @@ behind-edge relay action = with-account (\account ->
   serve account (\address -> with-folder (\root ->
     with-edge root address relay (action account address))))
 
--- | Open connections that each send one request and then do nothing.
-held: Nat -> Edge -> String -> [IO, Throw String] Unit
-held count edge request = if count == 0 then () else do
+-- | Run an action beside connections that each sent one request and then do
+-- nothing.
+beside: Nat -> Edge -> (request: String) -> ([IO, Throw String] Unit) -> [IO, Throw String] Unit
+beside count edge request action = if count == 0 then action else do
   conn <- dial-tls edge.config edge.port
-  _ <- write-tls conn (string/to-bytes request)
-  held (count - 1) edge request
+  silent <- write-tls conn (string/to-bytes request)
+  beside (count - 1) edge request action
+  ignore (tls/close silent)
 
 slow-clients: [IO, Throw String] Unit
 slow-clients = behind-edge "127.0.0.1/32" (\account address edge -> do
   token <- token-of account
-  -- Large enough that an unread download fills every socket buffer.
+  -- An archive of 3.6 MB.
   fill address token (string/concat-all (map (\_ -> "x") (iterate 60000 (_ + 1) 0))) 60
-  held 4 edge (get-request head-path host "Content-Length: 1000\r\n")
-  pause 300
-  prompt "withheld bodies" edge
-  held 4 edge (get-request ("/xrpc/com.atproto.sync.getRepo?did=" <> test-did) host "")
-  pause 1000
-  prompt "unread downloads" edge)
+  each (\path -> beside 4 edge (get-request path host "Content-Length: 1000\r\n") (do
+    pause 300
+    prompt ("bodies withheld from " <> path) edge)) [head-path, events-path]
+  -- The kernel takes the first answer. The second stays in the edge's memory,
+  -- which has room for 32.
+  let download = get-request archive-path host ""
+  beside 32 edge (download <> download) (do
+    pause 1000
+    prompt "unread downloads" edge
+    _ <- fetch edge "GET" archive-path 503
+    ()))
 
 fill: String -> String -> String -> Nat -> [IO, Throw String] Unit
 fill address token text count = if count == 0 then () else do
