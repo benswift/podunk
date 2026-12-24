@@ -1,0 +1,190 @@
+-- Durable account state, authorisation, request limits and event order.
+import algebra/semigroup
+import data/bytes
+import data/json
+import data/list
+import data/machine
+import data/option
+import data/result
+import data/string
+import effect/clock (clock-monotonic-ns)
+import effect/http
+import effect/net
+import effect/test
+import effect/throw
+import json (object, text-field)
+import live/database
+import live/harness
+import live/local
+import live/web
+import relation/eq
+import text/show (nat-to-string)
+
+export account-cases
+
+empty: Json
+empty = object []
+
+-- | A client gets five seconds to send its request, however it paces it.
+slow-request: String -> [IO, Throw String] Unit
+slow-request address = do
+  port <- port-of address
+  connected <- net-connect "127.0.0.1" port
+  sock <- need "the server accepts a connection" (result-to-option connected)
+  start <- clock-monotonic-ns
+  outcome <- try-result (do
+    write-text sock "GET / HTTP/1.1\r\nHost: localhost\r\n"
+    pause 3000
+    write-text sock "X-Test: header\r\n"
+    ended <- net-read-timeout sock 7000
+    left <- need "the server closes a slow request" (result-to-option ended)
+    expect "a slow request gets no answer" (bytes-len left == 0))
+  end <- clock-monotonic-ns
+  ignore (net-close sock)
+  try-throw outcome
+  let waited = wrapping-sub-u64 end start
+  expect "a slow request ends after five seconds" (waited > 4000000000 && waited < 7000000000)
+
+write-text: Socket -> String -> [IO, Throw String] Unit
+write-text sock text = do
+  sent <- net-write sock (string-to-bytes text)
+  _ <- need "the server reads" (result-to-option sent)
+  ()
+
+stream: String -> String -> String -> [IO, Throw String] Unit
+stream address account phase = node ["tools/pds/stream.mjs", address, account, phase]
+
+-- | A client signs out after a 401, so a storage failure must not give one.
+unreadable-sessions: String -> String -> String -> [IO, Throw String] Unit
+unreadable-sessions address account access = do
+  _ <- post address "deleteRecord" "unknown" empty 401
+  with-database account (\db -> do
+    _ <- sql db (string-concat-all [
+      "ALTER TABLE session_v1 RENAME TO kept;",
+      "CREATE VIEW session_v1 AS SELECT abs(-9223372036854775807 - 1) AS access,",
+      " access_exp, refresh, refresh_exp FROM kept"])
+    _ <- post address "deleteRecord" access empty 500
+    _ <- sql db "DROP VIEW session_v1; ALTER TABLE kept RENAME TO session_v1"
+    ())
+  _ <- post address "deleteRecord" access empty 400
+  ()
+
+counts: String
+counts = "SELECT (SELECT active FROM account_v1), (SELECT count(*) FROM session_v1), (SELECT count(*) FROM history_v1)"
+
+-- | The error name of an answer.
+named: String -> Json -> [Throw String] Unit
+named error answer = expect ("the error is " <> error) (text-field "error" answer == Some error)
+
+repeat: Nat -> (Unit -> [IO, Throw String] Unit) -> [IO, Throw String] Unit
+repeat count action = if count == 0 then () else do
+  action ()
+  repeat (count - 1) action
+
+deactivated: String -> Json -> String -> String -> [IO, Throw String] (String, String)
+deactivated account login admin address = do
+  slow-request address
+  session <- procedure address "createSession" "" login 200
+  access <- text-at ["accessJwt"] session
+  refresh <- text-at ["refreshJwt"] session
+  _ <- procedure address "deactivateAccount" access empty 401
+  unreadable-sessions address account access
+  _ <- post address "putRecord" access (note "one" "original") 200
+  with-database account (\db -> do
+    _ <- sql db "CREATE TRIGGER fail_event BEFORE INSERT ON account_event_v1 BEGIN SELECT RAISE(ABORT,'rollback'); END"
+    _ <- procedure address "deactivateAccount" admin empty 500
+    kept <- sql db counts
+    expect ("a failed deactivation changes nothing: " <> kept) (kept == "1|1|2")
+    _ <- sql db "DROP TRIGGER fail_event"
+    ())
+  stream address account "deactivate"
+  hidden <- query address "sync.getRepo" [("did", test-did)] 400
+  named "RepoDeactivated" hidden
+  refused <- post address "deleteRecord" admin empty 400
+  named "RepoDeactivated" refused
+  (access, refresh)
+
+reactivated: String -> Json -> (String, String) -> String -> [IO, Throw String] Unit
+reactivated account login (access, refresh) address = do
+  _ <- procedure address "createSession" "" login 400
+  stream address account "activate"
+  _ <- procedure address "refreshSession" refresh empty 401
+  _ <- post address "deleteRecord" access empty 401
+  _ <- procedure address "createSession" "" login 200
+  ()
+
+metadata: Nat -> String -> [IO, Throw String] Unit
+metadata status address = do
+  response <- send address (Call { method = "GET", path = "/.well-known/oauth-authorization-server", headers = [], body = None })
+  let got = http-status response
+  expect (string-concat-all ["server metadata: status ", nat-to-string got]) (got == status)
+
+-- | Sign in with the wrong password and with the right one until neither works.
+limited: String -> Json -> String -> String -> String -> [IO, Throw String] Unit
+limited account login admin access address = do
+  status <- query address "sync.getRepoStatus" [("did", test-did)] 200
+  active <- at ["active"] status
+  same "active" active (JBool True)
+  -- The earlier requests must not count towards the limits.
+  with-database account (\db -> do
+    _ <- sql db "DELETE FROM rate_v1"
+    ())
+  repeat 20 (\_ -> ignore (procedure address "deactivateAccount" access empty 401))
+  _ <- procedure address "activateAccount" admin empty 429
+  repeat 180 (\_ -> metadata 200 address)
+  metadata 429 address
+  _ <- procedure address "createSession" "" (with-fields [("password", JStr admin)] login) 401
+  repeat 11 (\_ -> ignore (procedure address "createSession" "" login 200))
+  refused <- procedure address "createSession" "" login 429
+  named "RateLimitExceeded" refused
+
+expired: String -> Json -> String -> [IO, Throw String] Unit
+expired account login address = do
+  _ <- procedure address "createSession" "" login 429
+  with-database account (\db -> do
+    _ <- sql db "UPDATE rate_v1 SET started=started-61"
+    _ <- procedure address "createSession" "" login 200
+    _ <- sql db "CREATE TRIGGER fail_limit BEFORE UPDATE ON rate_v1 BEGIN SELECT RAISE(ABORT,'rollback'); END"
+    before <- sql db "SELECT count(*) FROM session_v1"
+    _ <- procedure address "createSession" "" login 503
+    after <- sql db "SELECT count(*) FROM session_v1"
+    expect "a failed limit makes no session" (before == after))
+
+lifecycle: [IO, Throw String] Unit
+lifecycle = with-account (\account -> do
+  admin <- token-of account
+  login <- login-body account
+  tokens <- serve account (deactivated account login admin)
+  serve account (reactivated account login tokens)
+  let (access, _) = tokens
+  serve account (limited account login admin access)
+  serve account (expired account login))
+
+-- | The same script lists and reads images on the official PDS and on Podunk.
+blobs: [IO, Throw String] Unit
+blobs = with-folder (\root -> do
+  let reference = Launch { program = "node", args = ["tools/pds/start.mjs", root, "relay"], folder = None, env = [] }
+  did <- with-server reference (\address -> do
+    raw <- load-bytes (root <> "/session.json")
+    session <- read-json "session.json" raw
+    did <- text-at ["did"] session
+    token <- text-at ["token"] session
+    list-blobs address did token
+    did)
+  let account = root <> "/destination"
+  new-account account
+  launch <- launch-local account ["local", did]
+  token <- token-of account
+  with-server launch (\address -> list-blobs address did token))
+
+list-blobs: String -> String -> String -> [IO, Throw String] Unit
+list-blobs address did token = do
+  result <- status-with "node" ["tools/pds/blob-list.mjs", address, did] [("TEST_ACCESS", token)] ""
+  let (code, _) = result
+  expect "blob-list.mjs succeeds" (code == 0)
+
+account-cases: [IO] List TestCase
+account-cases = do
+  images <- scenario "listing and reading blobs" blobs
+  states <- scenario "account state, sessions and request limits" lifecycle
+  [images, states]

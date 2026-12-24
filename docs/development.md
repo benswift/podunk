@@ -31,7 +31,7 @@ its signatures are random. The keys in the fixtures protect nothing.
 
 Run `mise run serve` to listen on an ephemeral loopback port. Append `/xrpc/com.atproto.server.describeServer` to the printed URL. The [endpoint matrix](specs/endpoints.md) records coverage.
 
-Run `mise run setup:integration` once, then `mise run test:integration` to launch both the official TypeScript app and the Cinch server. To test an existing local instance pass its loopback base URL as an argument to the integration task. The suite provisions a disposable actor directly in the official PDS database. It does not register any public identity.
+Run `mise run setup:integration` once, then `mise run test:integration` to launch both the official TypeScript app and the Cinch server. src/live.cinch is the test program and `.work/live SUITE` runs one of its suites from the repository root. Each scenario in src/live is one case, and its first failed check ends it. The suite provisions a disposable actor directly in the official PDS database. It does not register any public identity.
 
 ## Add an endpoint
 
@@ -45,8 +45,8 @@ Run `mise run setup:integration` once, then `mise run test:integration` to launc
 4. Write the handler. It returns an `Answer`, so an error response can stop it
    at any step.
 5. Add a test beside the closest existing one. Repository reads and writes
-   are in tools/integration.py, sessions and account status in
-   tools/check_account.py, and images in tools/check_blobs.py.
+   are in src/live/repository.cinch, and sessions, account status and images
+   in src/live/accounts.cinch.
 6. Add a row to the [endpoint matrix](specs/endpoints.md).
 
 ## Serve a repository snapshot

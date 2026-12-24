@@ -24,9 +24,9 @@ subfolders, and `cinch check` reaches them only through their program.
 | OAuth | dpop, clients, forms, grants, possession, authorize, tokens, oauth |
 | Server | wire, stream, routes, handlers, server |
 | Operator tool | pq |
-| Tests | offline, with its cases in src/offline |
+| Tests | offline and live, with their cases in src/offline and src/live |
 
-The programs are server, pq and offline. The package includes pq, which makes
+The programs are server, pq, offline and live. The package includes pq, which makes
 an account's ML-DSA public key and verifies a backup's signature.
 
 ## A request

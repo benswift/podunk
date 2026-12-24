@@ -60,7 +60,7 @@ The test keeps the incremental comparison separate from the fixture totals.
 CAR independently of the [AT Protocol signature](https://atproto.com/specs/cryptography).
 The [local format](../decisions/003-post-quantum.md) has no official AT
 Protocol fixtures. `src/offline/proofs.cinch` checks OpenSSL signatures in Cinch.
-`tools/integration.py` checks the reverse direction, modified bytes, startup
+`src/live/repository.cinch` checks the reverse direction, modified bytes, startup
 checks and hybrid TLS negotiation. These tests run outside the fixture totals.
 
 The [Lexicon specification](https://atproto.com/specs/lexicon) maps to vendor/interop/lexicon. src/offline/conformance.cinch loads the catalogue and checks schema and record cases. These fixtures cover a subset of schema rules. They do not establish complete meta-schema validation or XRPC coverage.

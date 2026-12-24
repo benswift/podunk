@@ -1,0 +1,27 @@
+-- The tests that run a server on loopback, each with disposable accounts.
+-- Run it from the repository root with the name of a suite.
+import data/list
+import data/option
+import data/string
+import effect/process
+import effect/test
+import live/accounts
+import live/repository
+
+suite-named: String -> [IO] Option (List TestCase)
+suite-named name = case name of
+  "accounts" -> Some account-cases
+  "repository" -> Some repository-cases
+  _ -> None
+
+main: [IO] Int
+main = case process-args of
+  Ok [name] -> do
+    found <- suite-named name
+    case found of
+      None -> 2
+      Some cases -> do
+        report <- run-suite cases
+        ioWrite (string-to-bytes (render-report report))
+        if report-ok report then 0 else 1
+  _ -> 2

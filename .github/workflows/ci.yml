@@ -50,9 +50,7 @@ jobs:
           mise run setup:integration
       - name: Build native executables
         id: build
-        run: |
-          mise run build
-          mise run verify-build
+        run: mise run build
       - name: Check Cinch and Python
         run: mise run check
       - name: Standard library and SQLite probes

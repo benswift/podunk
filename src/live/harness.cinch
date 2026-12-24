@@ -1,0 +1,185 @@
+-- What the live tests share: running programs, disposable folders and
+-- servers. A failed check throws its description, which ends the scenario.
+import category/functor ((<$>))
+import buffer (split-bytes, try-slice)
+import config (read-file)
+import data/bytes
+import data/bytes/build (bytes-concat)
+import data/list
+import data/machine
+import data/nat (saturating-sub)
+import data/option
+import data/path (path-from-string, path-to-string)
+import data/result
+import data/string
+import effect/file (fs-canonicalize)
+import effect/file-utils (rm-r, temp-dir)
+import effect/fs (fs-write)
+import effect/process
+import effect/test
+import effect/throw
+import numbers
+import relation/eq
+import text/scan (string-ends-with, string-strip)
+import text/show (nat-to-string)
+
+export Launch (..), Running (..)
+export scenario, expect, need
+export status-of, output-of, run, ends-with, status-with
+export with-folder, with-server, with-running, with-child, read-line, absolute, server-path
+export load-bytes, load-text, store, without-last, with-first-changed, with-last-changed
+
+-- | A program, its arguments, its folder and changes to its environment.
+data Launch = { program: String, args: List String, folder: Option String, env: List (String, String) }
+
+-- | A server that has printed its address.
+data Running = { address: String, server: Child }
+
+-- | Run a scenario now and report it as one case.
+scenario: String -> ([IO, Throw String] Unit) -> [IO] TestCase
+scenario name body = do
+  outcome <- try-result body
+  TestCase name (\_ -> case outcome of
+    Ok _ -> [assert "completed" True]
+    Err message -> [assert message False])
+
+expect: String -> Bool -> [Throw String] Unit
+expect name good = if good then () else throw name
+
+need: forall a. String -> Option a -> [Throw String] a
+need name found = case found of
+  Some value -> value
+  None -> throw name
+
+-- | Run a program to its end with this standard input.
+status-of: String -> List String -> String -> [IO, Throw String] (U64, Bytes)
+status-of program args input = status-with program args [] input
+
+status-with: String -> List String -> List (String, String) -> String -> [IO, Throw String] (U64, Bytes)
+status-with program args env input = do
+  finished <- process-run (command-with-env (path-from-string program) args env) input
+  case finished of
+    Ok result -> result
+    Err _ -> throw (string-concat "cannot run " program)
+
+output-of: String -> List String -> String -> [IO, Throw String] Bytes
+output-of program args input = do
+  result <- status-of program args input
+  let (code, output) = result
+  expect (string-concat program " succeeds") (code == 0)
+  output
+
+run: String -> List String -> [IO, Throw String] Unit
+run program args = do
+  _ <- output-of program args ""
+  ()
+
+-- | Run a program in a folder, where it must print nothing and end with this
+-- status.
+ends-with: U64 -> String -> String -> List String -> [IO, Throw String] Unit
+ends-with status folder program args =
+  with-child (Launch { program, args, folder = Some folder, env = [] }) (\child -> do
+    printed <- child-read child Stdout 4096
+    expect (string-concat program " prints nothing") (case printed of
+      Ok output -> bytes-len output == 0
+      Err _ -> False)
+    waited <- child-wait child
+    code <- need (string-concat program " ends") (result-to-option waited)
+    expect (string-concat-all [program, ": exit status ", number code, ", expected ", number status]) (code == status))
+
+-- | Run an action with a new folder, then delete the folder.
+with-folder: forall a. (String -> [IO, Throw String] a) -> [IO, Throw String] a
+with-folder action = do
+  made <- temp-dir
+  folder <- need "a temporary folder" (result-to-option made)
+  outcome <- try-result (action (path-to-string folder))
+  ignore (rm-r folder)
+  try-throw outcome
+
+-- | Run an action beside a program, then stop the program.
+with-child: forall a. Launch -> (Child -> [IO, Throw String] a) -> [IO, Throw String] a
+with-child launch action = do
+  let program = path-from-string launch.program
+  started <- process-spawn (path-from-string <$> launch.folder) (command-with-env program launch.args launch.env)
+  child <- need (string-concat "cannot start " launch.program) (result-to-option started)
+  outcome <- try-result (action child)
+  -- The reference servers stop at the end of their input.
+  ignore (child-close-stdin child)
+  ignore (if launch.program == "node" then Ok () else child-kill child 15)
+  ignore (child-wait child)
+  ignore (child-close child)
+  try-throw outcome
+
+-- | Run an action beside a server that prints its address when it is ready.
+with-running: forall a. Launch -> (Running -> [IO, Throw String] a) -> [IO, Throw String] a
+with-running launch action = with-child launch (\server -> do
+  address <- read-line server
+  expect (string-concat launch.program " prints an address") (address /= "")
+  action (Running { address, server }))
+
+with-server: forall a. Launch -> (String -> [IO, Throw String] a) -> [IO, Throw String] a
+with-server launch action = with-running launch (\running -> action running.address)
+
+-- | The first line that a program prints, or what it printed before it ended.
+read-line: Child -> [IO, Throw String] String
+read-line child = do
+  line <- read-to-newline child (bytes-new 0)
+  string-strip (from-option "" (string-from-bytes line))
+
+#[diverges]
+read-to-newline: Child -> Bytes -> [IO] Bytes
+read-to-newline child held = do
+  got <- child-read child Stdout 4096
+  case got of
+    Err _ -> held
+    Ok more ->
+      let all = bytes-concat [held, more] in
+      if bytes-len more == 0 || ends-line all then all else read-to-newline child all
+
+ends-line: Bytes -> Bool
+ends-line bytes = from-option False (do
+  text <-? string-from-bytes bytes
+  Some (string-ends-with "\n" text))
+
+number: U64 -> String
+number word = maybe "too large" nat-to-string (checked-u64-to-nat word)
+
+-- | A full path, for a program that runs in another folder.
+absolute: String -> [IO, Throw String] String
+absolute name = do
+  found <- fs-canonicalize (path-from-string name)
+  path <- need (string-concat "missing " name) (result-to-option found)
+  path-to-string path
+
+server-path: [IO, Throw String] String
+server-path = absolute ".work/server"
+
+load-bytes: String -> [IO, Throw String] Bytes
+load-bytes name = do
+  found <- read-file name
+  need (string-concat "cannot read " name) found
+
+-- | The text of a file without the white space around it.
+load-text: String -> [IO, Throw String] String
+load-text name = do
+  raw <- load-bytes name
+  text <- need (string-concat "not text: " name) (string-from-bytes raw)
+  string-strip text
+
+store: String -> Bytes -> [IO, Throw String] Unit
+store name content = do
+  written <- fs-write (path-from-string name) content
+  need (string-concat "cannot write " name) (result-to-option written)
+
+without-last: Bytes -> [Throw String] Bytes
+without-last content = need "a byte to remove" (try-slice content 0 (saturating-sub (bytes-len content) 1))
+
+with-first-changed: Bytes -> [Throw String] Bytes
+with-first-changed content = need "a byte to change" (do
+  (first, rest) <-? split-bytes 1 content
+  Some (bytes-concat [bytes-from-list [if from-big-endian first == 0 then 1 else 0], rest]))
+
+with-last-changed: Bytes -> [Throw String] Bytes
+with-last-changed content = need "a byte to change" (do
+  (rest, last) <-? split-bytes (saturating-sub (bytes-len content) 1) content
+  Some (bytes-concat [rest, bytes-from-list [if from-big-endian last == 0 then 1 else 0]]))

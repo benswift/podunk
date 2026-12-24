@@ -17,7 +17,7 @@ _.path = [".work/llvm/usr/lib/llvm-21/bin", ".work/cinch/seed/target/release"]
 run = "sh tools/setup.sh"
 
 [tasks.build]
-depends = ["offline-build", "server-build"]
+depends = ["offline-build", "live-build", "server-build"]
 
 [tasks.offline-build]
 run = "sh tools/build-native.sh offline"
@@ -25,7 +25,7 @@ sources = ["src/*.cinch", "src/offline/*.cinch", "native/*.c", "tools/build-nati
 outputs = [".work/offline"]
 
 [tasks.check]
-run = ["ruff check tools", "ruff format --check tools", "cinch check src/offline.cinch"]
+run = ["ruff check tools", "ruff format --check tools", "cinch check src/offline.cinch", "cinch check src/live.cinch"]
 
 [tasks.test]
 depends = ["offline-build"]
@@ -42,14 +42,15 @@ run = "node tools/reference/fixtures.mjs"
 run = "node tools/appview/dpop.mjs"
 
 [tasks.clean]
-run = "rm -rf src/build probes/build .work/*.o .work/offline .work/offline.ll* .work/server .work/server.ll* .work/pq .work/pq.ll* .work/verify .work/verify.ll*"
+run = "rm -rf src/build probes/build .work/*.o .work/offline .work/offline.ll* .work/server .work/server.ll* .work/pq .work/pq.ll* .work/live .work/live.ll*"
 
 [tasks.fmt]
 run = "ruff format tools"
 
 [tasks."test:integration"]
-depends = ["server-build", "verify-build"]
-run = ["LOG_ENABLED=false uv run --no-project python -B tools/integration.py", "uv run --no-project python -B tools/check_blobs.py", "uv run --no-project python -B tools/check_account.py"]
+depends = ["server-build", "live-build"]
+run = [".work/live repository", ".work/live accounts"]
+timeout = "5m"
 
 [tasks."test:smoke"]
 run = "echo 'UNSUPPORTED - isolated Bluesky browser client required' >&2; exit 2"
@@ -57,10 +58,10 @@ run = "echo 'UNSUPPORTED - isolated Bluesky browser client required' >&2; exit 2
 [tasks.probes]
 run = "sh tools/probes.sh"
 
-[tasks.verify-build]
-run = "sh tools/build-native.sh verify"
-sources = ["src/*.cinch", "native/*.c", "tools/build-native.sh", "tools/cinch-revision"]
-outputs = [".work/verify"]
+[tasks.live-build]
+run = "sh tools/build-native.sh live"
+sources = ["src/*.cinch", "src/live/*.cinch", "src/offline/inputs.cinch", "native/*.c", "tools/build-native.sh", "tools/cinch-revision"]
+outputs = [".work/live"]
 
 [tasks.server-build]
 depends = ["pq-build"]

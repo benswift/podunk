@@ -245,6 +245,8 @@ async function repositories() {
       results.push({
         did: owner, rev, root: root.toString(), data: repo.commit.data.toString(), algorithm, key: did, multibase,
         records: Object.fromEntries(writes.map((w) => [w.collection + '/' + w.rkey, w.record])),
+        cids: Object.fromEntries(await Promise.all(
+          writes.map(async (w) => [w.collection + '/' + w.rkey, (await cidForLex(w.record)).toString()]))),
         car: base64(car),
       })
     }

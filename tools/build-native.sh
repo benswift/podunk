@@ -11,15 +11,22 @@ clang -Wall -Wextra -Werror -I"$(pkg-config --variable=includedir icu-uc)" -c na
 target=$1
 set -- --native-object ".work/$target-ecdsa.o" --native-object ".work/$target-sign.o" --native-object "$(pkg-config --variable=libdir libcrypto)/libcrypto.$extension"
 set -- "$@" --native-object ".work/$target-graphemes.o" --native-object "$(pkg-config --variable=libdir icu-uc)/libicuuc.$extension"
-if [ "$target" = server ]; then
-    clang -Wall -Wextra -Werror -pthread -c native/accept.c -o .work/accept.o
-    set -- "$@" --native-object .work/accept.o
-    clang -Wall -Wextra -Werror -I"${SQLITE_INCLUDE:-.work/sqlite/usr/include}" -c native/storage.c -o .work/storage.o
+case "$target" in
+    server)
+        clang -Wall -Wextra -Werror -pthread -c native/accept.c -o .work/accept.o
+        set -- "$@" --native-object .work/accept.o
+        database=storage
+        ;;
+    live) database=testing ;;
+    *) database= ;;
+esac
+if [ "$database" ]; then
+    clang -Wall -Wextra -Werror -I"${SQLITE_INCLUDE:-.work/sqlite/usr/include}" -c "native/$database.c" -o ".work/$database.o"
     if pkg-config --exists sqlite3; then
         sqlite="$(pkg-config --variable=libdir sqlite3)/libsqlite3.$extension"
     else
         sqlite=$(clang -print-file-name=libsqlite3.so.0)
     fi
-    set -- "$@" --native-object .work/storage.o --native-object "${SQLITE_ARCHIVE:-$sqlite}"
+    set -- "$@" --native-object ".work/$database.o" --native-object "${SQLITE_ARCHIVE:-$sqlite}"
 fi
 cinch build "src/$target.cinch" "$@" -o ".work/$target"
