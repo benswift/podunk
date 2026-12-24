@@ -1,12 +1,12 @@
 -- The server's side of a WebSocket (RFC 6455) that carries repository events.
-import category/functor ((<$>))
 import check
 import clock (nanoseconds)
 import data/bytes as bytes
 import data/bytes/build as build
 import data/nat as nat
+import data/option as option
 import data/string as string
-import data/time/duration (from-millis)
+import data/time/duration (from-millis, from-seconds)
 import effect/net (Socket)
 import effect/net as net
 import effect/time (Deadline, deadline-after)
@@ -18,7 +18,8 @@ import text/http (WireRequest, req-body, req-header, req-method, req-proto, req-
 import text/scan (string-downcase-ascii, string-split-on, string-strip)
 import text/url as url
 
-export Start (..), parse-start, handshake, send-event, poll-control, finish
+export Start (..), parse-start, handshake
+export Channel, open, send-event, poll-control, finish
 
 -- | Where a subscriber wants to begin.
 data Start
@@ -79,41 +80,89 @@ data Control
   | Pong
   | Close
 
--- Sending and polling give None once the subscriber has gone.
+-- | An open WebSocket. It is linear, so whoever has one must pass it on or
+-- finish it. `send-event` and `poll-control` give it back while the subscriber
+-- is there. Otherwise they close the socket.
+data %1 Channel
+  | Channel Socket
 
-send: Socket -> Bytes -> [IO] Option Unit
-send sock bytes = do
-  written <-? to-option (net/write sock bytes)
-  ensure (wrapping-u64-to-i64 written == bytes/len-i64 bytes)
+-- | Accept an upgrade request with the response from `handshake`.
+open: Socket -> (response: Bytes) -> [IO] Option Channel
+open sock response = do
+  -- An idle poll holds up the whole server, so it has the shortest timeout.
+  limited <- net/set-read-timeout sock 1
+  case limited of
+    Err _ -> do
+      hang-up (Channel sock)
+      None
+    Ok _ -> send (Channel sock) response
 
-send-event: Socket -> Bytes -> [IO] Option Unit
-send-event sock payload = send sock (encode-frame frame/op-binary payload)
+hang-up: Channel %1 -> [IO] Unit
+hang-up (Channel sock) = ignore (net/close sock)
 
-close: Socket -> U16 -> [IO] Unit
-close sock code = ignore (send sock (encode-frame frame/op-close (big-endian 2 (u16-to-nat code))))
+-- | Send all of a message within five seconds.
+send: Channel %1 -> Bytes -> [IO] Option Channel
+send (Channel sock) bytes = do
+  deadline <- deadline-after (from-seconds 5)
+  written <- net/write-deadline sock bytes (nanoseconds deadline)
+  case written of
+    Ok _ -> Some (Channel sock)
+    Err _ -> do
+      hang-up (Channel sock)
+      None
+
+send-event: Channel %1 -> Bytes -> [IO] Option Channel
+send-event channel payload = send channel (encode-frame frame/op-binary payload)
+
+close: Channel %1 -> U16 -> [IO] Unit
+close channel code = do
+  told <- send channel (encode-frame frame/op-close (big-endian 2 (u16-to-nat code)))
+  case told of
+    Some open -> hang-up open
+    None -> ()
 
 -- | Close normally.
-finish: Socket -> [IO] Unit
-finish sock = close sock frame/close-normal
+finish: Channel %1 -> [IO] Unit
+finish channel = close channel frame/close-normal
 
--- | Answer a control frame if one is waiting. An idle poll uses the socket's
--- read timeout. Once a frame starts, the rest must arrive by one deadline, so
--- a trickled frame cannot hold the only thread.
-poll-control: Socket -> [IO] Option Unit
-poll-control sock = case net/read-timeout sock 2 of
-  Err net/TimedOut -> Some ()
-  Err _ -> None
-  Ok start -> do
+-- | What a look at the connection finds.
+data Heard
+  | Silence
+  | Frame Control (List U8)
+  | Malformed
+  | Gone
+
+-- | Answer a control frame if one is waiting.
+poll-control: Channel %1 -> [IO] Option Channel
+poll-control (Channel sock) = case hear sock of
+  Silence -> Some (Channel sock)
+  Frame Ping payload -> send (Channel sock) (encode-frame frame/op-pong (bytes/from-u8s payload))
+  Frame Pong _ -> Some (Channel sock)
+  Frame Close _ -> do
+    finish (Channel sock)
+    None
+  Malformed -> do
+    close (Channel sock) frame/close-protocol-error
+    None
+  Gone -> do
+    hang-up (Channel sock)
+    None
+
+-- | Read a control frame if one is waiting. Once it starts, the rest must
+-- arrive by one deadline, so a trickled frame cannot hold the only thread.
+hear: Socket -> [IO] Heard
+hear sock = case net/read-timeout sock 2 of
+  Err net/TimedOut -> Silence
+  Err _ -> Gone
+  Ok start -> option/from Gone (do
     _ <-? ensure (bytes/len start > 0)
     deadline <- deadline-after (from-millis 500)
     header <-? read-up-to sock deadline 2 start
     case control-header header of
-      None -> do
-        close sock frame/close-protocol-error
-        None
+      None -> Some Malformed
       Some (control, size) -> do
         whole <-? read-up-to sock deadline (size + 6) header
-        answer sock control (unmask whole 0)
+        Some (Frame control (unmask whole 0)))
 
 -- | Add to `start` until it has this many bytes.
 #[diverges]
@@ -140,11 +189,3 @@ unmask whole i =
   if i + 6 < bytes/len whole then
     bit-xor-u8 (bytes/get-u8 whole (i + 6)) (bytes/get-u8 whole (2 + nat/rem i 4)) : unmask whole (i + 1)
   else []
-
-answer: Socket -> Control -> List U8 -> [IO] Option Unit
-answer sock control payload = case control of
-  Ping -> send sock (encode-frame frame/op-pong (bytes/from-u8s payload))
-  Pong -> Some ()
-  Close -> do
-    finish sock
-    None

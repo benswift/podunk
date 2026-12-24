@@ -29,7 +29,9 @@ sealed = [
   ("session", ["LiveSession"]),
   ("signatures", ["PublicKey", "Signature"]),
   ("storage", ["Stored"]),
-  ("tree", ["TreeKey", "Tree"])]
+  ("subscribers", ["Subscriber"]),
+  ("tree", ["TreeKey", "Tree"]),
+  ("wire", ["Channel"])]
 
 -- | The items in a module's export list, such as `Did` or `Status (..)`.
 exports: String -> List String

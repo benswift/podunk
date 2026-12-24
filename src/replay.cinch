@@ -92,18 +92,18 @@ load-revision identity position = do
       head <-? open-head identity (unchecked packed)
       Some (Revision { stamp, repo = verified head })
 
--- | None means that the history could not be read or verified.
-next-event: Identity -> (last: Nat) -> [IO] Option (Next last)
-next-event identity last = do
-  high <-? latest
+-- | What follows `last` when `high` is the latest number. None means that the
+-- history could not be read or verified.
+next-event: Identity -> (high: Nat) -> (last: Nat) -> [IO] Option (Next last)
+next-event identity high last =
   if last > high then Some Future
-    else if last == high then Some CaughtUp
-    else do
-      first <-? earliest
-      if last + 1 < first then Some (Pruned (first - 1)) else do
-        frame <-? frame-after identity first last
-        seq <-? nat/checked-from-i64 frame.seq
-        if seq == last + 1 then Some (Event seq frame.bytes) else None
+  else if last == high then Some CaughtUp
+  else do
+    first <-? earliest
+    if last + 1 < first then Some (Pruned (first - 1)) else do
+      frame <-? frame-after identity first last
+      seq <-? nat/checked-from-i64 frame.seq
+      if seq == last + 1 then Some (Event seq frame.bytes) else None
 
 -- | The message that follows a sequence number. The first retained row has no
 -- predecessor in the history, so it becomes a sync event.

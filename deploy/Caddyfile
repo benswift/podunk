@@ -19,8 +19,8 @@ https://{$PDS_HOST}:{$PDS_TLS_PORT:443} {
 		method GET
 		path /.well-known/atproto-did /.well-known/did.json /xrpc/com.atproto.server.describeServer /xrpc/com.atproto.identity.resolveHandle /xrpc/com.atproto.identity.resolveDid /xrpc/com.atproto.repo.describeRepo /xrpc/com.atproto.repo.getRecord /xrpc/com.atproto.repo.listRecords /xrpc/com.atproto.sync.getLatestCommit /xrpc/com.atproto.sync.getRepoStatus /xrpc/com.atproto.sync.getRepo /xrpc/com.atproto.sync.getRecord /xrpc/com.atproto.sync.getBlocks /xrpc/com.atproto.sync.getBlob /xrpc/com.atproto.sync.listBlobs
 	}
-	# The PDS has one subscription slot. Set PDS_RELAY to your relay's
-	# addresses so that nobody else can hold it.
+	# A subscriber that stops reading can hold the PDS for five seconds. Set
+	# PDS_RELAY to your relay's addresses to keep others out.
 	@relay {
 		method GET
 		path /xrpc/com.atproto.sync.subscribeRepos

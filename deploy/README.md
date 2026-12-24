@@ -105,8 +105,9 @@ Download both files at the same revision. This checks integrity, not freshness.
 The latest signed snapshot must fit in 4 MiB. Images have a 2,000,000-byte
 limit. The server recognises PNG, JPEG and GIF headers. It retains unlinked
 image files. WebSocket replay can disclose deleted records from retained
-snapshots. Only one subscription is supported on the local port. The test account
-has no public DID registration or recovery service.
+snapshots. Up to eight subscribers can follow the events, and a ninth takes the
+place of the oldest. The test account has no public DID registration or recovery
+service.
 The database keeps up to 64 snapshots including deleted records (up to 256 MiB).
 The server handles one request at a time. Each write stores the whole
 repository again. On the development host a repository of 8,000 small records
@@ -133,8 +134,8 @@ the account.
 The included Caddyfile is a read-only test configuration. It defaults
 to loopback and needs PDS_HOST, PDS_CERT and PDS_KEY. Set PDS_RELAY to the
 space-separated CIDR ranges allowed to subscribe to events (default
-127.0.0.1/32). There is one subscription slot, so an open range lets
-anyone block your relay. The private operator endpoints and OAuth routes
+127.0.0.1/32). A subscriber that stops reading can hold the server for five
+seconds, so list only your relay. The private operator endpoints and OAuth routes
 stay on the native port. The native port only answers requests for
 127.0.0.1, localhost or the configured handle.
 

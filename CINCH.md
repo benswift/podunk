@@ -25,6 +25,9 @@ These points add to the guide or say how podunk applies it.
   function that acts on the check takes that value.
 - Name the parameters in a signature when a reader could swap two of the same
   type, as in `inverts: (before: Cid) -> (after: Cid) -> …`.
+- Give something that must be closed exactly once a linear type (`data %1`).
+  A function that uses it gives it back while it is still open. Keep the
+  constructor private, because matching on it takes the plain handle out.
 - Status codes from C become constructors in the module that declares the
   foreign import.
 - Map each subsystem's error type to a response or an exit code in one
@@ -50,6 +53,7 @@ These points add to the guide or say how podunk applies it.
 | a type parameter that exists only for the checker | `Table` in src/tickets.cinch |
 | JSON instances, derived and written by hand | `Grant` in src/grants.cinch, `Did` in src/identifiers.cinch |
 | a linear resource that every path releases | `Lease` in src/signer.cinch |
+| linear resources in a list | `attend` in src/subscribers.cinch |
 | a pure check inside a small effectful function | `record-ok` in src/lexicon.cinch |
 | early exit with one error type | `write-records` in src/writes.cinch |
 | results from C turned into constructors | `save` in src/storage.cinch |
@@ -81,8 +85,9 @@ These points add to the guide or say how podunk applies it.
   tuple it gives "typed holes are not supported in the bootstrap slice".
 - `<-?` binds a name, or a pattern that always matches. A pattern that can fail,
   such as `Some a <-? …`, gives "non-exhaustive patterns".
-- `x : xs` infers the element type before it checks a refinement. Use
-  `Cons x xs` for a list such as `List (InRange 0 255 Nat)`.
+- `x : xs` infers the element type before it checks a refinement, and rejects
+  a linear value. Use `Cons x xs` for a list such as `List (InRange 0 255 Nat)`
+  or `List Subscriber`.
 - A local module named `text` hides standard library modules such as
   `text/scan`, though `text/show` still resolves. The shared string helpers
   are in src/strings.cinch.
@@ -270,6 +275,8 @@ SQLITE_INCLUDE and SQLITE_ARCHIVE for a local unpacked development package.
   limit comes from `net/set-read-timeout`, and without it the read can wait for
   ever. The limit restarts for each read. Use `net/read-deadline` to bound a
   whole message.
+- `net/write` and `net/write-deadline` send the whole buffer or fail. A failure
+  does not say how much went out, so close the socket after one.
 - `text/http` removes Host from the header map while parsing. Use `req-host`.
   `req-header-values request "Host"` is always empty for a parsed request.
 - `net/http/web-socket/frame` supplies the handshake, opcodes and close codes
@@ -326,9 +333,10 @@ SQLITE_INCLUDE and SQLITE_ARCHIVE for a local unpacked development package.
 A `Bytes` buffer is passed by address, so it has to outlive the call.
 `hold` in src/buffer.cinch keeps it alive. The compiler must not inline it.
 
-native/accept.c calls the pinned runtime's `cinch_net_tcp_accept` on a
-pthread to wait for one socket while a subscriber is connected. Check that
-symbol and the positive handle convention when moving the pin.
+`net/accept` has no time limit. While a subscriber is connected,
+native/accept.c calls the pinned runtime's `cinch_net_tcp_accept` on a pthread,
+so that the server can stop waiting for it. Check that symbol and the positive
+handle convention when moving the pin.
 
 ## Concurrency
 

@@ -23,7 +23,7 @@ import numbers
 import text/scan (string-ends-with, string-strip)
 
 export Launch (..), Running (..)
-export scenario, expect, need, each, times
+export scenario, expect, need, each, gather, times
 export status-of, output-of, run, ends-with, status-with
 export with-folder, with-server, with-running, with-child, read-line, read-rest, absolute,
   server-path
@@ -58,6 +58,15 @@ each action listed = case listed of
   item : rest -> do
     action item
     each action rest
+
+-- | The results of an action on each item in order.
+gather: forall a b. (a -> [IO, Throw String] b) -> List a -> [IO, Throw String] List b
+gather action listed = case listed of
+  [] -> []
+  item : rest -> do
+    result <- action item
+    others <- gather action rest
+    result : others
 
 times: Nat -> (Unit -> [IO, Throw String] Unit) -> [IO, Throw String] Unit
 times count action = if count == 0 then () else do

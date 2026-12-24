@@ -19,6 +19,7 @@ import text/json as json
 import text/scan (string-split-on, string-starts-with, string-strip)
 
 export Timing (..), measure, print-measurements
+export filled, micros, median
 
 -- | Median times in microseconds, sizes in bytes and memory in KiB.
 data Timing = { read: Nat, write: Nat, peak: Nat, car: Nat, growth: Nat }

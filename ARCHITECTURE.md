@@ -23,7 +23,7 @@ subfolders, and `cinch check` reaches them only through their program.
 | Operations | event, head, replay, batch, listing, writes, migration, recovery |
 | HTTP | reply, origin, appview, queries |
 | OAuth | dpop, clients, forms, grants, possession, authorize, tokens, oauth |
-| Server | wire, stream, routes, handlers, server |
+| Server | wire, subscribers, stream, routes, handlers, server |
 | Operator tool | pq |
 | Tests | offline and live, with their cases in src/offline and src/live |
 
@@ -200,10 +200,17 @@ without the notice. The server
 checks both signatures of a stored archive before it sends anything from it.
 A failed check of an archive or a stored event ends the subscription.
 
-The server has one subscriber at a time, and a second one gets HTTP 503. It
-answers one waiting request between events, so a slow request can delay
-delivery. Without events it looks for a control frame for 50 ms, then asks
-SQLite again. The TLS server handles ordinary requests only.
+Up to eight subscribers can follow the events, on the same thread as ordinary
+requests. The loop in src/stream.cinch looks for a control frame from one
+subscriber for 1 ms, sends each subscriber the next event that it is missing,
+then answers one waiting request. When nobody is missing an event it waits up
+to 50 ms for a request and starts again.
+
+A ninth subscriber takes the place of the oldest, which can come back with its
+cursor and miss nothing. Turning the ninth away would let eight idle strangers
+keep a relay out. A subscriber has five seconds to take a message and is then
+closed. The server waits for it, so a slow request or a slow subscriber can
+delay the others. The TLS server handles ordinary requests only.
 
 ## AppView reads
 

@@ -1,0 +1,130 @@
+-- The subscribers that follow the events. They share the only thread with
+-- ordinary requests, so each step here must be short.
+import data/nat as nat
+
+import event (FutureCursor, OutdatedCursor, notice-frame)
+import identity (Identity)
+import replay
+import wire
+
+export Subscriber, admit, dismiss
+export Wait (..), attend
+
+-- | A connection and the number of the last event that it has.
+data %1 Subscriber
+  | Subscriber Channel Nat
+
+-- | The most subscribers at one time.
+max-subscribers: Nat
+max-subscribers = 8
+
+-- | Add a subscriber that has every event up to a number. The newest comes
+-- first. A full list loses its oldest subscriber: a relay that is closed comes
+-- back with its cursor and misses nothing.
+admit: Channel %1 -> (last: Nat) -> List Subscriber %1 -> [IO] List Subscriber
+admit channel last subscribers = keep max-subscribers (Cons (Subscriber channel last) subscribers)
+
+-- | Keep this many subscribers and dismiss the rest.
+keep: Nat -> List Subscriber %1 -> [IO] List Subscriber
+keep room subscribers = case subscribers of
+  [] -> []
+  first : rest ->
+    if room == 0 then do
+      dismiss (Cons first rest)
+      []
+    else do
+      others <- keep (room - 1) rest
+      Cons first others
+
+-- | Close every connection.
+dismiss: List Subscriber %1 -> [IO] Unit
+dismiss subscribers = case subscribers of
+  [] -> ()
+  Subscriber channel _ : rest -> do
+    finish channel
+    dismiss rest
+
+-- | How long the server may wait for a connection.
+data Wait
+  -- | Nobody follows the events.
+  | Forever
+  -- | Everyone has every event, but someone may send a control frame.
+  | Briefly
+  -- | Someone is missing an event.
+  | NotAtAll
+
+-- | Look for a control frame from the subscriber whose turn it is, then send
+-- each one the next event that it is missing. Gives back those that are still
+-- there, and how long the server may wait before it calls this again.
+attend: Identity -> (turn: Nat) -> List Subscriber %1 -> [IO] (Wait, List Subscriber)
+attend identity turn subscribers = case subscribers of
+  [] -> (Forever, [])
+  first : rest -> do
+    let others = size rest
+    present <- check (nat/rem turn (1 + others)) (Cons first rest)
+    found <- latest
+    case found of
+      None -> do
+        dismiss present
+        (Forever, [])
+      Some high -> do
+        served <- deliver identity high present
+        let wait = patience high served
+        (wait, served)
+
+deliver: Identity -> (high: Nat) -> List Subscriber %1 -> [IO] List Subscriber
+deliver identity high subscribers = case subscribers of
+  [] -> []
+  first : rest -> do
+    there <- advance identity high first
+    others <- deliver identity high rest
+    case there of
+      Some subscriber -> Cons subscriber others
+      None -> others
+
+-- | Send a subscriber the next event if it is missing one.
+advance: Identity -> (high: Nat) -> Subscriber %1 -> [IO] Option Subscriber
+advance identity high (Subscriber channel last) = case next-event identity high last of
+  None -> do
+    finish channel
+    None
+  Some CaughtUp -> Some (Subscriber channel last)
+  Some (Event seq payload) -> do
+    there <-? send-event channel payload
+    Some (Subscriber there seq)
+  Some (Pruned gone) -> do
+    there <-? send-event channel (notice-frame OutdatedCursor)
+    Some (Subscriber there gone)
+  Some Future -> do
+    there <-? send-event channel (notice-frame FutureCursor)
+    finish there
+    None
+
+-- | Answer a control frame from the subscriber in this position.
+check: (position: Nat) -> List Subscriber %1 -> [IO] List Subscriber
+check position subscribers = case subscribers of
+  [] -> []
+  Subscriber channel last : rest ->
+    if position == 0 then do
+      there <- poll-control channel
+      case there of
+        Some open -> Cons (Subscriber open last) rest
+        None -> rest
+    else do
+      others <- check (position - 1) rest
+      Cons (Subscriber channel last) others
+
+size: Ref (List Subscriber) -> Nat
+size subscribers = case subscribers of
+  [] -> 0
+  _ : rest -> 1 + size rest
+
+-- | The wait that suits these subscribers when this is the latest number.
+patience: (high: Nat) -> Ref (List Subscriber) -> Wait
+patience high subscribers = case subscribers of
+  [] -> Forever
+  Subscriber _ last : rest ->
+    if copyOut last /= high then NotAtAll
+    else case patience high rest of
+      NotAtAll -> NotAtAll
+      _ -> Briefly

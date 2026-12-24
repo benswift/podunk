@@ -11,6 +11,7 @@ import live/edge
 import live/harness
 import live/local
 import live/sockets
+import live/subscribers as subscribers
 import live/web
 import live/workload
 import numbers
@@ -62,13 +63,6 @@ fill: String -> String -> String -> Nat -> [IO, Throw String] Unit
 fill address token text count = if count == 0 then () else do
   _ <- post address "putRecord" token (note (nat-to-string count) text) 200
   fill address token text (count - 1)
-
--- | A masked ping with the payload "A", and its answer.
-ping: Bytes
-ping = bytes/from-list [137, 129, 0, 0, 0, 0, 65]
-
-pong: Bytes
-pong = bytes/from-list [138, 1, 65]
 
 answered: forall (r: Region). tls/Conn r -> [IO, Throw String] tls/Conn r
 answered conn = do
@@ -129,7 +123,7 @@ trickled-frame = behind-edge "127.0.0.1/32" (\_ _ edge -> do
     prompt "trickled frames" edge
     last <- read-line child
     expect "the server drops a trickled frame" (last == "dropped"))
-  -- The slot is free again.
+  -- The server still takes subscribers.
   subscribes edge 101)
 
 subscribes: Edge -> Nat -> [IO, Throw String] Unit
@@ -204,4 +198,5 @@ cases = do
   d <- scenario "foreign hosts, origins and form posts" foreign-origins
   e <- scenario "a silent TLS connection" silent-tls
   f <- scenario "4,000 records" many-records
-  [a, b, c, d, e, f]
+  crowded <- subscribers/cases
+  append [a, b, c, d, e, f] crowded

@@ -89,7 +89,7 @@ Stages 10 to 12 have a [detailed plan](docs/plan.md).
 - [x] 10.1. Move to current upstream Cinch and build against it every day.
 - [x] 10.2. Give values types that stop the mistakes found by making them on purpose.
 - [x] 10.3. Keep event numbers increasing across an import, and announce identity changes.
-- [ ] 10.4. Serve eight subscribers without slowing other requests.
+- [x] 10.4. Serve eight subscribers without slowing other requests.
 - [ ] 10.5. Serve under a configured public hostname, for did:web and did:plc accounts.
 - [ ] 10.6. Create a did:plc in Cinch with a rotation key held off the server.
 - [ ] 10.7. Write an unofficial Cinch news bot in Cinch.

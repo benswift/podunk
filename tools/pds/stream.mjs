@@ -46,7 +46,7 @@ async function connect(cursor) {
       return { raw, header, body }
     },
     async close() {
-      const done = once(socket, 'close')
+      const done = once(socket, 'close', { signal: controller.signal })
       socket.close()
       assert.equal((await done)[0], 1000)
       await queue.return()
@@ -244,8 +244,8 @@ if (phase === 'resume') {
   assert.deepEqual(replay.raw, readFileSync(checkpoint))
   assert.equal(replay.body.commit.toString(), root.toString())
 }
-await rejectUpgrade(endpoint, 503)
-const pong = once(live.socket, 'pong')
+const second = await connect()
+const pong = once(live.socket, 'pong', { signal: controller.signal })
 live.socket.ping('check')
 assert.equal((await pong)[0].toString(), 'check')
 const made = await write(phase)
@@ -258,7 +258,9 @@ assert.equal(body.prevData.toString(), repo.commit.data.toString())
 assert.equal(body.ops[0].action, phase === 'first' ? 'create' : 'update')
 assert.equal(body.ops[0].cid.toString(), made.cid)
 assert.equal((await verifyDiffCar(repo, body.blocks, did, key)).commit.cid.toString(), made.commit.cid)
+assert.deepEqual((await second.read()).raw, raw)
 if (phase === 'first') writeFileSync(checkpoint, raw)
+await second.close()
 await live.close()
 if (phase === 'resume') {
   const genesis = await connect(0)

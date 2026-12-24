@@ -342,7 +342,8 @@ holds no PLC rotation key.
 
 `mise run test:load` needs `mise run setup:integration`. It holds
 connections open through Caddy and directly, checks foreign Host and
-Origin headers, and reads and writes a repository of 4,000 records.
+Origin headers, and reads and writes a repository of 4,000 records. It also
+follows the events with nine subscribers, and with one that stops reading.
 `mise run measure` prints latency, peak memory and database growth for
 several repository sizes. [Results](security.md#resource-use).
 
@@ -358,8 +359,8 @@ The sample deploy/Caddyfile requires PDS_HOST, PDS_CERT and PDS_KEY.
 It defaults to loopback and port 443, with the native server on port 2583.
 PDS_BIND, PDS_TLS_PORT and PDS_PORT override those defaults. It uses
 a supplied certificate and disables automatic issuance. Only the listed
-GET routes pass through. PDS_RELAY lists the addresses allowed to use the
-single subscription slot and defaults to 127.0.0.1/32. Caddy buffers
+GET routes pass through. PDS_RELAY lists the addresses allowed to follow
+the events and defaults to 127.0.0.1/32. Caddy buffers
 requests and responses so that a slow client does not occupy the PDS.
 There is no per-client rate limiter. Keep this test deployment isolated.
 

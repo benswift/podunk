@@ -1,4 +1,4 @@
--- The accept loop, which serves one event subscriber between requests.
+-- The accept loop, which serves requests and event subscribers on one thread.
 import check
 import clock (nanoseconds)
 import data/bytes as bytes
@@ -9,11 +9,11 @@ import effect/http/server as server
 import effect/net (Listener, Socket, listener-handle)
 import effect/net as net
 import effect/time (Deadline, deadline-after)
-import event
 import head (Head)
 import identity (Identity)
 import origin (browser-request, trusted-host)
-import replay
+import replay (earliest, latest)
+import subscribers
 import text/http (WireRequest, WireResponse, req-path)
 import text/http as http
 import wire
@@ -47,23 +47,18 @@ data Accepted
   | Idle
   | AcceptFailed
 
-data Wait
-  | Block
-  | Poll
-
 accept: Listener -> Wait -> [IO] Accepted
 accept listener wait = do
-  sid <- accept-raw (listener-handle listener) (case wait of Block -> 1; Poll -> 0)
+  let millis = case wait of
+        Forever -> -1
+        Briefly -> 50
+        NotAtAll -> 0
+  sid <- accept-raw (listener-handle listener) millis
   if sid > 0 then Client (Socket sid) else if sid == 0 then Idle else AcceptFailed
 
--- | Whether this connection may become the one subscriber.
-data Slot
-  | Free
-  | Taken
-
--- | A connection that stays open. Requests come back as None, whether they
--- were answered, rejected or broken.
-data Subscription = { handshake: Bytes, start: Start }
+-- | A request to follow the events: the response that accepts it, and the
+-- number of the last event to leave out.
+data Subscription = { response: Bytes, last: Nat }
 
 refuse: forall a. Socket -> String -> [IO] Option a
 refuse sock status = do
@@ -71,21 +66,33 @@ refuse sock status = do
     "HTTP/1.1 ", status, "\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"])))
   None
 
-subscribe: Socket -> Slot -> WireRequest -> [IO] Option Subscription
-subscribe sock slot request = do
+subscribe: Socket -> WireRequest -> [IO] Option Subscription
+subscribe sock request = do
   trusted <- trusted-host request
   let allowed = trusted && not (browser-request request)
-  case (allowed, handshake request, parse-start request, slot) of
-    (False, _, _, _) -> refuse sock "403 Forbidden"
-    (True, Some handshake, Some start, Free) -> Some (Subscription { handshake, start })
-    (True, Some _, Some _, Taken) -> refuse sock "503 Service Unavailable"
+  case (allowed, handshake request, parse-start request) of
+    (False, _, _) -> refuse sock "403 Forbidden"
+    (True, Some response, Some start) -> do
+      found <- before start
+      case found of
+        Some last -> Some (Subscription { response, last })
+        None -> refuse sock "500 Internal Server Error"
     _ -> refuse sock "400 Bad Request"
 
--- | Answer an ordinary request, or accept a subscription.
-dispatch: Service -> Socket -> Slot -> Option Head -> Incoming -> [IO] (Option Subscription, Option Head)
-dispatch service sock slot held incoming =
+-- | The number of the last event before a starting point.
+before: Start -> [IO] Option Nat
+before start = case start of
+  Live -> latest
+  Oldest -> do
+    first <-? earliest
+    Some (saturating-sub first 1)
+  After seq -> Some seq
+
+-- | Answer an ordinary request, or find that it is a subscription.
+dispatch: Service -> Socket -> Option Head -> Incoming -> [IO] (Option Subscription, Option Head)
+dispatch service sock held incoming =
   if req-path incoming.request == "/xrpc/com.atproto.sync.subscribeRepos" then do
-      subscription <- subscribe sock slot incoming.request
+      subscription <- subscribe sock incoming.request
       (subscription, held)
   else do
     (response, next) <- service.respond held incoming.request
@@ -123,86 +130,37 @@ incoming sock = do
   receive sock deadline (bytes/new 0)
 
 -- | Handle one request.
-request-once: Service -> Socket -> Slot -> Option Head -> [IO] (Option Subscription, Option Head)
-request-once service sock slot held = do
+request-once: Service -> Socket -> Option Head -> [IO] (Option Subscription, Option Head)
+request-once service sock held = do
   found <- incoming sock
   case found of
     None -> (None, held)
-    Some request -> dispatch service sock slot held request
+    Some request -> dispatch service sock held request
 
--- | Answer a waiting connection between events. None if accepting failed.
-serve-pending: Service -> Option Head -> [IO] Option (Option Head)
-serve-pending service held = case accept service.listener Poll of
-  AcceptFailed -> None
-  Idle -> Some held
-  Client sock -> do
-    (_, next) <- request-once service sock Taken held
-    _ <- ignore (net/close sock)
-    Some next
-
--- | Send what follows `last`, or look for a control frame if nothing does.
--- Gives the last number the subscriber now has, or None once it has gone.
-advance: Identity -> Socket -> (last: Nat) -> [IO] Option { sent: Nat | last <= sent }
-advance identity sock last = do
-  next <-? next-event identity last
-  case next of
-    CaughtUp -> do
-      _ <-? poll-control sock
-      Some last
-    Event position payload -> do
-      _ <-? send-event sock payload
-      Some position
-    Pruned gone -> do
-      _ <-? send-event sock (notice-frame OutdatedCursor)
-      Some gone
-    Future -> do
-      _ <-? send-event sock (notice-frame FutureCursor)
-      finish sock
-      None
-
--- | Send every event after `last` and answer other requests in between,
--- until the subscriber has gone. Gives back the last head that verified.
-#[diverges]
-follow: Service -> Socket -> Option Head -> Nat -> [IO] Option Head
-follow service sock held last = case serve-pending service held of
+-- | Turn the connection into a subscriber, or close it.
+settle: Socket -> Option Subscription -> List Subscriber %1 -> [IO] List Subscriber
+settle sock wanted subscribers = case wanted of
   None -> do
-    finish sock
-    held
-  Some next -> case advance service.identity sock last of
-    Some sent -> follow service sock next sent
-    None -> next
-
--- | Accept a subscription and follow it.
-run-subscription: Service -> Socket -> Option Head -> Subscription -> [IO] Option Head
-run-subscription service sock held subscription = do
-  ready <- open-stream sock subscription
-  case ready of
-    Some last -> follow service sock held last
-    None -> held
-
--- | Finish the handshake. Gives the number of the last event to skip.
-open-stream: Socket -> Subscription -> [IO] Option Nat
-open-stream sock subscription = do
-  low <-? earliest
-  high <-? latest
-  _ <-? to-option (net/write sock subscription.handshake)
-  _ <-? to-option (net/set-read-timeout sock 50)
-  Some (case subscription.start of
-    Live -> high
-    Oldest -> saturating-sub low 1
-    After seq -> seq)
-
--- | Serve requests and at most one event subscriber on a single thread,
--- until the listener fails.
-#[diverges]
-serve-local: Service -> Option Head -> [IO] Unit
-serve-local service held = case accept service.listener Block of
-  Client sock -> do
-    (opened, next) <- request-once service sock Free held
-    last <- case opened of
-      Some subscription -> run-subscription service sock next subscription
-      None -> next
     _ <- ignore (net/close sock)
-    serve-local service last
-  Idle -> ()
-  AcceptFailed -> ()
+    subscribers
+  Some subscription -> do
+    opened <- open sock subscription.response
+    case opened of
+      Some channel -> admit channel subscription.last subscribers
+      None -> subscribers
+
+-- | Serve requests and subscribers until the listener fails.
+serve-local: Service -> Option Head -> [IO] Unit
+serve-local service held = serve service held 0 []
+
+#[diverges]
+serve: Service -> Option Head -> (turn: Nat) -> List Subscriber %1 -> [IO] Unit
+serve service held turn subscribers = do
+  (wait, present) <- attend service.identity turn subscribers
+  case accept service.listener wait of
+    AcceptFailed -> dismiss present
+    Idle -> serve service held (turn + 1) present
+    Client sock -> do
+      (wanted, next) <- request-once service sock held
+      after <- settle sock wanted present
+      serve service next (turn + 1) after

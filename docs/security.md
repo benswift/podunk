@@ -48,7 +48,9 @@ The server handles one request at a time.
   Caddy sets no connection limit.
 - A WebSocket control frame must arrive within half a second of its first
   byte. Otherwise the server drops the subscriber.
-- There is one subscription slot. Caddy only forwards subscriptions from
+- Eight subscribers can follow the events, and a ninth takes the place of the
+  oldest. One that stops reading can hold the server for five seconds before
+  it is closed, and it can come back. Caddy only forwards subscriptions from
   the addresses in PDS_RELAY.
 - Local processes bypass Caddy. Each idle connection can hold the server
   for five seconds, in both plain and hybrid TLS modes.
@@ -76,6 +78,11 @@ The last row uses 59,000-byte records near the 4 MiB snapshot limit.
 A write that would pass the limit fails and leaves the head unchanged.
 The database keeps 64 snapshots, up to 256 MiB. The blob directory has no
 quota and keeps images after their records are deleted.
+
+Subscribers slow the other requests a little. In a repository of one record a
+read took 1 ms without them, and 2.5 ms beside either one or eight. A write
+followed by its event took 5 ms without subscribers, 8 ms with one and 18 ms
+with eight.
 
 ## Service isolation
 

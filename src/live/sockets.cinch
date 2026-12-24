@@ -1,8 +1,12 @@
 -- Connections that no HTTP client would make, and how long they take.
+import buffer (split-bytes)
+import cbor
+import check (ensure)
 import crypto/tls as crypto-tls
 import crypto/x509 (cert-pool-append-pem, cert-pool-new)
 import data/bytes as bytes
 import data/bytes/build as build
+import data/nat as nat
 import data/string as string
 import effect/clock (monotonic-ns)
 import effect/net (Socket)
@@ -10,11 +14,13 @@ import effect/net as net
 import effect/throw (Throw, throw, try-throw)
 import effect/tls as effect-tls
 import live/harness
+import model
 import numbers
 import text/scan (string-contains, string-split-on)
 
-export since, with-socket, write-socket, read-within, reply-status
+export since, with-socket, write-socket, read-within, reply-status, drained
 export trusting, dial-tls, write-tls, tls-status, upgrade-request, get-request
+export with-subscriber, Frame (..), read-frame, event-number, ping, pong, answers-ping
 
 -- | The milliseconds since a reading of the monotonic clock.
 since: U64 -> [IO] U64
@@ -62,9 +68,94 @@ get-request path host extra = string/concat-all ["GET ", path, " HTTP/1.1\r\nHos
 
 -- | Open an event subscription, with any extra header lines.
 upgrade-request: String -> String -> String
-upgrade-request host extra = get-request "/xrpc/com.atproto.sync.subscribeRepos" host (string/concat-all [
+upgrade-request host extra = upgrade-from "" host extra
+
+-- | The query names the cursor.
+upgrade-from: (query: String) -> (host: String) -> (extra: String) -> String
+upgrade-from query host extra = get-request (string/concat "/xrpc/com.atproto.sync.subscribeRepos" query) host (string/concat-all [
   "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n",
   "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n", extra])
+
+-- | The answer to the key in `upgrade-request`, which is the example in RFC 6455.
+upgraded: Bytes
+upgraded = string/to-bytes (string/concat-all [
+  "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n",
+  "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n"])
+
+-- | Run an action with a subscriber. The query names its cursor, if it has one.
+with-subscriber: forall a. U64 -> (query: String) -> (Socket -> [IO, Throw String] a) -> [IO, Throw String] a
+with-subscriber port query action = with-socket port (\sock -> do
+  write-socket sock (upgrade-from query "127.0.0.1" "")
+  ignore (net/set-read-timeout sock 10000)
+  answer <- read-exactly sock (bytes/len upgraded)
+  expect "the subscription opens" (answer == upgraded)
+  action sock)
+
+#[diverges]
+read-exactly: Socket -> Nat -> [IO, Throw String] Bytes
+read-exactly sock count = if count == 0 then bytes/new 0 else do
+  got <- read-some sock count
+  expect "the connection stays open" (bytes/len got > 0)
+  rest <- read-exactly sock (saturating-sub count (bytes/len got))
+  build/concat [got, rest]
+
+-- | Up to this many bytes, or none at the end of the connection.
+read-some: Socket -> Nat -> [IO, Throw String] Bytes
+read-some sock count = do
+  size <- need "a size" (nat/checked-to-i64 count)
+  got <- net/read sock (wrapping-i64-to-u64 size)
+  need "the server sends or closes in time" (to-option got)
+
+-- | Read to the end of the connection. Gives the number of bytes.
+#[diverges]
+drained: Socket -> [IO, Throw String] Nat
+drained sock = do
+  got <- read-some sock 65536
+  if bytes/len got == 0 then 0 else do
+    rest <- drained sock
+    bytes/len got + rest
+
+-- | A frame from the server: its first byte and its payload.
+data Frame = { kind: Nat, payload: Bytes }
+
+read-frame: Socket -> [IO, Throw String] Frame
+read-frame sock = do
+  kind <- read-number sock 1
+  short <- read-number sock 1
+  size <- if short == 126 then read-number sock 2 else if short == 127 then read-number sock 8 else short
+  payload <- read-exactly sock size
+  Frame { kind, payload }
+
+read-number: Socket -> Nat -> [IO, Throw String] Nat
+read-number sock width = do
+  raw <- read-exactly sock width
+  from-big-endian raw
+
+-- | A masked ping with the payload "A", and its answer.
+ping: Bytes
+ping = bytes/from-list [137, 129, 0, 0, 0, 0, 65]
+
+pong: Bytes
+pong = bytes/from-list [138, 1, 65]
+
+answers-ping: Socket -> [IO, Throw String] Unit
+answers-ping sock = do
+  sent <- net/write sock ping
+  _ <- need "the server takes a ping" (to-option sent)
+  answer <- read-exactly sock (bytes/len pong)
+  expect "the server answers a ping" (answer == pong)
+
+-- | The number of an event, if it is of this kind.
+event-number: String -> Bytes -> Option Nat
+event-number kind payload = do
+  let header = cbor/encode (Fields [("op", Integer 1), ("t", Text kind)])
+  (start, rest) <-? split-bytes (bytes/len header) payload
+  _ <-? ensure (start == header)
+  body <-? cbor/decode rest
+  seq <-? member "seq" body
+  case seq of
+    Integer n -> nat/checked-from-i64 n
+    _ -> None
 
 -- | A TLS client for repository.test that trusts one certificate.
 trusting: String -> [IO, Throw String] crypto-tls/Config
