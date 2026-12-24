@@ -98,3 +98,4 @@
 - [x] 0.1.0-alpha.4. Test operator-controlled account transitions, proof-bound loopback OAuth and read-only HTTPS federation in isolation.
 - [x] 0.1.0-alpha.5. Exercise browser consent and verify scoped writes through the extracted package with a disposable HTTPS client.
 - [x] 0.1.0. Verify migration, recovery, deployment and security review for isolated Linux use. Pin both upstream conformance discrepancies and document [remaining limitations](docs/security.md#before-a-public-deployment).
+- [x] 0.2.0. Match the official PDS in the details clients rely on, grant record permissions to OAuth clients, reuse the verified head and edit the tree in place.
