@@ -38,7 +38,7 @@ startup mode did = do
   let identity = Identity { did, key }
   _ <-? case mode of
     Serve -> create-first did
-    Upgrade -> upgrade identity
+    Upgrade -> attest-stored identity
   first <-? current identity None
   Some (identity, first)
 
@@ -55,8 +55,8 @@ create-first did = do
     SaveFailed -> None
 
 -- | An archive from before attestations is stored on its own.
-upgrade: Identity -> [IO] Option Unit
-upgrade identity = do
+attest-stored: Identity -> [IO] Option Unit
+attest-stored identity = do
   stored <-? load-stored
   _ <-? verify-repo identity stored
   result <- replace-head stored stored None

@@ -73,7 +73,7 @@ subscribe: Socket -> Slot -> WireRequest -> [IO] Option Subscription
 subscribe sock slot request = do
   trusted <- trusted-host request
   let allowed = trusted && not (browser-request request)
-  case (allowed, upgrade request, parse-start request, slot) of
+  case (allowed, handshake request, parse-start request, slot) of
     (False, _, _, _) -> refuse sock "403 Forbidden"
     (True, Some handshake, Some start, Free) -> Some (Subscription { handshake, start })
     (True, Some _, Some _, Taken) -> refuse sock "503 Service Unavailable"

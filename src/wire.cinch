@@ -16,7 +16,7 @@ import text/http (WireRequest, req-body, req-header, req-method, req-proto, req-
 import text/scan (string-downcase-ascii, string-split-on, string-strip)
 import text/url as url
 
-export Start (..), parse-start, upgrade, send-event, poll-control, finish
+export Start (..), parse-start, handshake, send-event, poll-control, finish
 
 -- | Where a subscriber wants to begin.
 data Start
@@ -37,8 +37,8 @@ upgrade-token: String -> Bool
 upgrade-token token = string-downcase-ascii (string-strip token) == "upgrade"
 
 -- | The response to a valid WebSocket upgrade request.
-upgrade: WireRequest -> Option Bytes
-upgrade request = do
+handshake: WireRequest -> Option Bytes
+handshake request = do
   _ <-? ensure (req-method request == "GET" && req-proto request == "HTTP/1.1" && bytes/len (req-body request) == 0)
   _ <-? ensure (single-header request "Sec-WebSocket-Version" == Some "13")
   protocol <-? req-header request "Upgrade"
