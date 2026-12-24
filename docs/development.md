@@ -334,7 +334,7 @@ There is no per-client rate limiter. Keep this test deployment isolated.
 ## Loopback OAuth
 
 Run `mise run setup:integration` and `mise run setup:appview`, then
-`mise run test:dpop` and `mise run test:oauth`. The official
+`mise run test:oauth`. The official
 OAuthServerAgent exercises discovery, PAR and unknown-token revocation
 against both servers. On Cinch it also exchanges a code, refreshes the
 session and signs out. The test pins the disposable did:web service to
