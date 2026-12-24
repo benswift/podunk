@@ -30,7 +30,7 @@
 - [x] 4. Pin the @atproto/repo 0.13.0 discrepancy after emptying a tree to its exact edits.
 - [x] 5. Persist one signed snapshot and test rollback, stale writes and restart.
 - [x] 5. Retain the last 64 signed snapshots in sequence and roll back failed history inserts.
-- [ ] 5. Add migrations, block storage, blob lifecycle and durable events.
+- [ ] 5. Add migrations, block storage and a blob lifecycle.
 - [x] 6. Exercise describeServer and XRPC errors over loopback against Cinch and the official PDS.
 - [x] 6. Serve getRecord, getLatestCommit and complete getRepo from a verified local snapshot.
 - [x] 6. Create, replace and delete records with a local write token. Verify signed exports with TypeScript.
@@ -61,7 +61,7 @@
 - [x] 8. Return 400 for records past the decoder's length and nesting limits. Verify records at each limit with TypeScript.
 - [x] 8. Return 400 when a write puts more than 1,024 keys in one tree node.
 - [x] 8. Verify each commit from its own partial tree in Cinch before storing it.
-- [ ] 8. Store sequenced events as they are published.
+- [x] 8. Store each commit event with its head and check it again before replay.
 - [x] 8. Check two writes through a strict Indigo relay and downstream subscriber on both servers.
 - [x] 8. Verify read-only DID discovery and a WSS relay subscription through Caddy using an isolated test certificate.
 - [x] 8. Index posts, follows, likes and deletions from two local accounts in the official AppView.

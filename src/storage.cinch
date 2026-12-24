@@ -22,22 +22,24 @@ data SaveResult
   | Stale
   | SaveFailed
 
-foreign import ccall "pds_store" store-raw: I64 -> I64 -> I64 -> I64 -> [IO] I64
+foreign import ccall "pds_store" store-raw: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
 foreign import ccall "pds_read" read-raw: I64 -> I64 -> [IO] I64
 foreign import ccall "pds_clear_grants" clear-grants-raw: I64 -> I64 -> [IO] I64
 
 -- | Attest an archive and store it in place of the given bytes, or as the
--- first head if there are none.
-save: Option Bytes -> Bytes -> [IO] SaveResult
-save previous archive = case attest archive of
+-- first head if there are none. The event goes with it.
+save: Option Bytes -> Bytes -> Option Bytes -> [IO] SaveResult
+save previous archive event = case attest archive of
   None -> SaveFailed
   Some sig -> do
     -- An empty buffer tells the C code that there should be no head.
     let expected = from-option (bytes-new 0) previous
+    let body = from-option (bytes-new 0) event
     let next = bytes-concat [sig, archive]
-    status <- hold expected (hold next (store-raw
+    status <- hold expected (hold next (hold body (store-raw
       (bytes-data expected) (bytes-len-i64 expected)
-      (bytes-data next) (bytes-len-i64 next)))
+      (bytes-data next) (bytes-len-i64 next)
+      (bytes-data body) (bytes-len-i64 body))))
     case status of
       1 -> Saved (Snapshot { packed = next, archive, attestation = sig })
       0 -> Stale
@@ -45,11 +47,12 @@ save previous archive = case attest archive of
 
 -- | Store the first head. `Stale` means the account already has one.
 create-head: Bytes -> [IO] SaveResult
-create-head archive = save None archive
+create-head archive = save None archive None
 
--- | Replace a head if its stored bytes are still those the caller verified.
-replace-head: Bytes -> Bytes -> [IO] SaveResult
-replace-head previous archive = save (Some previous) archive
+-- | Replace a head if its stored bytes are still those the caller verified,
+-- and keep the commit event if there is one.
+replace-head: Bytes -> Bytes -> Option Bytes -> [IO] SaveResult
+replace-head previous archive event = save (Some previous) archive event
 
 -- | The stored bytes, before any check.
 load-stored: [IO] Option Bytes

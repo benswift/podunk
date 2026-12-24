@@ -373,7 +373,8 @@ first-writes account token address = do
   commit-of updated replaced
   let captures = [start, created, replaced]
   each (rolled-back address account token captures) [
-    "AFTER UPDATE ON head_v1", "BEFORE INSERT ON history_v1", "BEFORE INSERT ON history_time_v1"]
+    "AFTER UPDATE ON head_v1", "BEFORE INSERT ON history_v1", "BEFORE INSERT ON history_time_v1",
+    "BEFORE INSERT ON commit_event_v1"]
   is-latest address replaced.head
   (captures, after)
 
@@ -579,6 +580,8 @@ pruned address account token = with-database account (\db -> do
   expect "the last 64 snapshots remain" (kept-rows == "1")
   stamps <- sql db (string-concat-all ["SELECT ", range, " FROM history_time_v1"])
   expect "the last 64 times remain" (stamps == "1")
+  events <- sql db (string-concat-all ["SELECT ", range, " FROM commit_event_v1"])
+  expect "each write stores its event" (events == "1")
   oldest <- sql db "SELECT min(seq) FROM history_v1"
   node ["tools/pds/stream.mjs", address, account, "expired", oldest])
 

@@ -24,7 +24,7 @@ import signatures
 import syntax
 import tree
 
-export VerifiedRepo, Record (..), verify-repo
+export VerifiedRepo, Record (..), verify-repo, signed-commit
 export owner, rev, head-cid, data-root, archive, records, contents, index
 export has-record, lookup-record, blocks, record-uri, record-proof
 export Draft, draft, draft-commit, draft-changes, draft-records, accept

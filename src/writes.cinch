@@ -13,7 +13,7 @@ import data/json
 import data/list
 import data/option
 import data/result
-import event (slice-of, proves)
+import event (slice-of, proves, stored-event)
 import head
 import identity
 import json (array, object, parse)
@@ -107,7 +107,7 @@ persist identity head rev draft = do
   next <-? option-to-result WriteUnavailable (next-repo identity head.repo rev draft)
   slice <-? option-to-result InvalidWrite (slice-of next (draft-changes draft))
   _ <-? expect (proves head.repo next slice) WriteUnavailable
-  result <- replace-head head.snapshot.packed (repo/archive next)
+  result <- replace-head head.snapshot.packed (repo/archive next) (Some (stored-event head.repo next slice))
   case result of
     Saved snapshot -> Ok (Head { repo = next, snapshot })
     Stale -> Err SwapConflict

@@ -173,16 +173,20 @@ file.
 src/diff.cinch compares two verified repositories. A commit event carries
 the new commit, the tree nodes that cover each changed path and each new
 record block once. It holds at most 200 changes and a CAR of 2,000,000 bytes,
-and a write past either limit is an invalid request. Replay sends a sync event
-where it cannot build a commit event, such as for the earliest revision it has.
+and a write past either limit is an invalid request. The write stores its
+event with the new head. Before replay sends a stored event, it checks the
+account's signature on the commit and undoes the operations on the event's own
+blocks. A row without a stored event comes from an older version of the
+server, and replay builds the event from two snapshots. It sends a sync event
+for the earliest revision it has and for a reactivated account.
 
 SQLite numbers each head, stamps it with a UTC time and keeps the last 64. A
 subscriber without a cursor receives later revisions. With a cursor it
 resumes at the next number. A cursor from the future gets a FutureCursor
 error and a close. A cursor older than the history gets an OutdatedCursor
 notice, then a sync event with the earliest commit that remains. The server
-checks both signatures of a stored archive before it sends anything from it,
-and a failure ends the subscription. It sends no identity events.
+checks both signatures of a stored archive before it sends anything from it.
+A failed check of an archive or a stored event ends the subscription. It sends no identity events.
 
 The server has one subscriber at a time, and a second one gets HTTP 503. It
 answers one waiting request between events, so a slow request can delay

@@ -4,6 +4,7 @@ import assemble
 import car
 import category/functor ((<$>))
 import category/traversable
+import cbor (encode, decode)
 import check
 import content
 import data/bytes
@@ -15,7 +16,9 @@ import data/option
 import data/result
 import data/string
 import effect/test
+import diff (operations)
 import event
+import formats (parse-datetime)
 import identity
 import json (field, items, object, text-field)
 import model
@@ -197,6 +200,53 @@ limit-case = do
     assert "at the limit" (largest == Some (2000000, Some 2000000)),
     assert "one byte more" (beyond == Some (2000001, None))])
 
+-- | A body with one member replaced, or without it.
+altered: String -> Option Value -> Bytes -> Bytes
+altered name wanted raw = case decode raw of
+  Some (Fields body) ->
+    let others = filter (\(other, _) -> other /= name) body
+    in encode (Fields (maybe others (\value -> (name, value) : others) wanted))
+  _ -> raw
+
+-- | A stored commit event gives the same frame as the two repositories, and
+-- one that does not prove itself gives none.
+stored-events: [IO] Option (List Check)
+stored-events = do
+  owner <-? parse-did "did:web:repository.test"
+  old-rev <-? parse-tid "3jzfcijpj2z2a"
+  new-rev <-? parse-tid "3jzfcijpj2z2b"
+  time <-? parse-datetime "2026-01-01T00:00:00.000Z"
+  four <-? wide-records 10
+  three <-? wide-records 20
+  first <-? once-repo P256 owner old-rev four
+  before <-? verify-repo (Identity { did = owner, key = first.public }) first.archive
+  second <-? once-repo P256 owner new-rev (drop 1 three)
+  let identity = Identity { did = owner, key = second.public }
+  after <-? verify-repo identity second.archive
+  slice <-? commit-slice before after
+  let stamp = Stamp { seq = 7, time }
+  let body = stored-event before after slice
+  intact <- stored-frame identity stamp body
+  stranger <- stored-frame (Identity { did = owner, key = first.public }) stamp body
+  shorter <- stored-frame identity stamp (altered "ops" (Some (operations (drop 1 slice.changes))) body)
+  moved <- stored-frame identity stamp (altered "prevData" (Some (Link (repo/data-root after))) body)
+  renamed <- stored-frame identity stamp (altered "rev" (Some (Text "3jzfcijpj2z2a")) body)
+  bare <- stored-frame identity stamp (altered "blocks" None body)
+  Some [
+    assert "two changes" (list-length slice.changes == 2),
+    assert "the slice proves the step" (proves before after slice),
+    assert "the same frame" (is-some intact && intact == commit-frame stamp before after),
+    assert "another key" (is-none stranger),
+    assert "a missing operation" (is-none shorter),
+    assert "another previous root" (is-none moved),
+    assert "another revision" (is-none renamed),
+    assert "no blocks" (is-none bare)]
+
+event-case: [IO] TestCase
+event-case = do
+  checks <- stored-events
+  TestCase "a stored commit event" (\_ -> from-option [assert "the event was made" False] checks)
+
 -- Signatures.
 
 -- | Whether a signature verifies. None if the key or an encoding is malformed.
@@ -244,4 +294,5 @@ repository-cases = do
   repositories <- imported
   limit <- limit-case
   signatures <- signed
-  concat [repositories, [limit], signatures]
+  events <- event-case
+  concat [repositories, [limit, events], signatures]

@@ -59,7 +59,7 @@ upgrade: Identity -> [IO] Option Unit
 upgrade identity = do
   stored <-? load-stored
   _ <-? verify-repo identity stored
-  result <- replace-head stored stored
+  result <- replace-head stored stored None
   case result of
     Saved _ -> Some ()
     _ -> None

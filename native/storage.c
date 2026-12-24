@@ -26,6 +26,9 @@ static sqlite3 *open_store(void) {
                          "CREATE TABLE IF NOT EXISTS account_event_v1("
                          "seq INTEGER PRIMARY KEY REFERENCES history_v1(seq) ON DELETE CASCADE,"
                          "active INTEGER NOT NULL CHECK(active IN (0,1)));"
+                         "CREATE TABLE IF NOT EXISTS commit_event_v1("
+                         "seq INTEGER PRIMARY KEY REFERENCES history_v1(seq) ON DELETE CASCADE,"
+                         "body BLOB NOT NULL);"
                          "CREATE TABLE IF NOT EXISTS session_v1("
                          "access BLOB PRIMARY KEY,refresh BLOB UNIQUE NOT NULL,"
                          "access_exp INTEGER NOT NULL,refresh_exp INTEGER NOT NULL) WITHOUT ROWID;"
@@ -59,22 +62,42 @@ static sqlite3 *open_store(void) {
     return NULL;
 }
 
-// A single conditional statement is the complete transaction. The caller
-// supplies the exact bytes it verified, preventing lost updates.
-int64_t pds_store(uintptr_t previous, int64_t size, uintptr_t data, int64_t length) {
-    if (length <= 0 || length > 4194304 || size < 0 || size > 4194304) return -1;
+// The conditional statement and the event it publishes share a transaction.
+// The caller supplies the exact bytes it verified, preventing lost updates.
+int64_t pds_store(uintptr_t previous, int64_t size, uintptr_t data, int64_t length,
+                  uintptr_t event, int64_t event_size) {
+    if (length <= 0 || length > 4194304 || size < 0 || size > 4194304 ||
+        event_size < 0 || event_size > 4194304) return -1;
     sqlite3 *db = open_store();
     if (!db) return -1;
     sqlite3_stmt *stmt = NULL;
     const char *sql = size ? "UPDATE head_v1 SET archive=?1 WHERE id=1 AND archive=?2 AND (SELECT active FROM account_v1)=1"
                            : "INSERT OR IGNORE INTO head_v1 VALUES(1,?1)";
     int64_t status = -1;
-    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK &&
-        sqlite3_bind_blob(stmt, 1, (void *)data, length, SQLITE_STATIC) == SQLITE_OK &&
-        (!size || sqlite3_bind_blob(stmt, 2, (void *)previous, size, SQLITE_STATIC) == SQLITE_OK) &&
-        sqlite3_step(stmt) == SQLITE_DONE)
-        status = sqlite3_changes(db);
-    if (sqlite3_finalize(stmt) != SQLITE_OK) status = -1;
+    if (sqlite3_exec(db, "BEGIN IMMEDIATE", NULL, NULL, NULL) != SQLITE_OK ||
+        sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK ||
+        sqlite3_bind_blob(stmt, 1, (void *)data, length, SQLITE_STATIC) != SQLITE_OK ||
+        (size && sqlite3_bind_blob(stmt, 2, (void *)previous, size, SQLITE_STATIC) != SQLITE_OK) ||
+        sqlite3_step(stmt) != SQLITE_DONE)
+        goto done;
+    int changed = sqlite3_changes(db);
+    int rc = sqlite3_finalize(stmt);
+    stmt = NULL;
+    if (rc != SQLITE_OK) goto done;
+    if (changed && event_size) {
+        if (sqlite3_prepare_v2(db, "INSERT INTO commit_event_v1 SELECT MAX(seq),?1 FROM history_v1",
+                               -1, &stmt, NULL) != SQLITE_OK ||
+            sqlite3_bind_blob(stmt, 1, (void *)event, event_size, SQLITE_STATIC) != SQLITE_OK ||
+            sqlite3_step(stmt) != SQLITE_DONE)
+            goto done;
+        rc = sqlite3_finalize(stmt);
+        stmt = NULL;
+        if (rc != SQLITE_OK) goto done;
+    }
+    if (sqlite3_exec(db, "COMMIT", NULL, NULL, NULL) == SQLITE_OK) status = changed;
+done:
+    sqlite3_finalize(stmt);
+    if (!sqlite3_get_autocommit(db)) sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
     sqlite3_close(db);
     return status;
 }
@@ -158,13 +181,13 @@ int64_t pds_bound(int64_t latest) {
     return result;
 }
 
-// Each history row is immutable. Return zero if it aged out between reads.
-int64_t pds_history(int64_t seq, uintptr_t out, int64_t capacity) {
+// Copy one row, a 24-byte time and then a payload. Rows are immutable.
+// Return zero if there is none, or if it aged out between reads.
+static int64_t read_stamped(const char *sql, int64_t seq, uintptr_t out, int64_t capacity) {
     sqlite3 *db = open_store();
     if (!db) return -1;
     sqlite3_stmt *stmt = NULL;
     int64_t result = -1;
-    const char *sql = "SELECT time,archive FROM history_v1 JOIN history_time_v1 USING(seq) WHERE seq=?1";
     if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK &&
         sqlite3_bind_int64(stmt, 1, seq) == SQLITE_OK) {
         int rc = sqlite3_step(stmt);
@@ -186,6 +209,16 @@ int64_t pds_history(int64_t seq, uintptr_t out, int64_t capacity) {
     sqlite3_finalize(stmt);
     sqlite3_close(db);
     return result;
+}
+
+int64_t pds_history(int64_t seq, uintptr_t out, int64_t capacity) {
+    return read_stamped("SELECT time,archive FROM history_v1 JOIN history_time_v1 USING(seq) WHERE seq=?1",
+                        seq, out, capacity);
+}
+
+int64_t pds_commit_event(int64_t seq, uintptr_t out, int64_t capacity) {
+    return read_stamped("SELECT time,body FROM commit_event_v1 JOIN history_time_v1 USING(seq) WHERE seq=?1",
+                        seq, out, capacity);
 }
 
 // op 0 reads state, 1 activates, 2 deactivates. A transition and its

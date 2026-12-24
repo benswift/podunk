@@ -1,4 +1,6 @@
 -- The changes between two versions of a repository.
+import category/functor ((<$>))
+import category/traversable
 import content
 import data/hash-map
 import data/list
@@ -7,7 +9,7 @@ import data/string
 import model
 import path
 
-export Index, Change (..), Edit, changes, changed-path, operations
+export Index, Change (..), Edit, changes, changed-path, operations, parse-operations
 
 -- | Record CIDs by repository path.
 type Index = List (RepoPath, Cid)
@@ -53,3 +55,19 @@ operation change =
 
 operations: List Change -> Value
 operations items = Items (map operation items)
+
+-- | Read back what `operations` wrote. Decoded maps have sorted keys.
+parse-operations: Value -> Option (List Change)
+parse-operations value = case value of
+  Items items -> traverse parse-operation items
+  _ -> None
+
+parse-operation: Value -> Option Change
+parse-operation value = case value of
+  Fields [("cid", Link cid), ("path", Text name), ("action", Text "create")] ->
+    (\path -> Created path cid) <$> parse-path name
+  Fields [("cid", Link cid), ("path", Text name), ("prev", Link old), ("action", Text "update")] ->
+    (\path -> Updated path old cid) <$> parse-path name
+  Fields [("cid", Null), ("path", Text name), ("prev", Link old), ("action", Text "delete")] ->
+    (\path -> Deleted path old) <$> parse-path name
+  _ -> None

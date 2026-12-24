@@ -2,8 +2,9 @@
 import account
 import blockset
 import car (read-car)
-import cbor (encode)
+import cbor (encode, decode)
 import check
+import commit
 import data/bytes
 import data/bytes/build (bytes-concat)
 import data/list
@@ -11,14 +12,16 @@ import data/option
 import data/string
 import diff
 import formats
+import identity
 import model
+import relation/eq
 import relation/ord
 import repository (VerifiedRepo)
 import repository as repo
 import syntax
 import undo
 
-export Stamp (..), Slice (..), commit-slice, slice-of, proves, commit-frame, sync-frame, account-frame
+export Stamp (..), Slice (..), commit-slice, slice-of, proves, commit-frame, stored-event, stored-frame, sync-frame, account-frame
 export Notice (..), notice-frame
 
 -- | Where an event sits in the stream.
@@ -69,22 +72,50 @@ proves before after slice = from-option False (do
   (_, blocks) <-? read-car slice.car
   Some (inverts (repo/data-root before) (repo/data-root after) slice.changes (block-set blocks)))
 
+-- | What a commit event says apart from its number and time.
+commit-body: VerifiedRepo -> VerifiedRepo -> Slice -> List (String, Value)
+commit-body before after slice = [
+  ("repo", Text (render-did (repo/owner after))),
+  ("rev", Text (render-tid (repo/rev after))),
+  ("since", Text (render-tid (repo/rev before))),
+  ("commit", Link (repo/head-cid after)),
+  ("prevData", Link (repo/data-root before)),
+  ("ops", operations slice.changes),
+  ("blocks", Binary slice.car),
+  ("blobs", Items []),
+  ("rebase", Boolean False),
+  ("tooBig", Boolean False)]
+
 -- | The event for a commit, given the repository it replaced.
 commit-frame: Stamp -> VerifiedRepo -> VerifiedRepo -> Option Bytes
 commit-frame stamp before after = do
   _ <-? ensure (stamp.seq >= 1 && repo/owner after == repo/owner before && repo/rev after > repo/rev before)
   slice <-? commit-slice before after
-  Some (event "#commit" stamp [
-    ("repo", Text (render-did (repo/owner after))),
-    ("rev", Text (render-tid (repo/rev after))),
-    ("since", Text (render-tid (repo/rev before))),
-    ("commit", Link (repo/head-cid after)),
-    ("prevData", Link (repo/data-root before)),
-    ("ops", operations slice.changes),
-    ("blocks", Binary slice.car),
-    ("blobs", Items []),
-    ("rebase", Boolean False),
-    ("tooBig", Boolean False)])
+  Some (event "#commit" stamp (commit-body before after slice))
+
+-- | The bytes that storage keeps so that replay can send the event again.
+stored-event: VerifiedRepo -> VerifiedRepo -> Slice -> Bytes
+stored-event before after slice = encode (Fields (commit-body before after slice))
+
+-- | The event from its stored bytes. They have to prove themselves: the
+-- account signed the commit, and undoing the operations gives the old root.
+stored-frame: Identity -> Stamp -> Bytes -> [IO] Option Bytes
+stored-frame identity stamp raw = do
+  value <-? decode raw
+  body <-? case value of
+    Fields body -> Some body
+    _ -> None
+  case (lookup "repo" body, lookup "rev" body, lookup "commit" body, lookup "prevData" body, lookup "ops" body, lookup "blocks" body) of
+    (Some (Text did), Some (Text rev), Some (Link cid), Some (Link before), Some ops, Some (Binary car)) -> do
+      (top, listed) <-? read-car car
+      let blocks = block-set listed
+      block <-? find-block top blocks
+      commit <-? repo/signed-commit identity block
+      changes <-? parse-operations ops
+      _ <-? ensure (top == cid && did == render-did identity.did && rev == render-tid commit.rev)
+      _ <-? ensure (inverts before commit.root changes blocks)
+      Some (event "#commit" stamp body)
+    _ -> None
 
 sync-frame: Stamp -> VerifiedRepo -> Option Bytes
 sync-frame stamp source = do

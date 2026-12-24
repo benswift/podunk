@@ -13,8 +13,7 @@ its cost still grows with the size of the repository.
 Limit signed snapshots to 4 MiB and request bodies to 1,000,000 bytes at the
 write handler. The HTTP library reads the body before that check.
 
-A block table and a transactional event log will be needed for incremental
-sync. Migrate the snapshot by verifying it against the configured DID and
+A block table will be needed for incremental sync. Migrate the snapshot by verifying it against the configured DID and
 key before importing any blocks. Until then, stop the process and back up
 the whole private directory together. A CAR alone cannot restore the signing
 key or bearer token.
@@ -31,6 +30,15 @@ This retains up to 256 MiB of historical payloads, including deleted
 records. Treat the database and backups as private. A history entry is
 a local snapshot, not a signed network event. Consumers must verify each
 archive before using it. Subscribers can receive retained records via WebSocket replay.
+
+## Commit events
+
+A write inserts the body of its commit event into
+`commit_event_v1(seq, body)` in the transaction that replaces the head. The
+body is the message without its number and time, which come from the history
+row. It carries no ML-DSA signature. The account's own signature and the
+event's blocks prove it, as they do for a relay. Trimming the history also
+deletes the event.
 
 ## Commit times
 
