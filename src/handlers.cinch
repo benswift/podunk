@@ -97,9 +97,24 @@ account-response server account status route held request =
       case written of
         Ok (response, head) -> (Ok response, Some head)
         Err refusal -> (Err refusal, held)
-    _ -> do
-      answer <- other-response server account status route held request
-      (answer, held)
+    DescribeServer -> keep held (Ok (describe-server server.service))
+    GetRepoStatus -> keep held (status-query owner status request)
+    Resolve lookup -> keep held (identity-query lookup identity request)
+    View method -> keep held (view-response owner method request)
+    Session action -> keep held (session-response (Parties { service = server.service, owner }) action request)
+    OAuth endpoint -> keep held (case account.transport of
+      Plain -> Ok (oauth/respond server.origin owner endpoint request)
+      Hybrid -> Err (invalid "Loopback OAuth only"))
+    UploadBlob -> keep held (do
+      allowed <-? authority server account request
+      upload-response allowed request)
+    ChangeStatus wanted -> keep held (change-status identity held wanted request)
+
+-- | An answer that leaves the held head as it was.
+keep: Option Head -> ([IO] Answer) -> [IO] (Answer, Option Head)
+keep held action = do
+  answer <- action
+  (answer, held)
 
 -- | Answer from the stored head.
 with-head: Identity -> Option Head -> (Head -> [IO] Answer) -> [IO] (Answer, Option Head)
@@ -110,27 +125,6 @@ with-head identity held action = do
     Ok head -> do
       answer <- action head
       (answer, Some head)
-
--- | Routes that neither read nor write records.
-other-response: Server -> Account -> Status -> Route -> Option Head -> WireRequest -> [IO] Answer
-other-response server account status route held request =
-  let
-    identity = account.identity
-    owner = identity.did
-  in case route of
-    DescribeServer -> Ok (describe-server server.service)
-    GetRepoStatus -> status-query owner status request
-    Resolve lookup -> identity-query lookup identity request
-    View method -> view-response owner method request
-    Session action -> session-response (Parties { service = server.service, owner }) action request
-    OAuth endpoint -> case account.transport of
-      Plain -> Ok (oauth/respond server.origin owner endpoint request)
-      Hybrid -> Err (invalid "Loopback OAuth only")
-    UploadBlob -> do
-      allowed <-? authority server account request
-      upload-response allowed request
-    ChangeStatus wanted -> change-status identity held wanted request
-    _ -> Err unknown-method
 
 -- | The stored repository, verified again if it is not the one held.
 stored: Identity -> Option Head -> [IO] Result WireResponse Head
@@ -178,9 +172,9 @@ session-problem error = case error of
   SessionUnavailable -> internal "Session unavailable"
 
 -- | Let a live session through and answer anything else with this message.
-live-session: WireRequest -> String -> [IO] Result WireResponse Unit
+live-session: WireRequest -> String -> [IO] Result WireResponse LiveSession
 live-session request message = case check-live (credential request) of
-  Ok _ -> Ok ()
+  Ok session -> Ok session
   Err SessionUnavailable -> Err (session-problem SessionUnavailable)
   Err _ -> Err (unauthenticated message)
 
@@ -192,11 +186,12 @@ authority server account request =
     (DPoP _, Hybrid) -> Err (problem 401 "InvalidToken" "Loopback OAuth only")
     (DPoP _, Plain) -> do
       permissions <-? granted server.origin account.identity.did request
-      Ok (Granted permissions)
-    _ -> do
-      operator <- is-operator presented
-      _ <-? if operator then Ok () else live-session request "Expected access token"
-      Ok FullAccess
+      Ok (ByGrant permissions)
+    _ -> case operator presented of
+      Some who -> Ok (ByOperator who)
+      None -> do
+        session <-? live-session request "Expected access token"
+        Ok (BySession session)
 
 outside-grant: WireResponse
 outside-grant = problem 403 "insufficient_scope" "The granted permissions do not cover this"
@@ -204,8 +199,9 @@ outside-grant = problem 403 "insufficient_scope" "The granted permissions do not
 upload-response: Authority -> WireRequest -> [IO] Answer
 upload-response allowed request = do
   _ <-? case allowed of
-    FullAccess -> Ok ()
-    Granted _ -> Err outside-grant
+    ByOperator _ -> Ok ()
+    BySession _ -> Ok ()
+    ByGrant _ -> Err outside-grant
   mime <-? result/from-option (invalid "Expected media type") (req-header request "Content-Type")
   blob <-? map-err upload-problem (upload mime (req-body request))
   Ok (reply 200 (object [("blob", to-json (blob-value blob))]))
@@ -235,8 +231,7 @@ write-problem error = case error of
 -- its repository still verifies.
 change-status: Identity -> Option Head -> Status -> WireRequest -> [IO] Answer
 change-status identity held wanted request = do
-  operator <- is-operator (credential request)
-  _ <-? expect operator (unauthenticated "Operator token required")
+  who <-? result/from-option (unauthenticated "Operator token required") (operator (credential request))
   let body = req-body request
   let valid = case wanted of
         Active -> bytes/len body == 0
@@ -245,7 +240,7 @@ change-status identity held wanted request = do
   _ <-? case wanted of
     Active -> result/map (const ()) (stored identity held)
     Deactivated -> Ok ()
-  _ <-? map-err (const (internal "Account transition failed")) (set-status wanted)
+  _ <-? map-err (const (internal "Account transition failed")) (set-status who wanted)
   Ok empty
 
 -- | The optional `deleteAfter` advice. It is checked and not acted on.

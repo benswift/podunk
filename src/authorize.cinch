@@ -129,22 +129,22 @@ decide: Context -> WireRequest -> url/Values -> [IO] Result Failure WireResponse
 decide context request form = do
   (uri, item) <-? named-request context form
   _ <-? expect (client-param form == Some item.client && param form "redirect_uri" == Some item.redirect) InvalidRequest
-  operator <- is-operator (credential request)
+  who <- operator (credential request)
   let on-page = single-header request "Origin" == Some context.origin && is-same-site context request
-  _ <-? expect (operator || on-page) NotApproved
+  _ <-? expect (is-some who || on-page) NotApproved
   decision <-? result/from-option InvalidRequest (parse-decision (param form "decision"))
-  case (operator, decision) of
-    (True, Prepare) -> do
+  case (who, decision) of
+    (Some _, Prepare) -> do
       code <- random/hex 16
       _ <-? store context approvals code uri
       Ok (private-reply 200 (object [("approval", JStr code), ("scope", JStr (render-permissions item.scope))]))
-    (True, Unstated) | identity-only item.scope -> approve context uri
-    (False, Allow) -> do
+    (Some _, Unstated) | identity-only item.scope -> approve context uri
+    (None, Allow) -> do
       code <-? result/from-option NotApproved (param form "approval")
       approved <-? map-err (ticket-failure NotApproved) (consume approvals code context.now)
       _ <-? expect (approved == uri) NotApproved
       approve context uri
-    (False, Deny) -> do
+    (None, Deny) -> do
       spent <-? spend context uri
       Ok (redirect-back spent "?error=access_denied")
     _ -> Err InvalidRequest

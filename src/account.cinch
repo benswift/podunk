@@ -1,5 +1,6 @@
 -- The account status and the request budgets, both kept in SQLite.
 import check
+import credentials (Operator)
 import model
 
 export Status (..), StatusError (..), status, set-status, status-fields
@@ -28,8 +29,8 @@ data StatusError
   | StatusNotStored
 
 -- | Record a transition and its event.
-set-status: Status -> [IO] Result StatusError Unit
-set-status status = do
+set-status: Operator -> Status -> [IO] Result StatusError Unit
+set-status _ status = do
   result <- active-raw (case status of Active -> 1; Deactivated -> 2)
   expect (result >= 0) StatusNotStored
 

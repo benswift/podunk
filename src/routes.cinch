@@ -89,12 +89,24 @@ has-dpop request = case credential request of
 
 -- | The request budget that a route draws on, if any.
 budget: Route -> WireRequest -> Option Budget
-budget route request = case route of
-  OAuth _ -> Some OAuthRequests
-  ChangeStatus _ -> Some StatusChanges
-  -- A login that is not JSON fails before any credential check.
-  Session Login | json-input request -> Some Logins
-  _ -> if has-dpop request then Some OAuthRequests else None
+budget route request =
+  let by-proof = if has-dpop request then Some OAuthRequests else None
+  in case route of
+    OAuth _ -> Some OAuthRequests
+    ChangeStatus _ -> Some StatusChanges
+    -- A login that is not JSON fails before any credential check.
+    Session Login | json-input request -> Some Logins
+    Session _ -> by-proof
+    DescribeServer -> by-proof
+    GetRepoStatus -> by-proof
+    GetAttestation -> by-proof
+    GetBlob -> by-proof
+    DescribeRepo -> by-proof
+    Read _ -> by-proof
+    Resolve _ -> by-proof
+    View _ -> by-proof
+    UploadBlob -> by-proof
+    WriteRecords _ -> by-proof
 
 -- | Whether a route still answers while the account is deactivated.
 stays-open: Route -> Bool
@@ -102,4 +114,13 @@ stays-open route = case route of
   DescribeServer -> True
   GetRepoStatus -> True
   ChangeStatus _ -> True
-  _ -> False
+  GetAttestation -> False
+  GetBlob -> False
+  DescribeRepo -> False
+  Read _ -> False
+  Resolve _ -> False
+  View _ -> False
+  Session _ -> False
+  OAuth _ -> False
+  UploadBlob -> False
+  WriteRecords _ -> False
