@@ -1,0 +1,247 @@
+-- Signed repositories and signatures from TypeScript, and repositories that
+-- this implementation signs.
+import assemble
+import car
+import category/functor ((<$>))
+import category/traversable
+import check
+import content
+import data/bytes
+import data/bytes/build (bytes-concat)
+import data/json
+import data/list
+import data/nat
+import data/option
+import data/result
+import data/string
+import effect/test
+import event
+import identity
+import json (field, items, object, text-field)
+import model
+import numbers
+import offline/inputs
+import path
+import relation/eq
+import repository (VerifiedRepo, verify-repo)
+import repository as repo
+import signatures
+import syntax
+import buffer
+import text/binary
+import text/show (nat-to-string)
+
+export repository-cases, signature-verdict
+
+-- | A signed repository with what the reference says is in it.
+data Example = { identity: Identity, algorithm: String, archive: Bytes, summary: Json, root: String }
+
+parse-example: Json -> Option Example
+parse-example item = do
+  algorithm <-? text-field "algorithm" item
+  key-did <-? text-field "key" item
+  multibase <-? text-field "multibase" item
+  key <-? parse-public-key algorithm key-did multibase
+  owner <-? text-field "did" item
+  did <-? parse-did owner
+  archive <-? bytes-field "car" item
+  root <-? text-field "data" item
+  members <-? traverse (\name -> (\value -> (name, value)) <$> field name item) ["did", "rev", "root", "records"]
+  Some (Example { identity = Identity { did, key }, algorithm, archive, summary = object members, root })
+
+summarise: VerifiedRepo -> Json
+summarise source = object [
+  ("did", JStr (render-did (repo/owner source))),
+  ("rev", JStr (render-tid (repo/rev source))),
+  ("root", JStr (render-cid (repo/head-cid source))),
+  ("records", object (map (\item -> (render-path item.path, to-json item.value)) (repo/records source)))]
+
+-- | Split a CAR into its header and the sections after it.
+sections: Bytes -> Nat -> List Bytes -> Option (List Bytes)
+sections archive at found =
+  if at == bytes-len archive then Some (reverse found)
+  else if at < bytes-len archive then do
+    (size, width) <-? result-to-option (binary-read-uvarint archive at)
+    n <-? checked-u64-to-nat size
+    let next = at + width + n
+    if next <= at || next > bytes-len archive then None else do
+      section <-? try-slice archive at (next - at)
+      sections archive next (section : found)
+  else None
+
+data Expectation = { name: String, valid: Bool, found: Option VerifiedRepo }
+
+attempt: String -> Bool -> Identity -> Bytes -> [IO] Expectation
+attempt name valid identity archive = do
+  found <- verify-repo identity archive
+  Expectation { name, valid, found }
+
+-- | Verify the archive with each section added to the end.
+extended: String -> Bool -> Example -> List Bytes -> [IO] List Expectation
+extended name valid example added = case added of
+  [] -> []
+  section : rest -> do
+    first <- attempt name valid example.identity (bytes-concat [example.archive, section])
+    others <- extended name valid example rest
+    first : others
+
+expected: Expectation -> Check
+expected result = assert result.name (is-some result.found == result.valid)
+
+record-cids: Option VerifiedRepo -> List Cid
+record-cids found = maybe [] (\source -> map (.cid) (repo/records source)) found
+
+-- | A repeated record is redundant. A repeated commit or tree node is not
+-- part of any record path, and neither is a block from another repository.
+import-case: Example -> Example -> [IO] TestCase
+import-case other example = do
+  let stranger = parse-did "did:web:other.test"
+  let wrong-owner = maybe example.identity (\did -> Identity { did, key = example.identity.key }) stranger
+  let wrong-key = Identity { did = example.identity.did, key = other.identity.key }
+  accepted <- attempt "accepted" True example.identity example.archive
+  owner <- attempt "wrong owner" False wrong-owner example.archive
+  key <- attempt "wrong key" False wrong-key example.archive
+  let parts = drop 1 (from-option [] (sections example.archive 0 []))
+  let blocks = maybe [] (\(_, listed) -> listed) (read-car example.archive)
+  let cids = record-cids accepted.found
+  let (records, nodes) = partition (\(_, block) -> elem (block-cid block) cids) (zip parts blocks)
+  let foreign-block = take 1 (drop 1 (from-option [] (sections other.archive 0 [])))
+  repeated <- extended "repeated record" True example (map (\(part, _) -> part) records)
+  structure <- extended "repeated commit or node" False example (map (\(part, _) -> part) nodes)
+  unrelated <- extended "unrelated block" False example foreign-block
+  TestCase (string-concat-all ["signed repository, ", example.algorithm, ", ", nat-to-string (list-length cids), " records"]) (\_ -> concat [
+    map expected (concat [[accepted, owner, key], repeated, structure, unrelated]),
+    [ assert "every section was tried" (list-length parts == list-length blocks && list-length nodes >= 2 &&
+        list-length foreign-block == 1 && list-length records == list-length cids),
+      holds "contents" ((\source -> same-json (summarise source) example.summary) <$> accepted.found)]])
+
+-- | Sign the same records again with a new key. The tree must match.
+export-case: Example -> [IO] TestCase
+export-case example = do
+  source <- verify-repo example.identity example.archive
+  signed <- resign example.algorithm source
+  TestCase (string-concat-all ["own repository, ", example.algorithm, ", ", nat-to-string (list-length (record-cids source)), " records"]) (\_ -> [holds "verified" (do
+    before <-? source
+    after <-? signed
+    Some (render-cid (repo/data-root after) == example.root && repo/rev after == repo/rev before &&
+      same-json (field-of "records" (summarise after)) (field-of "records" example.summary)))])
+
+field-of: String -> Json -> Json
+field-of name json = from-option JNull (field name json)
+
+resign: String -> Option VerifiedRepo -> [IO] Option VerifiedRepo
+resign algorithm found = do
+  source <-? found
+  curve <-? parse-algorithm algorithm
+  own-repo curve (repo/owner source) (repo/rev source) (repo/contents source)
+
+own-repo: Curve -> Did -> Tid -> List (RepoPath, Value) -> [IO] Option VerifiedRepo
+own-repo curve owner rev records = do
+  built <-? once-repo curve owner rev records
+  verify-repo (Identity { did = owner, key = built.public }) built.archive
+
+each-example: (Example -> [IO] TestCase) -> List Example -> [IO] List TestCase
+each-example make examples = case examples of
+  [] -> []
+  example : rest -> do
+    first <- make example
+    others <- each-example make rest
+    first : others
+
+imported: [IO] List TestCase
+imported = do
+  found <- load "fixtures/repositories.json"
+  let examples = do
+        json <-? found
+        listed <-? items json
+        traverse parse-example listed
+  case examples of
+    None -> [broken "fixtures/repositories.json"]
+    Some listed -> do
+      reading <- each-example (\example -> case find (\other -> other.algorithm /= example.algorithm) listed of
+        Some other -> import-case other example
+        None -> broken "a second algorithm") listed
+      writing <- each-example export-case listed
+      append-list reading writing
+
+-- The size limit of a commit event.
+
+-- | Four records whose archive has an exact size in bytes once the last text
+-- is adjusted.
+wide-records: Nat -> Option (List (RepoPath, Value))
+wide-records size = traverse (\(key, i, length) -> do
+    path <-? parse-path (string-concat "app.example.record/" key)
+    Some (path, Fields [("i", Integer i), ("text", Text (string-repeat length "x")), ("$type", Text "app.example.record")]))
+  [("0", 0, 500000), ("1", 1, 500000), ("2", 2, 500000), ("3", 3, size)]
+
+-- | The archive size with four texts of 500,000 bytes, and the slice that
+-- replaces an empty repository with an archive of the wanted size.
+slice-size: Nat -> [IO] Option (Nat, Option Nat)
+slice-size wanted = do
+  owner <-? parse-did "did:web:repository.test"
+  old-rev <-? parse-tid "3jzfcijpj2z2a"
+  new-rev <-? parse-tid "3jzfcijpj2z2b"
+  empty <-? own-repo P256 owner old-rev []
+  sample-records <-? wide-records 500000
+  sample <-? own-repo P256 owner new-rev sample-records
+  let taken = bytes-len (repo/archive sample)
+  records <-? wide-records (saturating-sub (wanted + 500000) taken)
+  after <-? own-repo P256 owner new-rev records
+  Some (bytes-len (repo/archive after), (\slice -> bytes-len slice.car) <$> commit-slice empty after)
+
+limit-case: [IO] TestCase
+limit-case = do
+  largest <- slice-size 2000000
+  beyond <- slice-size 2000001
+  TestCase "a commit slice holds two million bytes" (\_ -> [
+    assert "at the limit" (largest == Some (2000000, Some 2000000)),
+    assert "one byte more" (beyond == Some (2000001, None))])
+
+-- Signatures.
+
+-- | Whether a signature verifies. None if the key or an encoding is malformed.
+signature-verdict: Option PublicKey -> Option Bytes -> Option Bytes -> [IO] Option Bool
+signature-verdict key message raw = do
+  public <-? key
+  body <-? message
+  encoded <-? raw
+  case parse-signature encoded of
+    None -> Some False
+    Some sig -> do
+      verdict <- verify public body sig
+      case verdict of
+        Valid -> Some True
+        Invalid -> Some False
+        VerifierFailed -> None
+
+item-key: Json -> Option PublicKey
+item-key item = do
+  algorithm <-? text-field "algorithm" item
+  did <-? text-field "key" item
+  multibase <-? text-field "multibase" item
+  parse-public-key algorithm did multibase
+
+signature-cases: Nat -> List Json -> [IO] List TestCase
+signature-cases at listed = case listed of
+  [] -> []
+  item : rest -> do
+    verdict <- signature-verdict (item-key item) (bytes-field "message" item) (bytes-field "signature" item)
+    others <- signature-cases (at + 1) rest
+    TestCase (string-concat "signature " (nat-to-string at)) (\_ -> [assert "verdict" (is-some verdict && verdict == bool-field "valid" item)]) : others
+
+signed: [IO] List TestCase
+signed = do
+  found <- load "fixtures/signatures.json"
+  let listed = do
+        json <-? found
+        items json
+  case listed of
+    Some cases -> signature-cases 0 cases
+    None -> [broken "fixtures/signatures.json"]
+
+repository-cases: [IO] List TestCase
+repository-cases = do
+  repositories <- imported
+  limit <- limit-case
+  signatures <- signed
+  concat [repositories, [limit], signatures]

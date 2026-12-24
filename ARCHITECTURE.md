@@ -8,9 +8,9 @@ grapheme counting and a pthread that waits for a connection.
 ## Modules
 
 The first lines of each file in src say what it holds. A module imports only
-from its own group or one above it. All modules are in one folder because the
-compiler looks for imports beside the file it is given. `cinch check` could
-not check a module in a subfolder on its own.
+from its own group or one above it. The compiler looks for imports beside the
+file it is given, so the modules are in one folder. The test cases are in
+subfolders, and `cinch check` reaches them only through their program.
 
 | Group | Modules |
 | --- | --- |
@@ -24,12 +24,10 @@ not check a module in a subfolder on its own.
 | OAuth | dpop, clients, forms, grants, possession, authorize, tokens, oauth |
 | Server | wire, stream, routes, handlers, server |
 | Operator tool | pq |
-| Test drivers | main, verify, lex, proofcheck |
+| Tests | offline, with its cases in src/offline |
 
-The programs are server, pq and the four test drivers. The package includes
-pq, which makes an account's ML-DSA public key and verifies a backup's
-signature. The drivers read their input from arguments, so they cannot
-represent an embedded NUL.
+The programs are server, pq and offline. The package includes pq, which makes
+an account's ML-DSA public key and verifies a backup's signature.
 
 ## A request
 

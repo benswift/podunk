@@ -1,6 +1,7 @@
-import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+// Write fixtures/dpop.json: proofs signed by jose, for src/offline/dpop.cinch.
+// ECDSA signatures from jose are random, so each run changes the file.
 import { createHash, randomBytes } from 'node:crypto'
+import { writeFileSync } from 'node:fs'
 import {
   calculateJwkThumbprint,
   exportJWK,
@@ -26,23 +27,17 @@ const sign = (changes = {}, key = header) =>
   new SignJWT({ ...claims, ...changes })
     .setProtectedHeader(key)
     .sign(privateKey)
-let count = 0
-function check(jwt, valid, access = '') {
-  const result = spawnSync('.work/proofcheck', [url, nonce, access, jwt], {
-    encoding: 'utf8',
-    timeout: 5000,
-  })
-  assert.equal(result.status, valid ? 0 : 1, 'case ' + count)
-  assert.equal(result.stdout, valid ? thumb : '')
-  count++
-}
+const describe = (changes) =>
+  Object.entries(changes).map(([key, value]) => key + ' ' + (JSON.stringify(value) ?? 'missing')).join()
+const cases = []
+const check = (name, jwt, valid, access = null) => cases.push({ name, access, valid, jwt })
 const jwt = await sign()
-check(jwt, true)
-check(jwt, false, token)
+check('plain', jwt, true)
+check('missing ath', jwt, false, token)
 const ath = createHash('sha256').update(token).digest('base64url')
-check(await sign({ ath }), true, token)
-check(await sign({ ath }), false)
-check(await sign({ ath: 'wrong' }), false, token)
+check('ath', await sign({ ath }), true, token)
+check('unexpected ath', await sign({ ath }), false)
+check('wrong ath', await sign({ ath: 'wrong' }), false, token)
 for (const changes of [
   { htm: 'GET' },
   { htu: url + '?query=1' },
@@ -53,7 +48,7 @@ for (const changes of [
   { jti: '' },
   { jti: undefined },
 ]) {
-  check(await sign(changes), false)
+  check('claims ' + describe(changes), await sign(changes), false)
 }
 for (const changes of [
   { typ: 'JWT' },
@@ -61,11 +56,12 @@ for (const changes of [
   { jwk: { ...jwk, y: jwk.x } },
   { jwk: undefined },
 ]) {
-  check(await sign({}, { ...header, ...changes }), false)
+  check('header ' + describe(changes), await sign({}, { ...header, ...changes }), false)
 }
 const [h, p, s] = jwt.split('.')
-check([h, p, (s[0] === 'A' ? 'B' : 'A') + s.slice(1)].join('.'), false)
-check(jwt + '.', false)
-check(jwt + '=', false)
-check('x'.repeat(8193), false)
-console.log(count, 'DPoP proof checks against jose passed')
+check('altered signature', [h, p, (s[0] === 'A' ? 'B' : 'A') + s.slice(1)].join('.'), false)
+check('extra part', jwt + '.', false)
+check('padding', jwt + '=', false)
+check('too long', 'x'.repeat(8193), false)
+const fixture = { url, nonce, now: claims.iat, thumbprint: thumb, cases }
+writeFileSync('fixtures/dpop.json', JSON.stringify(fixture, null, 1) + '\n')

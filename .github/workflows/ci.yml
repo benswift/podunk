@@ -53,7 +53,6 @@ jobs:
         run: |
           mise run build
           mise run verify-build
-          mise run server-build
       - name: Check Cinch and Python
         run: mise run check
       - name: Standard library and SQLite probes
@@ -77,7 +76,6 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           mise run setup:appview
-          mise run test:dpop
           mise run test:oauth
           mise run test:appview
       - name: Extract package and restore an account

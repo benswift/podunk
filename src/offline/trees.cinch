@@ -1,0 +1,207 @@
+-- Merkle search trees, their proofs and the changes between them, compared
+-- with the TypeScript and Indigo implementations.
+import car
+import category/functor ((<$>))
+import category/traversable
+import check
+import content
+import data/json
+import data/list
+import data/nat
+import data/option
+import data/ordering
+import data/string
+import diff (Index, changes, operations)
+import effect/test
+import function/combinators (fst)
+import json (array, field, items, text-field, texts)
+import model
+import offline/inputs
+import path
+import relation/eq
+import restore
+import text/show (nat-to-string)
+import tree
+
+export tree-cases, proof-verdict
+
+root-text: List (TreeKey, Cid) -> Option String
+root-text index = render-cid <$> tree-root index
+
+index-text: List (TreeKey, Cid) -> List (String, String)
+index-text index = map (\(key, cid) -> (render-tree-key key, render-cid cid)) index
+
+by-key: (TreeKey, Cid) -> (TreeKey, Cid) -> Ordering
+by-key (a, _) (b, _) = compare-text (render-tree-key a) (render-tree-key b)
+
+-- | An archive gives back its root and its records in key order.
+restores: Bytes -> String -> List (TreeKey, Cid) -> Option Bool
+restores archive root index = do
+  (found, blocks) <-? read-car archive
+  listed <-? restore-tree found blocks
+  Some (render-cid found == root && index-text listed == index-text (sort-by by-key index))
+
+tree-checks: Json -> Option (List Check)
+tree-checks item = do
+  records <-? field "records" item
+  root <-? text-field "root" item
+  reference <-? bytes-field "archive" item
+  index <-? tree-entries records
+  (top, children) <-? tree-blocks index
+  (_, expected) <-? read-car reference
+  Some [
+    assert "root" (root-text index == Some root),
+    assert "root in the opposite order" (root-text (reverse index) == Some root),
+    assert "blocks" (sorted-cids (top : children) == sorted-cids expected),
+    holds "own archive" (restores (write-car top children) root index),
+    holds "reference archive" (restores reference root index)]
+
+-- Edit histories.
+
+data Edit
+  | Insert RepoPath Cid
+  | Replace RepoPath Cid
+  | Remove RepoPath
+
+-- | Apply an edit, or fail if its path is unexpectedly present or absent.
+apply-edit: Edit -> Index -> Option Index
+apply-edit edit index = case edit of
+  Insert path cid -> if is-some (lookup path index) then None else Some ((path, cid) : index)
+  Replace path cid -> (\rest -> (path, cid) : rest) <$> without path index
+  Remove path -> without path index
+
+without: RepoPath -> Index -> Option Index
+without path index = do
+  _ <-? lookup path index
+  Some (filter (\(name, _) -> name /= path) index)
+
+parse-edit: Json -> Option Edit
+parse-edit json = do
+  parts <-? texts json
+  case parts of
+    ["add", name, text] -> placed Insert name text
+    ["update", name, text] -> placed Replace name text
+    ["delete", name] -> Remove <$> parse-path name
+    _ -> None
+
+placed: (RepoPath -> Cid -> Edit) -> String -> String -> Option Edit
+placed edit name text = do
+  path <-? parse-path name
+  cid <-? parse-cid text
+  Some (edit path cid)
+
+-- | The tree root after each edit to an index.
+roots: Index -> List Edit -> Option (List String)
+roots index edits = case edits of
+  [] -> Some []
+  edit : rest -> do
+    next <-? apply-edit edit index
+    root <-? root-text (map (\(path, cid) -> (record-key path, cid)) next)
+    others <-? roots next rest
+    Some (root : others)
+
+-- | The positions at which two lists differ.
+differences: Nat -> List String -> List String -> List Nat
+differences at left right = case (left, right) of
+  (a : more, b : others) ->
+    let rest = differences (at + 1) more others
+    in if a == b then rest else at : rest
+  _ -> []
+
+range: Nat -> Nat -> List Nat
+range start count = map (_ + start) (iterate count (_ + 1) 0)
+
+history-checks: Json -> Option (List Check)
+history-checks json = do
+  steps <-? list-field "edits" json
+  edits <-? traverse parse-edit steps
+  indigo <-? texts-field "indigo" json
+  fresh <-? texts-field "fresh" json
+  incremental <-? texts-field "incremental" json
+  let actual = from-option [] (roots [] edits)
+  let kept = \predicate -> filter predicate edits
+  Some [
+    assert "one root for each edit" (list-length actual == list-length edits),
+    assert "Indigo" (actual == indigo),
+    assert "fresh TypeScript trees" (actual == fresh),
+    -- Edit 59 empties the tree. The bug in docs/specs/README.md then affects
+    -- every root until edit 79 completes the full tree.
+    assert "the @atproto/repo discrepancy covers edits 60 to 78 only"
+      (list-length incremental == list-length actual && differences 0 actual incremental == range 60 19),
+    assert "a full tree has one root" (nth 19 actual == nth 79 actual),
+    assert "an empty tree has one root" (nth 59 actual == nth 99 actual),
+    assert "removal retraces insertion" (take 19 (drop 60 actual) == reverse (take 19 (drop 80 actual))),
+    assert "update of a missing path" (is-none (roots [] (take 1 (kept is-replace)))),
+    assert "removal of a missing path" (is-none (roots [] (take 1 (kept is-remove)))),
+    assert "insertion of a present path" (is-none (roots [] (append-list (take 1 edits) (take 1 edits)))),
+    assert "a malformed path" (is-none (parse-edit (array [JStr "delete", JStr "bad"])))]
+
+is-replace: Edit -> Bool
+is-replace edit = case edit of
+  Replace _ _ -> True
+  _ -> False
+
+is-remove: Edit -> Bool
+is-remove edit = case edit of
+  Remove _ -> True
+  _ -> False
+
+texts-field: String -> Json -> Option (List String)
+texts-field name json = do
+  value <-? field name json
+  texts value
+
+-- | Whether the covering proof of a commit has the blocks of the reference.
+-- The generator has undone the commit in every order with those blocks.
+proof-verdict: Json -> List String -> Option Bool
+proof-verdict commit blocks = do
+  leaf <-? text-field "leafValue" commit
+  cid <-? parse-cid leaf
+  before <-? texts-field "keys" commit
+  adds <-? texts-field "adds" commit
+  dels <-? texts-field "dels" commit
+  old-root <-? text-field "rootBeforeCommit" commit
+  new-root <-? text-field "rootAfterCommit" commit
+  let index = \names -> traverse (\name -> (\key -> (key, cid)) <$> tree-key name) names
+  old <-? index before
+  new <-? index (append-list (filter (not-elem _ dels) before) adds)
+  edited <-? traverse tree-key (append-list adds dels)
+  (root, children) <-? covering-proof new edited
+  Some (root-text old == Some old-root && render-cid (block-cid root) == new-root &&
+    sorted-cids (root : children) == blocks)
+
+sparse-checks: Json -> Option (List Check)
+sparse-checks item = do
+  blocks <-? texts-field "blocks" item
+  Some [holds "covering proof" (proof-verdict item blocks)]
+
+proof-keys: TestCase
+proof-keys = TestCase "a covering proof needs valid keys" (\_ -> [
+  assert "no keys" (is-none (covering-proof [] [])),
+  assert "no slash" (is-none (tree-key "missing-slash"))])
+
+by-path: Json -> Json -> Ordering
+by-path a b = compare-text (from-option "" (text-field "path" a)) (from-option "" (text-field "path" b))
+
+diff-checks: Json -> Option (List Check)
+diff-checks item = do
+  before <-? field "before" item
+  after <-? field "after" item
+  expected <-? field "operations" item
+  old <-? repo-entries before
+  new <-? repo-entries after
+  found <-? items (to-json (operations (changes old new)))
+  Some [assert "operations and previous CIDs" (same-json (array (sort-by by-path found)) expected)]
+
+bad-indexes: TestCase
+bad-indexes = TestCase "a repository index needs paths and CIDs" (\_ -> [
+  assert "path" (is-none (parse-path "bad")),
+  assert "CID" (is-none (parse-cid "bad"))])
+
+tree-cases: [IO] List TestCase
+tree-cases = do
+  trees <- suite "trees" (\json -> cases-for "tree" tree-checks <$> items json)
+  history <- suite "history" (\json -> Some (cases-for "edit history" history-checks [json]))
+  proofs <- suite "proofs" (\json -> cases-for "proof of sparse edits" sparse-checks <$> list-field "sparse" json)
+  diffs <- suite "diffs" (\json -> cases-for "changes between indexes" diff-checks <$> items json)
+  concat [trees, history, proofs, diffs, [proof-keys, bad-indexes]]

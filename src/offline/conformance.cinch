@@ -1,0 +1,442 @@
+-- The report on the official interop fixtures, in CONFORMANCE.md and
+-- conformance.json.
+import category/functor ((<$>))
+import category/traversable
+import cbor (encode, decode)
+import config (read-file)
+import content
+import data/json
+import data/list
+import data/option
+import data/path (path-from-string)
+import data/result
+import data/string
+import effect/fs (fs-list, fs-read, fs-write)
+import effect/process
+import json (field, integer, items, object, parse, text-field, texts)
+import lexicon
+import model
+import mst
+import offline/inputs
+import offline/repositories (signature-verdict)
+import offline/spellings (reader)
+import offline/trees (proof-verdict)
+import path
+import relation/eq
+import signatures
+import strings (cut, decode-base64)
+import text/json (print-json)
+import text/scan (string-contains, string-ends-with, string-split-on, string-starts-with, string-strip)
+import text/show (int-to-string, nat-to-string)
+
+export write-conformance
+
+root: String
+root = "vendor/interop/"
+
+-- | A position in a fixture file and its status. JSON indices start at zero
+-- and line numbers at one.
+type Case = (Nat, String)
+
+type File = (String, List Case)
+
+states: List String
+states = ["PASS", "FAIL", "UNSUPPORTED", "INAPPLICABLE", "ERROR"]
+
+-- | The report still counts these as FAIL. Any other failure, or one of these
+-- starting to pass, makes the run fail.
+known-discrepancies: List String
+known-discrepancies = ["syntax/nsid_syntax_valid.txt:4"]
+
+-- | None means that the fixture or a library, not the answer, was at fault.
+status: Option Bool -> String
+status result = case result of
+  Some True -> "PASS"
+  Some False -> "FAIL"
+  None -> "ERROR"
+
+agrees: Bool -> Option Bool -> Option Bool
+agrees expected found = (\verdict -> verdict == expected) <$> found
+
+-- What the cases compare with beside the fixtures themselves.
+data References = { catalog: Option Catalog, points: Option Json, proofs: Option Json }
+
+-- Cases by fixture file.
+
+check-text: String -> Bool -> String -> String
+check-text kind valid line = case reader kind of
+  None -> "UNSUPPORTED"
+  Some read -> status (agrees valid (read line))
+
+-- | The upstream generator encodes the height in the collection name.
+example-height: String -> Option Bool
+example-height line = do
+  (name, _) <-? cut "/" line
+  digits <-? tail (unpack name)
+  Some (nat-to-string (key-height (string-to-bytes line)) == pack digits)
+
+number-field: String -> Json -> Option Int
+number-field name item = do
+  value <-? field name item
+  integer value
+
+listed-height: Json -> Option Bool
+listed-height item = do
+  key <-? text-field "key" item
+  height <-? number-field "height" item
+  Some (nat-to-int (key-height (string-to-bytes key)) == height)
+
+shared-prefix: Json -> Option Bool
+shared-prefix item = do
+  left <-? text-field "left" item
+  right <-? text-field "right" item
+  size <-? number-field "len" item
+  Some (nat-to-int (unrefine (common-prefix (string-to-bytes left) (string-to-bytes right))) == size)
+
+model-verdict: Json -> Option Bool
+model-verdict item = do
+  json <-? field "json" item
+  Some (is-some (record-from-json json))
+
+check-block: Json -> Option Bool
+check-block item = do
+  json <-? field "json" item
+  encoded <-? text-field "cbor_base64" item
+  expected <-? decode-base64 encoded
+  cid <-? text-field "cid" item
+  Some (from-option False (do
+    value <-? record-from-json json
+    let block = encode value
+    decoded <-? decode block
+    Some (block == expected && same-json (to-json decoded) json && render-cid (identify DagCbor block) == cid)))
+
+parse-curve: String -> Option Curve
+parse-curve name = case name of
+  "P256" -> Some P256
+  "K256" -> Some K256
+  _ -> None
+
+-- | A `did:key` against the point that OpenSSL computes from the private key.
+check-did-key: String -> References -> Nat -> Json -> Option Bool
+check-did-key name references at item = do
+  curve <-? parse-curve name
+  did <-? text-field "publicDidKey" item
+  points <-? references.points
+  listed <-? field name points
+  encoded <-? texts listed
+  spelling <-? nth at encoded
+  point <-? decode-base64 spelling
+  Some (case parse-did-key did of
+    None -> False
+    Some key -> key-curve key == curve && key-point key == point &&
+      string-concat "did:key:" (render-multikey key) == did)
+
+check-proof: References -> Nat -> Json -> Option Bool
+check-proof references at item = do
+  proofs <-? references.proofs
+  listed <-? list-field "interop" proofs
+  reference <-? nth at listed
+  value <-? field "blocks" reference
+  blocks <-? texts value
+  named <-? field "blocksInProof" item
+  wanted <-? texts named
+  verdict <-? proof-verdict item blocks
+  Some (verdict && all (\cid -> elem cid blocks) wanted)
+
+check-signature: Json -> [IO] Option Bool
+check-signature item = do
+  let key = do
+        algorithm <-? text-field "algorithm" item
+        did <-? text-field "publicKeyDid" item
+        multibase <-? text-field "publicKeyMultibase" item
+        parse-public-key algorithm did multibase
+  let decoded = \name -> do
+        encoded <-? text-field name item
+        decode-base64 encoded
+  verdict <- signature-verdict key (decoded "messageBase64") (decoded "signatureBase64")
+  expected <-? bool-field "validSignature" item
+  agrees expected verdict
+
+check-lexicon: References -> Json -> [IO] Option Bool
+check-lexicon references item = case field "lexicon" item of
+  Some document -> Some (is-some (parse-document document))
+  None -> do
+    catalog <-? references.catalog
+    key <-? text-field "rkey" item
+    record <-? field "data" item
+    let target = do
+          name <-? text-field "$type" record
+          repo-path name key
+    case target of
+      Some path -> record-ok catalog path record
+      None -> Some False
+
+numbered: (Nat -> Json -> Option Bool) -> Nat -> List Json -> List Case
+numbered check at listed = case listed of
+  [] -> []
+  item : rest -> (at, status (check at item)) : numbered check (at + 1) rest
+
+numbered-io: (Json -> [IO] Option Bool) -> Nat -> List Json -> [IO] List Case
+numbered-io check at listed = case listed of
+  [] -> []
+  item : rest -> do
+    verdict <- check item
+    others <- numbered-io check (at + 1) rest
+    (at, status verdict) : others
+
+plain: (Json -> Option Bool) -> List Json -> List Case
+plain check listed = numbered (\_ item -> check item) 0 listed
+
+json-cases: References -> String -> List Json -> [IO] List Case
+json-cases references name listed = case name of
+  "crypto/signature-fixtures.json" -> numbered-io check-signature 0 listed
+  "crypto/w3c_didkey_K256.json" -> numbered (check-did-key "K256" references) 0 listed
+  "crypto/w3c_didkey_P256.json" -> numbered (check-did-key "P256" references) 0 listed
+  "data-model/data-model-fixtures.json" -> plain check-block listed
+  "data-model/data-model-valid.json" -> plain model-verdict listed
+  "data-model/data-model-invalid.json" -> plain (\item -> agrees False (model-verdict item)) listed
+  "firehose/commit-proof-fixtures.json" -> numbered (check-proof references) 0 listed
+  "mst/common_prefix.json" -> plain shared-prefix listed
+  "mst/key_heights.json" -> plain listed-height listed
+  _ ->
+    if string-starts-with "lexicon/" name then lexicon-cases references (string-ends-with "-valid.json" name) listed
+    else map (\(at, _) -> (at, "UNSUPPORTED")) (plain (\_ -> None) listed)
+
+lexicon-cases: References -> Bool -> List Json -> [IO] List Case
+lexicon-cases references valid listed = numbered-io (\item -> do
+  verdict <- check-lexicon references item
+  agrees valid verdict) 0 listed
+
+text-cases: String -> List String -> List Case
+text-cases name lines =
+  let
+    file = last-part (string-split-on "/" name)
+    kind = from-option "" (head (string-split-on "_" file))
+    valid = string-ends-with "_valid.txt" file
+    judge = \line -> if name == "mst/example_keys.txt" then status (example-height line) else check-text kind valid line
+  in filter-map (\(at, line) -> if line == "" || string-starts-with "#" line then None else Some (at, judge line))
+    (zip (iterate (list-length lines) (_ + 1) 1) lines)
+
+last-part: List String -> String
+last-part parts = from-option "" (last parts)
+
+-- | The text after each newline, including empty lines.
+split-lines: String -> List String
+split-lines text = string-split-on "\n" text
+
+file-cases: References -> String -> Bytes -> [IO] Option (List Case)
+file-cases references name raw =
+  if string-ends-with ".json" name then do
+    json <-? parse raw
+    listed <-? items json
+    cases <- json-cases references name listed
+    Some cases
+  else if string-ends-with ".txt" name then do
+    text <-? string-from-bytes raw
+    Some (text-cases name (split-lines text))
+  else None
+
+-- The inventory.
+
+not-fixtures: List String
+not-fixtures = [".gitignore", "README.md", "LICENSE-CC0", "mst/gen_keys.py"]
+
+-- | Every file below a directory, in order. A directory is what can be listed.
+#[diverges]
+walk: String -> List String -> [IO] List String
+walk prefix names = case names of
+  [] -> []
+  name : rest -> do
+    let path = string-concat prefix name
+    below <- fs-list (path-from-string (string-concat root path))
+    here <- case below of
+      Ok inside -> walk (string-concat path "/") inside
+      Err _ -> [path]
+    others <- walk prefix rest
+    append-list here others
+
+inventory: References -> List String -> [IO] Result String (List File)
+inventory references names = case names of
+  [] -> Ok []
+  name : rest ->
+    if elem name not-fixtures || string-starts-with "lexicon/catalog/" name then inventory references rest
+    else do
+      raw <- read-file (string-concat root name)
+      found <- case raw of
+        Some bytes -> file-cases references name bytes
+        None -> None
+      cases <-? option-to-result name found
+      others <-? inventory references rest
+      Ok ((name, cases) : others)
+
+load-schemas: List String -> [IO] Option (List (String, Json))
+load-schemas names = case names of
+  [] -> Some []
+  name : rest -> do
+    json <-? load (string-concat root name)
+    id <-? text-field "id" json
+    others <-? load-schemas rest
+    if is-some (lookup id others) then None else Some ((id, json) : others)
+
+load-references: List String -> [IO] References
+load-references names = do
+  schemas <- load-schemas (filter (string-starts-with "lexicon/catalog/" _) names)
+  points <- load "fixtures/points.json"
+  proofs <- load "fixtures/proofs.json"
+  let catalog = do
+        listed <-? schemas
+        parse-catalog (object listed)
+  References { catalog, points, proofs }
+
+-- The report.
+
+all-cases: List File -> List Case
+all-cases files = concat (map (\(_, cases) -> cases) files)
+
+tally: String -> List Case -> Nat
+tally state cases = list-length (filter (\(_, found) -> found == state) cases)
+
+row: String -> List Case -> String
+row label cases = string-concat-all [
+  "| ", label, " | ", string-join (map nat-to-string (list-length cases : map (\state -> tally state cases) states)) " | ", " |"]
+
+table: String -> List (String, List Case) -> List String
+table heading rows =
+  append-list [
+    string-concat-all ["| ", heading, " | Total | ", string-join states " | ", " |"],
+    string-concat "|---|" (string-repeat 6 "---:|")]
+    (map (\(label, cases) -> row label cases) rows)
+
+area: String -> String
+area name = maybe name (\(first, _) -> first) (cut "/" name)
+
+-- `nub` in the pinned library keeps some repeats.
+add-new: List String -> String -> List String
+add-new seen name = if elem name seen then seen else name : seen
+
+area-rows: List File -> List (String, List Case)
+area-rows files =
+  let names = reverse (foldl add-new [] (map (\(name, _) -> area name) files))
+  in append-list
+    (map (\part -> (part, all-cases (filter (\(name, _) -> area name == part) files))) names)
+    [("Total", all-cases files)]
+
+-- | The cases with one of the given statuses, as `file:position`.
+positions: List String -> List File -> List (String, String)
+positions wanted files = concat-map (\(name, cases) ->
+  filter-map (\(at, state) ->
+    if elem state wanted then Some (state, string-concat-all [name, ":", nat-to-string at]) else None) cases) files
+
+-- | The length of an NSID's authority, which excludes the last segment.
+authority-length: String -> Nat
+authority-length nsid =
+  let segments = string-split-on "." nsid
+  in string-byte-length (string-join (from-option [] (init segments)) ".")
+
+long-authorities: List File -> List String -> List String
+long-authorities files lines = case lookup "syntax/nsid_syntax_valid.txt" files of
+  None -> []
+  Some cases -> filter-map (\(at, _) -> do
+    line <-? nth at ("" : lines)
+    let size = authority-length line
+    if size > 253 then Some (string-concat-all [
+      "NSID valid line ", nat-to-string at, " has a ", nat-to-string size,
+      "-character authority. The [NSID specification](https://atproto.com/specs/nsid) limits it to 253. The pinned TypeScript validator checks total and label lengths only."])
+      else None) cases
+
+tree-discrepancy: String
+tree-discrepancy = "The [MST history comparison](docs/specs/README.md#empty-tree-regression) found different roots in @atproto/repo 0.13.0 after deleting the last key and inserting a lower-layer key. Fresh TypeScript trees agree with Cinch."
+
+section: String -> List String -> List String
+section heading lines = if is-empty lines then [] else append-list ["", string-concat "## " heading, ""] lines
+
+markdown: String -> List File -> List String -> String
+markdown revision files discrepancies = string-join (concat [
+  ["# Conformance", "",
+    string-concat-all ["[Official interop fixtures](https://github.com/bluesky-social/atproto-interop-tests/tree/", revision, ")"], "",
+    "One case per JSON array element or non-comment, non-empty text line. The manifest uses zero-based JSON indices and one-based line numbers. Lexicon catalogues and the MST generator support the tests. Example key heights come from the levels encoded by the upstream generator.", ""],
+  table "Component" (area-rows files),
+  section "Cases requiring review" (map (\(state, at) -> string-concat-all ["- ", state, " `", at, "`"])
+    (positions ["FAIL", "ERROR", "INAPPLICABLE"] files)),
+  section "Specification discrepancies" discrepancies,
+  section "Coverage by fixture" (table "File"
+    (map (\(name, cases) -> (string-concat-all ["[", name, "](vendor/interop/", name, ")"], cases)) files)),
+  ["", "The totals cover the pinned fixture suite. [Reference comparisons](docs/specs/README.md) and [HTTP scenarios](docs/specs/endpoints.md) run separately.", ""]]) "\n"
+
+-- | JSON with two spaces for each level, so that a change is one line.
+#[diverges]
+pretty: String -> Json -> String
+pretty indent json =
+  let
+    inner = string-concat indent "  "
+    block = \open lines close -> string-concat-all [open, inner, string-join lines (string-concat ",\n" inner), "\n", indent, close]
+  in case json of
+    JObj _ _ _ -> block "{\n" (members-text inner json) "}"
+    JArr _ _ -> block "[\n" (map (pretty inner) (from-option [] (items json))) "]"
+    _ -> print-json json
+
+#[diverges]
+members-text: String -> Json -> List String
+members-text indent json = case json of
+  JObj name value rest ->
+    string-concat-all [print-json (JStr name), ": ", pretty indent value] : members-text indent rest
+  _ -> []
+
+manifest: String -> List File -> List String -> Json
+manifest revision files discrepancies = object [
+  ("source", JStr "bluesky-social/atproto-interop-tests"),
+  ("revision", JStr revision),
+  ("totals", object (map (\state -> (state, JNum (nat-to-int (tally state (all-cases files))))) states)),
+  ("files", object (map (\(name, cases) ->
+    (name, object (map (\(at, state) -> (nat-to-string at, JStr state)) cases))) files)),
+  ("inapplicable_reasons", object []),
+  ("discrepancies", foldr (\text rest -> JArr (JStr text) rest) JArrEnd discrepancies)]
+
+save: String -> String -> [IO] Bool
+save name text = is-ok (fs-write (path-from-string name) (string-to-bytes text))
+
+say: String -> [IO] Unit
+say text = ioWrite (string-to-bytes (string-concat text "\n"))
+
+say-all: List String -> [IO] Unit
+say-all lines = say-text (string-concat-all (map (\line -> string-concat line "\n") lines))
+
+say-text: String -> [IO] Unit
+say-text text = ioWrite (string-to-bytes text)
+
+write-conformance: [IO] Int
+write-conformance = do
+  listed <- fs-list (path-from-string "vendor/interop")
+  names <- walk "" (from-result [] listed)
+  references <- load-references names
+  found <- inventory references names
+  revision <- read-file "vendor/REVISION"
+  nsids <- read-file (string-concat root "syntax/nsid_syntax_valid.txt")
+  case (found, option-text revision, option-text nsids) of
+    (Ok files, Some raw, Some lines) ->
+      if is-empty files then no-report "vendor/interop" else report (string-strip raw) files (split-lines lines)
+    (Err name, _, _) -> no-report name
+    _ -> no-report "vendor/REVISION"
+
+option-text: Option Bytes -> Option String
+option-text raw = do
+  bytes <-? raw
+  string-from-bytes bytes
+
+no-report: String -> [IO] Int
+no-report name = do
+  say (string-concat "Cannot read " name)
+  1
+
+report: String -> List File -> List String -> [IO] Int
+report revision files nsids = do
+  let discrepancies = append-list (long-authorities files nsids) [tree-discrepancy]
+  let failures = map (\(_, at) -> at) (positions ["FAIL", "ERROR"] files)
+  let known = filter (elem _ failures) known-discrepancies
+  let unexpected = append-list (filter (not-elem _ known-discrepancies) failures) (filter (not-elem _ failures) known-discrepancies)
+  text <- save "CONFORMANCE.md" (markdown revision files discrepancies)
+  data-file <- save "conformance.json" (string-concat (pretty "" (manifest revision files discrepancies)) "\n")
+  say (row "Total" (all-cases files))
+  say-all (map (string-concat "Known specification discrepancy, still reported as FAIL: ") known)
+  say-all (map (string-concat "Unexpected result: ") unexpected)
+  if text && data-file && is-empty unexpected then 0 else 1

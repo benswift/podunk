@@ -1,0 +1,79 @@
+-- The string formats: which spellings each parser accepts.
+import category/functor ((<$>))
+import data/json
+import data/list
+import data/nat
+import data/option
+import data/string
+import effect/test
+import formats
+import json (items, text-field)
+import language
+import offline/inputs
+import path
+import relation/eq
+import syntax
+
+export reader, spelling-cases
+
+-- | Whether a parser accepts a text. None if it gives back another spelling.
+accepts: forall a. (String -> Option a) -> (a -> String) -> String -> Option Bool
+accepts read render text = case read text of
+  None -> Some False
+  Some value -> if render value == text then Some True else None
+
+-- | The parser for a format, by its name in the interop suite.
+reader: String -> Option (String -> Option Bool)
+reader kind = case kind of
+  "recordkey" -> Some (accepts parse-key render-key)
+  "tid" -> Some (accepts parse-tid render-tid)
+  "uri" -> Some (accepts parse-absolute render-absolute)
+  "cid" -> Some (accepts parse-candidate render-candidate)
+  "language" -> Some (accepts parse-language render-language)
+  "datetime" -> Some (accepts parse-datetime render-datetime)
+  "did" -> Some (accepts parse-did render-did)
+  "handle" -> Some (accepts parse-handle render-handle)
+  "nsid" -> Some (accepts parse-nsid render-nsid)
+  "aturi" -> Some (accepts parse-uri render-uri)
+  "path" -> Some (accepts parse-path render-path)
+  "atidentifier" -> Some (accepts parse-identifier render-identifier)
+  _ -> None
+
+judge: String -> String -> Bool -> Check
+judge kind text valid = holds (string-concat-all [kind, " ", text, if valid then " is valid" else " is invalid"]) (do
+  read <-? reader kind
+  verdict <-? read text
+  Some (verdict == valid))
+
+-- | A generated spelling, with the verdict of the TypeScript validators.
+generated-checks: Json -> Option (List Check)
+generated-checks item = do
+  kind <-? text-field "kind" item
+  text <-? text-field "text" item
+  valid <-? bool-field "valid" item
+  Some [judge kind text valid]
+
+compared: [IO] List TestCase
+compared = suite "syntax" (\json -> cases-for "generated spelling" generated-checks <$> items json)
+
+-- | An NSID authority of the given length.
+authority: Nat -> String
+authority size =
+  let label = string-repeat 63 "a"
+  in string-concat-all [label, ".", label, ".", label, ".", string-repeat (saturating-sub size 192) "b"]
+
+boundary: Nat -> Bool -> List Check
+boundary size valid = [
+  assert "length" (string-byte-length (authority size) == size),
+  judge "nsid" (string-concat (authority size) ".x") valid,
+  judge "path" (string-concat (authority size) ".x/self") valid,
+  judge "aturi" (string-concat-all ["at://abc.test/", authority size, ".x/self"]) valid]
+
+spelling-cases: [IO] List TestCase
+spelling-cases = do
+  generated <- compared
+  append-list generated [
+    TestCase "an NSID authority has at most 253 characters" (\_ -> append-list (boundary 253 True) (boundary 254 False)),
+    TestCase "empty text is never valid" (\_ ->
+      map (\kind -> judge kind "" False) ["recordkey", "tid", "handle", "did", "atidentifier", "nsid", "path", "aturi"]),
+    TestCase "an unknown format has no reader" (\_ -> [assert "reader" (is-none (reader "unknown"))])]

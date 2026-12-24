@@ -1,0 +1,116 @@
+-- Reading test inputs, and comparing what the tests get from them.
+import category/traversable
+import config (read-file)
+import content
+import data/json
+import data/list
+import data/option
+import data/ordering
+import data/result
+import data/string
+import effect/test
+import json (field, items, members, object, parse, text, text-field)
+import path
+import relation/eq
+import relation/ord
+import text/base64 (base64-decode)
+import text/json (print-json)
+import text/show (nat-to-string)
+import tree
+
+export load, suite, cases-for, broken, holds
+export list-field, bytes-field, bool-field, entries, tree-entries, repo-entries
+export compare-text, canonical, same-json, sorted-cids
+
+-- | A JSON file, read from the repository root.
+load: String -> [IO] Option Json
+load name = do
+  raw <-? read-file name
+  parse raw
+
+-- | A case that fails because its input could not be read.
+broken: String -> TestCase
+broken name = TestCase name (\_ -> [assert "the input has the expected shape" False])
+
+-- | The cases made from a file in fixtures/.
+suite: String -> (Json -> Option (List TestCase)) -> [IO] List TestCase
+suite name cases = do
+  let file = string-concat-all ["fixtures/", name, ".json"]
+  found <- load file
+  from-option [broken file] (bind found cases)
+
+-- | One case for each item of a fixture, numbered from zero. The checks are
+-- None if the item has the wrong shape.
+cases-for: String -> (Json -> Option (List Check)) -> List Json -> List TestCase
+cases-for name checks listed = zip-with (item-case name checks) (iterate (list-length listed) (_ + 1) 0) listed
+
+item-case: String -> (Json -> Option (List Check)) -> Nat -> Json -> TestCase
+item-case name checks at item = TestCase (string-concat-all [name, " ", nat-to-string at])
+  (\_ -> from-option [assert "fixture shape" False] (checks item))
+
+bind: forall a b. Option a -> (a -> Option b) -> Option b
+bind found next = do
+  value <-? found
+  next value
+
+-- | A named check of an optional result. None fails.
+holds: String -> Option Bool -> Check
+holds name result = assert name (from-option False result)
+
+list-field: String -> Json -> Option (List Json)
+list-field name json = do
+  value <-? field name json
+  items value
+
+-- | A member that holds padded Base64.
+bytes-field: String -> Json -> Option Bytes
+bytes-field name json = do
+  encoded <-? text-field name json
+  result-to-option (base64-decode encoded)
+
+bool-field: String -> Json -> Option Bool
+bool-field name json = case field name json of
+  Some (JBool value) -> Some value
+  _ -> None
+
+-- | An object of record CIDs, with keys read by the given parser.
+entries: forall k. (String -> Option k) -> Json -> Option (List (k, Cid))
+entries parse-name json = do
+  named <-? members json
+  traverse (entry parse-name) named
+
+entry: forall k. (String -> Option k) -> (String, Json) -> Option (k, Cid)
+entry parse-name (name, value) = do
+  key <-? parse-name name
+  encoded <-? text value
+  cid <-? parse-cid encoded
+  Some (key, cid)
+
+tree-entries: Json -> Option (List (TreeKey, Cid))
+tree-entries json = entries tree-key json
+
+repo-entries: Json -> Option (List (RepoPath, Cid))
+repo-entries json = entries parse-path json
+
+compare-text: String -> String -> Ordering
+compare-text a b = if a < b then LT else if a == b then EQ else GT
+
+by-name: (String, Json) -> (String, Json) -> Ordering
+by-name (a, _) (b, _) = compare-text a b
+
+-- | The same JSON with every object's members sorted by name.
+#[diverges]
+canonical: Json -> Json
+canonical json = case json of
+  JArr value rest -> JArr (canonical value) (canonical rest)
+  JObj _ _ _ -> case members json of
+    Some listed -> object (map (\(name, value) -> (name, canonical value)) (sort-by by-name listed))
+    None -> json
+  _ -> json
+
+-- | Equality that ignores the order of object members.
+same-json: Json -> Json -> Bool
+same-json a b = print-json (canonical a) == print-json (canonical b)
+
+sorted-cids: List Block -> List String
+sorted-cids blocks = sort (map (\block -> render-cid (block-cid block)) blocks)

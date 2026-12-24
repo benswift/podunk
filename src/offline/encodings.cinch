@@ -1,0 +1,186 @@
+-- The data model: CBOR, CIDs, Base64 and damaged archives.
+import buffer
+import car
+import category/functor ((<$>))
+import cbor (encode, decode)
+import content
+import data/bytes
+import data/bytes/build (bytes-concat)
+import data/json
+import data/list
+import data/nat
+import data/option
+import data/result
+import data/string
+import effect/test
+import effect/test/property
+import json (field, members, object, text-field)
+import model
+import offline/inputs
+import relation/eq
+import restore
+import text/base32
+import text/hex (hex-decode)
+import text/scan (string-downcase-ascii, string-upcase-ascii)
+import tree
+
+export encoding-cases
+
+encoded: Json -> Option Bytes
+encoded json = encode <$> record-from-json json
+
+reversed: Json -> Option Json
+reversed json = (\listed -> object (reverse listed)) <$> members json
+
+-- | A value, its block and its CID from the TypeScript encoder.
+value-checks: Json -> Option (List Check)
+value-checks item = do
+  value <-? field "value" item
+  block <-? bytes-field "cbor" item
+  cid <-? text-field "cid" item
+  backwards <-? reversed value
+  Some [
+    assert "block" (encoded value == Some block),
+    assert "block with its members reversed" (encoded backwards == Some block),
+    assert-eq "CID" cid (render-cid (identify DagCbor block)),
+    holds "decoded value" ((\found -> same-json (to-json found) value) <$> decode block)]
+
+-- | Random bytes, with the CIDs made from a separate SHA-256.
+payload-checks: Json -> Option (List Check)
+payload-checks item = do
+  payload <-? bytes-field "payload" item
+  raw <-? text-field "raw" item
+  dag-cbor <-? text-field "dagCbor" item
+  Some [
+    assert-eq "raw CID" raw (render-cid (identify Raw payload)),
+    assert-eq "DAG-CBOR CID" dag-cbor (render-cid (identify DagCbor payload)),
+    assert "raw CID parses" (link-ok raw),
+    assert "DAG-CBOR CID parses" (link-ok dag-cbor)]
+
+link-ok: String -> Bool
+link-ok text = (render-cid <$> parse-cid text) == Some text
+
+compared: [IO] List TestCase
+compared = suite "blocks" (\json -> do
+  values <-? list-field "values" json
+  payloads <-? list-field "payloads" json
+  Some (append-list
+    (cases-for "CBOR value" value-checks values)
+    (cases-for "CID of random bytes" payload-checks payloads)))
+
+-- | The record `{"b":{"$bytes":…}}`.
+bytes-record: String -> Json
+bytes-record text = object [("b", object [("$bytes", JStr text)])]
+
+-- The data model makes padding optional. A valid Lexicon fixture uses "123",
+-- whose last bits are not zero.
+base64-spellings: TestCase
+base64-spellings = TestCase "Base64 spellings of $bytes" (\_ -> concat [
+  map (\text -> assert text (encoded (bytes-record text) == encoded (bytes-record "aGk"))) ["aGk=", "aGl", "aGl="],
+  [assert "123" (is-some (encoded (bytes-record "123")))],
+  map (\text -> assert text (is-none (encoded (bytes-record text))))
+    ["a", "=", "aGk==", "aGk=aGk=", "aG-_", "aG k", "aGk\n", "\raGk"]])
+
+-- | A CID with an arbitrary version and codec.
+address: List (InRange 0 255 Nat) -> String
+address prefix =
+  let digest = slice-from 4 (cid-bytes (identify Raw (bytes-new 0)))
+  in string-concat "b" (string-downcase-ascii (base32-raw-encode Base32Standard (bytes-concat [bytes-from-list prefix, digest])))
+
+slice-from: Nat -> Bytes -> Bytes
+slice-from start bytes = maybe (bytes-new 0) (\(_, rest) -> rest) (split-bytes start bytes)
+
+invalid-links: TestCase
+invalid-links = TestCase "invalid links" (\_ ->
+  let cid = render-cid (identify Raw (bytes-new 0)) in
+  let size = string-byte-length cid in
+  assert "the plain spelling is valid" (link-ok cid && address [1, 85, 18, 32] == cid) :
+    map (\text -> assert text (is-none (parse-cid text))) [
+      string-upcase-ascii cid,
+      string-concat cid "=",
+      string-slice-bytes cid 1 size,
+      string-concat (string-slice-bytes cid 0 (saturating-sub size 1)) "b",
+      address [1, 112, 18, 32],
+      address [0, 85, 18, 32]])
+
+malformed-cbor: TestCase
+malformed-cbor = TestCase "malformed CBOR" (\_ -> map (\text -> assert text (rejected text)) [
+  "", "a0ff", "a16161", "a161611801", "a16161ff", "a1616161ff", "a2616101616102",
+  "a2616201616102", "bf616101ff", "a10100", "a16161fa3f800000",
+  "a161611b8000000000000000", "a16161d82a4100", "a161615bffffffffffffffff",
+  string-concat-all ["a16161", string-repeat 70 "81", "00"]])
+
+rejected: String -> Bool
+rejected text = case hex-decode text of
+  Ok bytes -> is-none (decode bytes)
+  Err _ -> False
+
+integer-limits: TestCase
+integer-limits = TestCase "integers have 64 signed bits" (\_ -> append-list
+  (map (\n -> holds "round trip" (survives n)) [-9223372036854775808, 9223372036854775807])
+  (map (\n -> assert "rejected" (is-none (encoded (number n)))) [-9223372036854775809, 9223372036854775808]))
+
+number: Int -> Json
+number n = object [("n", JNum n)]
+
+survives: Int -> Option Bool
+survives n = do
+  block <-? encoded (number n)
+  value <-? decode block
+  Some (same-json (to-json value) (number n))
+
+round-trip: TestCase
+round-trip = TestCase "generated integers and bytes survive a round trip" (\_ -> [
+  passes "integers" (prop-check (gen-int 9223372036854775807) (\n -> survives n == Some True)),
+  passes "payload CIDs" (prop-check (gen-list 40 gen-u64) (\words ->
+    let payload = string-to-bytes (string-concat-all (map string-from-u64 words))
+    in link-ok (render-cid (identify Raw payload))))])
+
+passes: forall e a. String -> Result e a -> Check
+passes name result = assert name (is-ok result)
+
+empty-tree: Option Bytes
+empty-tree = (\(root, children) -> write-car root children) <$> tree-blocks []
+
+corrupt-archives: TestCase
+corrupt-archives = TestCase "damaged archives" (\_ -> from-option [assert "empty tree" False] (do
+  archive <-? empty-tree
+  let size = bytes-len archive
+  body <-? try-slice archive 0 (saturating-sub size 1)
+  last <-? bytes-at archive (saturating-sub size 1)
+  first <-? bytes-at archive 0
+  header <-? try-slice archive 0 (first + 1)
+  rest <-? try-slice archive (first + 1) (saturating-sub size (first + 1))
+  tail <-? try-slice archive 1 (saturating-sub size 1)
+  let flipped = if last < 255 then last + 1 else 0
+  -- The last archive repeats a node, so every hash is right and the tree
+  -- still has a block too many.
+  doubled <-? read-car (bytes-concat [archive, rest])
+  (root, _) <-? read-car archive
+  Some [
+    assert "truncated" (is-none (read-car body)),
+    assert "extra byte" (is-none (read-car (bytes-concat [archive, bytes-of 0]))),
+    assert "changed byte" (is-none (read-car (bytes-concat [body, bytes-of flipped]))),
+    assert "long length" (is-none (read-car (bytes-concat (replicate 12 (bytes-of 128))))),
+    assert "wide length" (is-none (read-car (bytes-concat [bytes-of (first + 128), bytes-of 0, tail]))),
+    assert "header alone" (is-none (read-car header)),
+    assert "repeated node keeps its root" (fst-cid doubled == root),
+    assert "repeated node is not a tree" (is-none (restore-tree root (snd-blocks doubled)))]))
+
+fst-cid: (Cid, List Block) -> Cid
+fst-cid (cid, _) = cid
+
+snd-blocks: (Cid, List Block) -> List Block
+snd-blocks (_, blocks) = blocks
+
+bytes-at: Bytes -> Nat -> Option Nat
+bytes-at bytes i = if i < bytes-len bytes then Some (bytes-get bytes i) else None
+
+-- | One byte. A value out of range becomes zero.
+bytes-of: Nat -> Bytes
+bytes-of n = if n <= 255 then bytes-from-list (Cons n Nil) else bytes-new 1
+
+encoding-cases: [IO] List TestCase
+encoding-cases = do
+  generated <- compared
+  append-list generated [base64-spellings, invalid-links, malformed-cbor, integer-limits, round-trip, corrupt-archives]

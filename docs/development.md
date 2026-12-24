@@ -4,31 +4,28 @@
 mise trust
 mise install
 mise run setup
-mise run build
-mise run run -- recordkey self
-mise run run -- tid 3jzfcijpj2z2a
-mise run run -- atidentifier did:web:example.com
-mise run run -- cbor '{"n":1}'
 mise run check
 mise run test
 ```
 
-A valid identifier prints `valid:` followed by its original spelling. Rejection prints `invalid`. Both exit successfully. The `cbor` operation returns padded Base64. An unknown operation or wrong argument count exits 2.
+`mise run test` builds src/offline.cinch and runs it from the repository root. It prints a line for each case and a summary of the failures. The cases are in src/offline and use `effect/test` from the standard library. All of them run in one process, so a crash ends the run.
 
-The default tests run offline after setup and the first build. Run `mise run conformance` to regenerate [the report](../CONFORMANCE.md) and conformance.json. To update the CC0 snapshot from a clean vendor tree run `mise exec -- sh tools/update-interop.sh FULL_COMMIT_SHA` and review both diffs. To update Cinch, write the full commit hash to tools/cinch-revision, run `mise run setup` and build the server, because `cinch check` does not report code generation errors. The formatter covers Python tooling. The smoke task exits 2 until a Bluesky browser client runs locally with the two test accounts.
+The tests run offline after setup. `mise run conformance` regenerates [the report](../CONFORMANCE.md) and conformance.json, and `mise run test` does so too. To update the CC0 snapshot from a clean vendor tree run `mise exec -- sh tools/update-interop.sh FULL_COMMIT_SHA` and review both diffs. To update Cinch, write the full commit hash to tools/cinch-revision, run `mise run setup` and build the server, because `cinch check` does not report code generation errors. The formatter covers Python tooling. The smoke task exits 2 until a Bluesky browser client runs locally with the two test accounts.
 
-Two upstream discrepancies are pinned by exact position. One NSID fixture exceeds the specified authority limit, and the report still counts it as FAIL. The incremental TypeScript MST differs from Cinch, Indigo and fresh TypeScript trees after deleting the last key. The tasks print both and pass. Any other failure, or either discrepancy disappearing, fails the run. See [the reproducer](specs/README.md#empty-tree-regression).
+Two upstream discrepancies are pinned by exact position. One NSID fixture exceeds the specified authority limit, and the report still counts it as FAIL. The incremental TypeScript MST differs from Cinch, Indigo and fresh TypeScript trees after deleting the last key. The report names the first and a test pins the second. Any other failure, or either discrepancy disappearing, fails the run. See [the reproducer](specs/README.md#empty-tree-regression).
 
 `mise run probes` exercises the standard library and SQLite FFI separately from the identifier suite. See [Cinch notes](../CINCH.md) for dependencies.
 
-To exercise the tree builder and restore its node archive, run the following after building.
+## Reference fixtures
 
-```sh
-archive=$(.work/syntax tree-car '{}')
-.work/syntax restore "$archive"
-```
-
-The input maps MST keys to record CIDs. These archives contain tree nodes only.
+The files in fixtures/ pair inputs with the results of the pinned
+TypeScript and Go implementations. After changing a version in
+tools/reference/package.json or a revision in tools/setup.sh, run
+`mise run setup` and `mise run fixtures`, then review the diff. The
+command keeps the inputs and recomputes the results. A run without an
+upstream change leaves the files as they are. fixtures/dpop.json has its
+own command, `mise run fixtures:dpop`, and changes on every run because
+its signatures are random. The keys in the fixtures protect nothing.
 
 ## Loopback HTTP
 
@@ -52,14 +49,7 @@ Run `mise run setup:integration` once, then `mise run test:integration` to launc
    tools/check_account.py, and images in tools/check_blobs.py.
 6. Add a row to the [endpoint matrix](specs/endpoints.md).
 
-## Signed repository experiment
-
-```sh
-mise run verify-build
-.work/verify init ES256 did:web:repository.test 3jzfcijpj2z2a '{"app.example.record/self":{"$type":"app.example.record","text":"hello"}}'
-```
-
-This local experiment returns a public key and CAR in Base64. It generates a fresh signing key for one commit and discards the key. It cannot update an existing identity. The integration tests use disposable identities and never register them.
+## Serve a repository snapshot
 
 To serve a trusted local snapshot, run `mise run server-build` and then
 `.work/server "$EXPECTED_DID" "$PUBLIC_DID_KEY" "$CAR_FILE"`. Supply the

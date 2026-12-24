@@ -17,47 +17,35 @@ _.path = [".work/llvm/usr/lib/llvm-21/bin", ".work/cinch/seed/target/release"]
 run = "sh tools/setup.sh"
 
 [tasks.build]
-run = "cinch build src/main.cinch -o .work/syntax"
-sources = ["src/*.cinch", "tools/setup.sh", "tools/cinch-revision"]
-outputs = [".work/syntax"]
+depends = ["offline-build", "server-build"]
 
-[tasks.run]
-depends = ["build"]
-run = ".work/syntax"
+[tasks.offline-build]
+run = "sh tools/build-native.sh offline"
+sources = ["src/*.cinch", "src/offline/*.cinch", "native/*.c", "tools/build-native.sh", "tools/cinch-revision"]
+outputs = [".work/offline"]
+
+[tasks.check]
+run = ["ruff check tools", "ruff format --check tools", "cinch check src/offline.cinch"]
+
+[tasks.test]
+depends = ["offline-build"]
+run = [".work/offline", ".work/offline conformance"]
+
+[tasks.conformance]
+depends = ["offline-build"]
+run = ".work/offline conformance"
+
+[tasks.fixtures]
+run = "node tools/reference/fixtures.mjs"
+
+[tasks."fixtures:dpop"]
+run = "node tools/appview/dpop.mjs"
+
+[tasks.clean]
+run = "rm -rf src/build probes/build .work/*.o .work/offline .work/offline.ll* .work/server .work/server.ll* .work/pq .work/pq.ll* .work/verify .work/verify.ll*"
 
 [tasks.fmt]
 run = "ruff format tools"
-
-[tasks.check]
-depends = ["verify-build"]
-run = ["ruff check tools", "ruff format --check tools", "cinch check src/main.cinch"]
-
-[tasks."test:unit"]
-depends = ["build","pq-build"]
-run = "uv run --no-project python -B -m unittest discover -s tools"
-
-[tasks."test:property"]
-depends = ["build"]
-run = "uv run --no-project python -B tools/generated.py property"
-
-[tasks."test:differential"]
-run = "mise run --continue-on-error test:reference ::: test:trees"
-
-[tasks."test:trees"]
-depends = ["build"]
-run = "uv run --no-project python -B tools/trees.py"
-
-[tasks."test:reference"]
-depends = ["build","verify-build"]
-run = ["uv run --no-project python -B tools/generated.py differential", "node tools/reference/signatures.mjs", "uv run --no-project python -B tools/repositories.py", "node tools/reference/import.mjs", "node tools/reference/diff.mjs", "node tools/reference/slice.mjs"]
-
-[tasks.conformance]
-depends = ["lex-build", "build", "verify-build"]
-run = "uv run --no-project python -B tools/conformance.py"
-
-[tasks.test]
-depends = ["lex-build", "build", "verify-build"]
-run = "mise run --continue-on-error test:unit ::: test:property ::: test:differential ::: conformance"
 
 [tasks."test:integration"]
 depends = ["server-build", "verify-build"]
@@ -65,12 +53,6 @@ run = ["LOG_ENABLED=false uv run --no-project python -B tools/integration.py", "
 
 [tasks."test:smoke"]
 run = "echo 'UNSUPPORTED - isolated Bluesky browser client required' >&2; exit 2"
-
-[tasks.clean]
-run = "rm -rf .work/lex .work/lex.ll* .work/graphemes.o .work/pq .work/pq.ll* .work/server .work/server.ll* src/build probes/build .work/verify .work/verify.ll* .work/*-ecdsa.o .work/*-sign.o .work/syntax .work/syntax.ll*"
-
-[tasks."test:interop"]
-depends = ["conformance"]
 
 [tasks.probes]
 run = "sh tools/probes.sh"
@@ -106,11 +88,6 @@ run = "uv run --no-project python -B tools/package_local.py"
 depends = ["package"]
 run = "uv run --no-project python -B tools/check_package.py"
 
-[tasks.lex-build]
-run = "sh tools/build-lex.sh"
-sources = ["src/*.cinch", "native/graphemes.c", "tools/build-lex.sh", "tools/cinch-revision"]
-outputs = [".work/lex"]
-
 [tasks."setup:relay"]
 run = ["sh tools/setup.sh relay", "cd .work/indigo && go build -mod=readonly -o ../test-relay ../../tools/relay/main.go"]
 
@@ -136,9 +113,6 @@ run = "sh tools/check_vm.sh"
 [tasks."test:migration"]
 depends = ["server-build"]
 run = ["uv run --no-project python -B tools/check_migration.py", "uv run --no-project python -B tools/check_rotation.py"]
-
-[tasks."test:dpop"]
-run = ["cinch build src/proofcheck.cinch -o .work/proofcheck", "node tools/appview/dpop.mjs"]
 
 [tasks."test:oauth"]
 depends = ["server-build"]

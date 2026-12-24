@@ -2,7 +2,7 @@
 
 [Record keys](https://atproto.com/specs/record-key) and [TIDs](https://atproto.com/specs/tid) use syntax/recordkey_* and syntax/tid_* in vendor/interop. The fixture reader follows [the TypeScript suite](https://github.com/bluesky-social/atproto/blob/c359beb45a1565b88ccae524c5ba6215e45d2bff/packages/syntax/tests/_utils.ts). Lines starting with # are comments, including #extra. Duplicate inputs retain separate line numbers.
 
-The generated tests call upstream TypeScript validators unchanged at the revision in tools/setup.sh. [Indigo](https://github.com/bluesky-social/indigo/tree/1d18feb3822471dc3d2185a29e79d88bc8d4ae92/atproto/syntax) was inspected for record key behaviour. Its Go tests remain pending. [Smoke](https://github.com/aliceisjustplaying/atproto-smoke/tree/6669808cedbcf624c5e849ac05cf336c12e22953) expects two accounts and a Bluesky browser client. Keep it disconnected until the browser client can run against both local PDS instances without public traffic.
+fixtures/syntax.json holds generated spellings with the verdict of the upstream TypeScript validators, unchanged at the revision in tools/setup.sh. [Indigo](https://github.com/bluesky-social/indigo/tree/1d18feb3822471dc3d2185a29e79d88bc8d4ae92/atproto/syntax) was inspected for record key behaviour. Its Go tests remain pending. [Smoke](https://github.com/aliceisjustplaying/atproto-smoke/tree/6669808cedbcf624c5e849ac05cf336c12e22953) expects two accounts and a Bluesky browser client. Keep it disconnected until the browser client can run against both local PDS instances without public traffic.
 
 [DIDs](https://atproto.com/specs/did), [handles](https://atproto.com/specs/handle) and their union use syntax/did_*, syntax/handle_* and syntax/atidentifier_*. Parsing preserves spelling. Identity resolution and registration require additional checks, including DID percent encoding and handle policy.
 
@@ -10,37 +10,36 @@ The generated tests call upstream TypeScript validators unchanged at the revisio
 
 NSID valid line 4 has a 283-character authority. The specification caps it at 253. TypeScript accepts this fixture and [Indigo's parser](https://github.com/bluesky-social/indigo/blob/1d18feb3822471dc3d2185a29e79d88bc8d4ae92/atproto/syntax/nsid.go) checks only the overall and per-label limits. Preserve the disagreement and the 253/254 boundary tests. See [issue 5](https://github.com/benswift/podunk/issues/5).
 
-[Data model CID profile](https://atproto.com/specs/data-model#link-and-cid-formats) uses CIDv1, SHA-256 and raw or DAG-CBOR. tools/test_content.py compares hashes of supplied CBOR bytes with data-model/data-model-fixtures.json and generated binary inputs with Python hashlib. The syntax/cid_* fixtures include general multibase strings and other codecs. The narrower AT link parser cannot establish general syntax conformance.
+[Data model CID profile](https://atproto.com/specs/data-model#link-and-cid-formats) uses CIDv1, SHA-256 and raw or DAG-CBOR. src/offline/encodings.cinch compares generated binary inputs with CIDs whose SHA-256 comes from OpenSSL. The syntax/cid_* fixtures include general multibase strings and other codecs. The narrower AT link parser cannot establish general syntax conformance.
 
-The data-model-valid and data-model-invalid arrays exercise JSON input validation through Text.Json and the conversion to `Value` in src/model.cinch. The top level must be a map, so a bare link or bytes object is rejected. These cases cover numeric forms, nested lists, typed objects, links, binary fields and blobs. Duplicate keys and extreme number spellings need direct string tests because a Python JSON round trip can alter them.
+The data-model-valid and data-model-invalid arrays exercise JSON input validation through Text.Json and the conversion to `Value` in src/model.cinch. The top level must be a map, so a bare link or bytes object is rejected. These cases cover numeric forms, nested lists, typed objects, links, binary fields and blobs. No case covers duplicate keys or extreme number spellings.
 
-The data model makes `=` padding in `$bytes` optional and does not say how strict a decoder should be. src/strings.cinch accepts nonzero spare bits at the end, because the valid Lexicon record fixture holds `123`. It rejects line breaks, as [RFC 4648](https://www.rfc-editor.org/rfc/rfc4648#section-3.3) requires, although the published @atproto/lex-json skips whitespace. tools/test_content.py checks each spelling.
+The data model makes `=` padding in `$bytes` optional and does not say how strict a decoder should be. src/strings.cinch accepts nonzero spare bits at the end, because the valid Lexicon record fixture holds `123`. It rejects line breaks, as [RFC 4648](https://www.rfc-editor.org/rfc/rfc4648#section-3.3) requires, although the published @atproto/lex-json skips whitespace. src/offline/encodings.cinch checks each spelling.
 
 A blob reference must link to a raw CID. The same Lexicon fixture links one to a DAG-CBOR CID, so src/lexicon.cinch checks only that the text could be a CID. The conversion to `Value` applies the stricter rule to every record before a write. See [issue 8](https://github.com/benswift/podunk/issues/8).
 
-For data-model-fixtures.json the harness encodes each JSON document, compares the decoded bytes against cbor_base64 and compares its derived CID. Generated comparisons also call the published @atproto/lex-cbor 0.1.13 encode and cidForLex functions with permuted object keys. These are separate from the official case counts.
+For data-model-fixtures.json the report encodes each JSON document, compares the bytes against cbor_base64, reads them back and compares the derived CID. fixtures/blocks.json holds generated values with the output of the published @atproto/lex-cbor 0.1.13 encode and cidForLex functions. The test also encodes each value with its members reversed. These are separate from the official case counts.
 
-[MST](https://atproto.com/specs/repository) utility cases use mst/common_prefix.json, key_heights.json and example_keys.txt. The second character of each generated example is the expected height, as in [Indigo](https://github.com/bluesky-social/indigo/blob/1d18feb3822471dc3d2185a29e79d88bc8d4ae92/atproto/repo/mst/util_interop_test.go). Base64 transports arbitrary byte prefixes, including NUL. These inputs do not test tree construction.
+[MST](https://atproto.com/specs/repository) utility cases use mst/common_prefix.json, key_heights.json and example_keys.txt. The second character of each generated example is the expected height, as in [Indigo](https://github.com/bluesky-social/indigo/blob/1d18feb3822471dc3d2185a29e79d88bc8d4ae92/atproto/repo/mst/util_interop_test.go). These inputs do not test tree construction.
 
-tools/trees.py adapts the four known maps from [Indigo TestInteropKnownMaps](https://github.com/bluesky-social/indigo/blob/1d18feb3822471dc3d2185a29e79d88bc8d4ae92/atproto/repo/mst/mst_interop_test.go) and [TypeScript mst.test.ts](https://github.com/bluesky-social/atproto/blob/c359beb45a1565b88ccae524c5ba6215e45d2bff/packages/repo/tests/mst.test.ts). It asks @atproto/repo 0.13.0 for each expected root, including empty and single-leaf maps. The remaining cases compare deterministic permutations and both roots in each firehose fixture. The [commit proof tests](https://github.com/bluesky-social/atproto/blob/c359beb45a1565b88ccae524c5ba6215e45d2bff/packages/repo/tests/commit-proofs.test.ts) are adapted in tools/reference/proof.mjs. Cinch generates the covering CAR. TypeScript checks its exact block set and bytes, then inverts each permutation using only that proof. Native inversion of partial trees remains open.
+fixtures/trees.json includes the four known maps from [Indigo TestInteropKnownMaps](https://github.com/bluesky-social/indigo/blob/1d18feb3822471dc3d2185a29e79d88bc8d4ae92/atproto/repo/mst/mst_interop_test.go) and [TypeScript mst.test.ts](https://github.com/bluesky-social/atproto/blob/c359beb45a1565b88ccae524c5ba6215e45d2bff/packages/repo/tests/mst.test.ts). Each expected root and archive comes from @atproto/repo 0.13.0, including empty and single-leaf maps. The remaining cases compare deterministic permutations and both roots in each firehose fixture. The [commit proof tests](https://github.com/bluesky-social/atproto/blob/c359beb45a1565b88ccae524c5ba6215e45d2bff/packages/repo/tests/commit-proofs.test.ts) are adapted in tools/reference/fixtures.mjs. It writes the block set of each covering proof after inverting every permutation of the edits with only those blocks. The Cinch proof must have the same set. Native inversion of partial trees remains open.
 
-[CAR v1](https://ipld.io/specs/transport/car/carv1/) is tested against @atproto/car 0.1.2. The TypeScript reader loads each exported tree and enumerates the key/CID pairs. Every block must match the independently constructed TypeScript tree by CID and bytes. The Cinch reader checks both writers' archives. Corruption tests exercise truncated payloads, overlong length encodings, missing root blocks and modified content.
+[CAR v1](https://ipld.io/specs/transport/car/carv1/) is tested against archives from @atproto/car 0.1.2. Cinch must write the same blocks for each tree, and read its own archive and the TypeScript one back into the same key/CID pairs. Each block is checked against its CID. Corruption tests exercise truncated payloads, overlong length encodings, missing root blocks and modified content.
 
-[Cryptography](https://atproto.com/specs/cryptography) uses crypto/signature-fixtures.json. The verifier checks the compressed key against did:key and the declared algorithm, accepts compact 64-byte signatures and requires low S. Both curves also run against disposable keys from @atproto/crypto 0.5.9 with original and altered messages. W3C private-to-public vectors remain separate.
+[Cryptography](https://atproto.com/specs/cryptography) uses crypto/signature-fixtures.json. The verifier checks the compressed key against did:key and the declared algorithm, accepts compact 64-byte signatures and requires low S. fixtures/signatures.json holds signatures by @atproto/crypto 0.5.9 on both curves, with original and altered messages. fixtures/points.json holds the public points that OpenSSL derives from the W3C private keys.
 
 [Lexicon string formats](https://atproto.com/specs/lexicon) use the upstream datetime, language, URI and CID text files. Date and language checks include the parse-invalid cases. The language parser follows strict parseLanguageString for primary tags, variants and extensions. The lexical CID candidate check follows [Indigo ParseCID](https://github.com/bluesky-social/indigo/blob/1d18feb3822471dc3d2185a29e79d88bc8d4ae92/atproto/syntax/cid.go). Only parse-cid from the content module can make a CID accepted by the repository. An arbitrary candidate need not be a decodable multibase string.
 
-The signed import harness calls Repo.formatInitCommit with a fixed revision, an isolated did:web name, and disposable keys from both supported curves. It checks the DID, revision, root and recovered documents. Import with a different expected DID or a different public key must fail.
+fixtures/repositories.json holds repositories from Repo.formatInitCommit with a fixed revision, an isolated did:web name and fixed test keys on both supported curves. The test checks the DID, revision, root and recovered documents. Import with a different expected DID or a different public key must fail.
 
-For the reverse direction tools/reference/import.mjs calls Cinch with disposable record maps, verifies the CAR using the official verifyRepoCar, opens the resulting repository and compares all records, DID and revision. These are fresh version-3 commits with null prev, under both supported algorithms.
+For the reverse direction the test signs the same records in Cinch with a new key on each curve. The data root must equal the TypeScript root, and Cinch must verify the result. The integration suite passes live ES256 archives to the official verifyRepoCar. TypeScript doesn't read an ES256K archive from Cinch, and the server doesn't sign with that curve.
 
 ## Empty tree regression
 
-The same 100 edits also run against one [Indigo tree](https://github.com/bluesky-social/indigo/blob/1d18feb3822471dc3d2185a29e79d88bc8d4ae92/atproto/repo/mst/tree.go). Its Remove method resets the height to zero when the root becomes empty. All 100 roots agree with Cinch and the fresh TypeScript trees. Run `mise run setup` to build the Go helper before testing offline.
+The same 100 edits also run against one [Indigo tree](https://github.com/bluesky-social/indigo/blob/1d18feb3822471dc3d2185a29e79d88bc8d4ae92/atproto/repo/mst/tree.go). Its Remove method resets the height to zero when the root becomes empty. All 100 roots agree with Cinch and the fresh TypeScript trees.
 
-Run `mise run test:differential`. The seeded history in tools/trees.py
-compares each edit with both a newly constructed TypeScript tree and
-a long-lived one. A minimal example uses the same CID for all writes.
+fixtures/history.json holds a history with the roots of a newly
+constructed TypeScript tree and a long-lived one after each edit. A minimal example uses the same CID for all writes.
 
 1. Insert `app.example.record/5`.
 2. Delete it.
@@ -60,11 +59,11 @@ The test keeps the incremental comparison separate from the fixture totals.
 [ML-DSA-65](https://csrc.nist.gov/pubs/fips/204/final) signs the exported
 CAR independently of the [AT Protocol signature](https://atproto.com/specs/cryptography).
 The [local format](../decisions/003-post-quantum.md) has no official AT
-Protocol fixtures. `tools/test_pq.py` checks OpenSSL signatures in Cinch.
+Protocol fixtures. `src/offline/proofs.cinch` checks OpenSSL signatures in Cinch.
 `tools/integration.py` checks the reverse direction, modified bytes, startup
 checks and hybrid TLS negotiation. These tests run outside the fixture totals.
 
-The [Lexicon specification](https://atproto.com/specs/lexicon) maps to vendor/interop/lexicon. The runner loads the catalogue directly and checks schema and record cases via src/lex.cinch. These fixtures cover a subset of schema rules. They do not establish complete meta-schema validation or XRPC coverage.
+The [Lexicon specification](https://atproto.com/specs/lexicon) maps to vendor/interop/lexicon. src/offline/conformance.cinch loads the catalogue and checks schema and record cases. These fixtures cover a subset of schema rules. They do not establish complete meta-schema validation or XRPC coverage.
 
 src/lexicon.cinch parses every document before it checks a record, so one malformed schema fails the whole catalogue. A union tag can name a main definition as `nsid` or `nsid#main`, as in [refsContainType](https://github.com/bluesky-social/atproto/blob/c359beb45a1565b88ccae524c5ba6215e45d2bff/packages/lexicon/src/validators/complex.ts#L197-L210). A bare `#name` tag matches no variant, because a record has no document to resolve it against. References can recurse, and a check fails past 64 levels.
 
@@ -141,8 +140,9 @@ service endpoint. It activates the destination and deactivates the source throug
 
 ## OAuth proof checks
 
-Run `mise run setup:appview` and `mise run test:dpop`. The test uses
-jose to sign ES256 proofs and compute the public key thumbprint.
+fixtures/dpop.json holds ES256 proofs signed by jose and the public key
+thumbprint it computes. To replace them, run `mise run setup:appview` and
+`mise run fixtures:dpop`.
 Cinch checks the signature with crypto/ecdsa and validates the request
 method, target, timestamp, nonce and access token hash. The caller
 must bind the verified key to the grant and reject repeated proof IDs.
@@ -165,8 +165,8 @@ submits 201 operations and a request over the local 65,536-byte limit,
 checks that the archive is unchanged, then verifies the next sequence
 and a 200-operation diff with `@atproto/repo`. Record writes construct and check the CAR
 slice before updating SQLite. Live delivery and replay call the same
-function. The [boundary test](../../tools/reference/slice.mjs) builds
-signed TypeScript archives of 2,000,000 and 2,000,001 bytes. The diff
+function. The boundary test in src/offline/repositories.cinch signs
+archives of 2,000,000 and 2,000,001 bytes. The diff
 from an empty tree includes all the new blocks. Both archives must
 verify, and only the first can form a commit event.
 
