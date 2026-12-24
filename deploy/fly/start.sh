@@ -8,8 +8,8 @@ trap 'exit 0' INT TERM
 
 # The operator writes /data/did once the account is complete, and /data/hold to
 # keep podunk stopped.
-held() { [ ! -f /data/did ] || [ -f /data/hold ]; }
-if held; then echo 'Waiting until /data/did exists and /data/hold does not'; fi
+held() { [ ! -r /data/did ] || [ -e /data/hold ]; }
+if held; then echo 'Waiting until /data/did is readable and /data/hold is gone'; fi
 while held; do sleep 2; done
 did=$(cat /data/did)
 cd /data/podunk

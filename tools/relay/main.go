@@ -6,8 +6,9 @@
 // the server that the second line of input describes.
 //
 // With -plc, the relay starts without a server and takes no input. It prints the
-// address for crawl requests, follows the server called -name when one asks for
-// it, finds accounts in that PLC directory and prints each event it forwards.
+// address for crawl requests and for an account's latest commit, follows the
+// server called -name when one asks for it, finds accounts in that PLC directory
+// and prints each event it forwards.
 package main
 
 import (
@@ -96,6 +97,23 @@ func crawl(r *relay.Relay, name, host string, req *http.Request) error {
 		return err
 	}
 	return r.SubscribeToHost(req.Context(), host, true, true)
+}
+
+// The newest commit that the relay has, as Indigo's own handler gives it.
+func latest(r *relay.Relay, req *http.Request) (*comatproto.SyncGetLatestCommit_Output, error) {
+	did, err := syntax.ParseDID(req.URL.Query().Get("did"))
+	if err != nil {
+		return nil, err
+	}
+	account, err := r.GetAccount(req.Context(), did)
+	if err != nil {
+		return nil, err
+	}
+	repo, err := r.GetAccountRepo(req.Context(), account.UID)
+	if err != nil {
+		return nil, err
+	}
+	return &comatproto.SyncGetLatestCommit_Output{Cid: repo.CommitCID, Rev: repo.Rev}, nil
 }
 
 func describe(evt *stream.XRPCStreamEvent) string {
@@ -198,11 +216,21 @@ func main() {
 	}
 	if *plc != "" {
 		r.HostChecker = &relay.HostClient{Client: http.DefaultClient, UserAgent: cfg.UserAgent}
-		requests := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		routes := http.NewServeMux()
+		routes.HandleFunc("POST /xrpc/com.atproto.sync.requestCrawl", func(w http.ResponseWriter, req *http.Request) {
 			if err := crawl(r, *name, host, req); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 			}
-		}))
+		})
+		routes.HandleFunc("GET /xrpc/com.atproto.sync.getLatestCommit", func(w http.ResponseWriter, req *http.Request) {
+			commit, err := latest(r, req)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusNotFound)
+				return
+			}
+			check(json.NewEncoder(w).Encode(commit))
+		})
+		requests := httptest.NewServer(routes)
 		defer requests.Close()
 		fmt.Println(requests.URL)
 	} else {

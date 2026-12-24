@@ -295,7 +295,9 @@ first. The build downloads Ubuntu's packages, and the tests use no public networ
 They check the open ports and routes, the privileges of each program, what
 survives a restart, and an account that podunk can't use. The last one follows
 the launch commands from an empty volume, with Bluesky's PLC directory in memory
-and Indigo's relay, until the relay's subscriber receives the bot's posts.
+and Indigo's relay, until the relay's subscriber receives the bot's posts. Then it
+copies the account, deletes the volume and restores the copy on a new one, and
+the relay follows the account again.
 
 A published port stands in for Fly's proxy and `podman exec` for `fly ssh`. How
 Fly mounts the volume, restarts a Machine and forwards requests is untested. To

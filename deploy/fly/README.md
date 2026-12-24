@@ -11,12 +11,14 @@ listens on 127.0.0.1. The other routes need `fly ssh console`.
 
 [start.sh](start.sh) runs podunk, Caddy and the bot as one unprivileged user, and
 starts the bot again every hour. When podunk or Caddy ends, the script ends and
-Fly restarts the Machine. The volume holds everything that must last:
+Fly restarts the Machine. An [hourly workflow](../../.github/workflows/podunk-post.yml)
+on GitHub copies the account and checks that Bluesky has its newest post. The
+volume holds everything that must last:
 
 | Path | Purpose |
 |---|---|
 | /data/podunk | The account's keys, database, images and settings, and the bot's |
-| /data/did | The account's DID. Podunk starts when this file exists |
+| /data/did | The account's DID. Podunk starts once it can read this file |
 | /data/hold | Podunk, Caddy and the bot don't start while this file exists |
 
 Run the commands below in this folder, where `fly` finds fly.toml.
@@ -57,6 +59,15 @@ fly ssh sftp put bot.json /data/podunk/bot.json
 fly ssh console -C "sh -c 'echo did:plc:... >/data/did'"
 ```
 
+Fetch the files that a [restore](#restore) needs. Save them in a password manager
+with bot.json, then delete them from your computer.
+
+```sh
+fly ssh sftp get /data/podunk/signing.pem
+fly ssh sftp get /data/podunk/mldsa.seed
+fly ssh sftp get /data/podunk/mldsa.pub
+```
+
 `goat resolve podunk-post.fly.dev` must now print the DID document that names this
 server. Ask Bluesky's relay to follow the server, and wait until it does. What is
 written before then may never reach Bluesky.
@@ -78,6 +89,29 @@ rm bot.stop
 runuser -u podunk -- /opt/podunk/bin/bot run "$(cat /data/did)" 2583
 ```
 
+Last, start the hourly copies.
+
+```sh
+gh variable set PODUNK_POST_DID --body did:plc:...
+```
+
+## Copies and alerts
+
+Each run of the workflow keeps a copy for 90 days, imports it into an empty
+account, and compares the server with Bluesky's relay and AppView. A step that
+hasn't succeeded after five minutes fails the run. GitHub then emails whoever last
+changed the workflow's cron line, if their
+[settings](https://github.com/settings/notifications) ask for failed workflows.
+
+To test the alert, give the workflow a DID that doesn't exist and run it by hand.
+
+```sh
+gh variable set PODUNK_POST_DID --body did:plc:aaaaaaaaaaaaaaaaaaaaaaaa
+gh workflow run podunk-post.yml
+```
+
+`gh variable delete PODUNK_POST_DID` stops the copies.
+
 ## Update
 
 Run `mise run test:fly`, push the image under a new tag and deploy that tag with
@@ -97,3 +131,32 @@ fly machine restart
 If podunk can't use the account or its settings, `fly logs` says so and the
 Machine stays up. Repair the files over `fly ssh console`, then restart the
 Machine.
+
+## Restore
+
+A restore imports a copy with the saved keys. The sessions, the app password and
+whatever the account wrote after the copy are lost. Never start podunk on an old
+snapshot of the volume, because a relay stops following an account whose event
+numbers go back. A snapshot is still a second source for the keys and bot.json.
+
+On your own computer, download the newest copy and add the saved files.
+
+```sh
+gh run list --workflow podunk-post.yml --limit 5
+gh run download RUN --name copy --dir copy
+tar -czf restore.tar.gz copy signing.pem mldsa.seed mldsa.pub bot.json
+```
+
+If the Machine and its volume are gone, deploy the image again, which creates both.
+If they are still there, [stop podunk](#stop-and-repair) and move /data/podunk out
+of the way. Then, while the Machine waits:
+
+```sh
+fly ssh sftp put restore.tar.gz /tmp/restore.tar.gz
+fly ssh console -C "/opt/podunk/fly/restore.sh podunk-post.fly.dev /tmp/restore.tar.gz"
+fly ssh console -C "rm -f /data/hold"
+```
+
+Then remove bot.stop and run the bot, as in the launch. The bot repeats no post. It
+also asks the relay to follow the server again, because a relay gives up after
+about four minutes without an answer.

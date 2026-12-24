@@ -35,7 +35,7 @@ const handles = new Map()
 const idResolver = app.dataplane.idResolver
 idResolver.handle.resolve = async (handle) => handles.get(handle)
 const reader = new AtpAgent({ service: app.url })
-// The directory runs in this process, so it can't stop for these.
+// The directory and the AppView run in this process, so it can't stop for these.
 const run = promisify(execFile)
 
 async function transfer({ did, service }, dir) {
@@ -200,6 +200,7 @@ assert.equal(indexed.author.did, alice.did)
 assert.equal(indexed.author.handle, alice.handle)
 assert.equal(indexed.cid, post.cid)
 assert.equal(indexed.record.text, 'Local test')
+await run('tools/compare.sh', [alice.service, alice.did, alice.service, app.url])
 const follow = await bob.agent.follow(alice.did)
 const followers = async () =>
   (await reader.app.bsky.graph.getFollowers({ actor: alice.did })).data

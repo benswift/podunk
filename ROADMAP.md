@@ -94,7 +94,7 @@ Stages 10 to 12 have a [detailed plan](docs/plan.md).
 - [x] 10.6. Create a did:plc in Cinch with a rotation key held off the server, and let the handle change.
 - [x] 10.7. Write an unofficial Cinch news bot in Cinch that also reposts what people make.
 - [x] 10.8. Package the server for one Fly Machine and rehearse the launch locally.
-- [ ] 10.9. Copy the public repository off the Machine, send alerts and rehearse a restore.
+- [x] 10.9. Copy the public repository off the Machine, send alerts and rehearse a restore.
 - [ ] 10.10. Run the bot's account on the public network for a month.
 - [ ] 11. Choose the next work from the month's results: concurrent requests, public traffic without Caddy, separate block storage, several accounts and types from Lexicons.
 - [ ] 12. Compare Cinch with Rattle in three areas that [diamondback](https://github.com/haileyok/diamondback) covers: the record tree, storage and trust.

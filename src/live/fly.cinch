@@ -6,7 +6,6 @@ import data/list (concat)
 import data/string as string
 import effect/http as http
 import effect/net (Socket)
-import effect/process (Child)
 import effect/test as test
 import effect/throw (Throw, throw, try-throw)
 import live/bot (about, due-days, quiet, saved-merged, settings)
@@ -18,6 +17,7 @@ import live/plc (agrees, register, with-directory)
 import live/sockets
 import live/stub
 import live/web
+import raw-json (object)
 import text/json as json
 import text/scan (string-contains, string-split-on, string-starts-with, string-strip)
 
@@ -38,7 +38,7 @@ podman args = do
 
 -- | Run an action beside a Machine with an empty volume, which this port leads
 -- to. The Machine can reach these ports of this computer.
-with-machine: (port: String) -> (reachable: List String) -> (Machine -> [IO, Throw String] Unit) -> [IO, Throw String] Unit
+with-machine: forall a. (port: String) -> (reachable: List String) -> (Machine -> [IO, Throw String] a) -> [IO, Throw String] a
 with-machine port reachable action = do
   let network = string/join ("pasta:-4" : map ("-T," <> _) reachable) ","
   id <- podman ["run", "--detach", "--pull=never", "--restart=always", "--read-only", "--network", network,
@@ -241,59 +241,147 @@ held = do
     restart machine
     awaited "the server answers once it is repaired" (\_ -> answering machine))
 
--- | From an empty volume to a post that a relay's subscriber receives, with the
--- commands in deploy/fly/README.md.
-rehearsal: [IO, Throw String] Unit
-rehearsal = with-directory (\directory -> with-stub (\answers stub -> with-folder (\home -> do
+-- | What stands in for the public network, and a folder on the operator's own
+-- computer. The relay finds the Machine on `port`.
+data Network = { directory: String, relay: Running, answers: String, stub: String, home: String, port: String }
+
+with-network: (Network -> [IO, Throw String] Unit) -> [IO, Throw String] Unit
+with-network action = with-directory (\directory -> with-stub (\answers stub -> with-folder (\home -> do
   port <- free-port
+  run "mkdir" [home <> "/relay"]
   let follower = Launch { program = ".work/test-relay", folder = None, env = [("LOG_ENABLED", "false")],
         args = ["-name", public-name, "-plc", directory, port, home <> "/relay"] }
-  run "mkdir" [home <> "/relay"]
-  with-running follower (\relay -> do
-    outside <- gather (port-text _) [stub, relay.address]
-    with-machine port outside (\machine -> do
-      signing <- new-account machine
-      did <- register (Subject { did = "", name = public-name, host = Some public-name }) signing home directory
-      let subject = Subject { did, name = public-name, host = Some public-name }
-      _ <- console machine "cat >/data/podunk/bot.json" (settings stub stub stub relay.address)
-      begin machine did
-      agrees subject directory machine.address
-      requested <- status-with "goat" ["relay", "host", "request-crawl", public-name] [("ATP_RELAY_HOST", relay.address)] ""
-      let (accepted, _) = requested
-      expect "the relay accepts the server" (accepted == 0)
-      ready <- read-line relay.server
-      expect "the relay subscribes" (ready == "subscribed")
-      introduced machine subject answers relay.server)))))
+  with-running follower (\relay -> action (Network { directory, relay, answers, stub, home, port })))))
+
+-- | A Machine with an empty volume, beside the network.
+within: forall a. Network -> (Machine -> [IO, Throw String] a) -> [IO, Throw String] a
+within network action = do
+  outside <- gather (port-text _) [network.stub, network.relay.address]
+  with-machine network.port outside action
+
+-- | What compare.sh says is missing from the relay or the AppView.
+missing: Network -> Machine -> Subject -> [IO, Throw String] String
+missing network machine subject = do
+  answer <- status-of "sh" ["-c", "exec \"$@\" 2>&1", "sh", "tools/compare.sh",
+    machine.address, subject.did, network.relay.address, network.stub] ""
+  let (code, output) = answer
+  text <- need "compare.sh prints text" (string/from-bytes output)
+  expect ("compare.sh explains its status: " <> text) ((code == 0) == (text == ""))
+  text
+
+run-bot: Machine -> [IO, Throw String] String
+run-bot machine = console machine
+  "cd /data/podunk && rm bot.stop && runuser -u podunk -- /opt/podunk/bin/bot run \"$(cat /data/did)\" 2583" ""
+
+-- | From an empty volume to an account that the relay follows.
+launched: Network -> Machine -> [IO, Throw String] Subject
+launched network machine = do
+  signing <- new-account machine
+  did <- register (Subject { did = "", name = public-name, host = Some public-name }) signing network.home network.directory
+  let subject = Subject { did, name = public-name, host = Some public-name }
+  _ <- console machine "cat >/data/podunk/bot.json" (settings network.stub network.stub network.stub network.relay.address)
+  begin machine did
+  agrees subject network.directory machine.address
+  early <- missing network machine subject
+  expect ("the relay doesn't know the account: " <> early) (string-contains "the relay has nothing" early)
+  requested <- status-with "goat" ["relay", "host", "request-crawl", public-name] [("ATP_RELAY_HOST", network.relay.address)] ""
+  let (accepted, _) = requested
+  expect "the relay accepts the server" (accepted == 0)
+  ready <- read-line network.relay.server
+  expect "the relay subscribes" (ready == "subscribed")
+  subject
 
 -- | The profile, the first posts and a write after a restart all reach the
 -- relay's subscriber.
-introduced: Machine -> Subject -> (answers: String) -> (relay: Child) -> [IO, Throw String] Unit
-introduced machine subject answers relay = do
+introduced: Network -> Machine -> Subject -> [IO, Throw String] Unit
+introduced network machine subject = do
   profile <- call-with machine "putRecord" "/opt/podunk/fly/profile.json"
   validity <- text-at ["validationStatus"] profile
   expect "the profile is valid" (validity == "valid")
   commit <- at ["commit"] profile
   expected <- forwarded-as commit
-  first <- read-lines 1 relay
+  first <- read-lines 1 network.relay.server
   expect ("the relay forwards the profile: " <> string/join first ", ") (first == [expected])
   days <- due-days
   merged <- saved-merged
-  answer-with answers (append quiet (about days merged))
-  printed <- console machine "cd /data/podunk && rm bot.stop && runuser -u podunk -- /opt/podunk/bin/bot run \"$(cat /data/did)\" 2583" ""
+  let news = append quiet (about days merged)
+  answer-with network.answers news
+  printed <- run-bot machine
   let posts = string-split-on "\n" printed
   expect ("the bot writes two posts: " <> printed) (map (string-starts-with "putRecord app.bsky.feed.post/" _) posts == [True, True])
-  forwarded <- read-lines 2 relay
+  forwarded <- read-lines 2 network.relay.server
   latest <- query machine.address "sync.getLatestCommit" [("did", subject.did)] 200
   newest <- forwarded-as latest
   expect ("the relay forwards the posts: " <> string/join forwarded ", ") (last forwarded == Some newest)
-  clear-asked answers
+  unseen <- missing network machine subject
+  expect ("the AppView has no posts yet: " <> unseen) (string-contains "the AppView has nothing" unseen)
+  seen <- viewed machine subject
+  answer-with network.answers (seen : news)
+  complete <- missing network machine subject
+  expect ("the relay and the AppView have everything: " <> complete) (complete == "")
+  clear-asked network.answers
   restart machine
   awaited "the bot runs on its own" (\_ -> do
-    requests <- asked answers
+    requests <- asked network.answers
     any (string-contains "app.bsky.feed.like" _) requests)
   written <- write machine subject "after a restart"
-  resumed <- read-lines 1 relay
+  resumed <- read-lines 1 network.relay.server
   expect ("the relay comes back: " <> string/join resumed ", ") (resumed == [written])
+
+-- | The AppView's answer once it has the account's newest post.
+viewed: Machine -> Subject -> [IO, Throw String] (String, Json)
+viewed machine subject = do
+  listed <- query machine.address "repo.listRecords" [("repo", subject.did), ("collection", "app.bsky.feed.post"), ("limit", "1")] 200
+  posts <- at ["records"] listed
+  post <- need "a post" (first-item posts)
+  uri <- text-at ["uri"] post
+  ("GET /xrpc/app.bsky.feed.getPosts?uris=" <> uri, object [("posts", posts)])
+
+-- | What the operator saved after the launch.
+saved: List String
+saved = ["signing.pem", "mldsa.seed", "mldsa.pub", "bot.json"]
+
+-- | Make the hourly copy and add the saved files. The Machine then writes a
+-- record that is in no copy.
+kept: Network -> Machine -> Subject -> [IO, Throw String] Unit
+kept network machine subject = do
+  let home = network.home
+  run "tools/copy.sh" [machine.address, string/concat-all [network.directory, "/", subject.did], home <> "/copy"]
+  each (\name -> ignore (podman ["cp", string/concat-all [machine.id, ":/data/podunk/", name], home])) saved
+  run "tar" (append ["-czf", home <> "/restore.tar.gz", "-C", home, "copy"] saved)
+  lost <- write machine subject "lost"
+  forwarded <- read-lines 1 network.relay.server
+  expect "the relay has the record that the copy lacks" (forwarded == [lost])
+
+-- | Another empty volume takes over. The relay follows the account again, and
+-- the bot repeats nothing.
+returned: Network -> Subject -> Machine -> [IO, Throw String] Unit
+returned network subject machine = do
+  _ <- podman ["cp", network.home <> "/restore.tar.gz", machine.id <> ":/tmp/restore.tar.gz"]
+  _ <- console machine (string/concat-all ["/opt/podunk/fly/restore.sh ", public-name, " /tmp/restore.tar.gz"]) ""
+  awaited "the restored server answers" (\_ -> answering machine)
+  agrees subject network.directory machine.address
+  latest <- query machine.address "sync.getLatestCommit" [("did", subject.did)] 200
+  rev <- text-at ["rev"] latest
+  events <- read-lines 3 network.relay.server
+  expect ("the relay takes the restored account: " <> string/join events ", ") (events == ["identity", "account true", "sync " <> rev])
+  printed <- run-bot machine
+  expect ("the bot repeats nothing: " <> printed) (printed == "")
+  written <- write machine subject "after a restore"
+  resumed <- read-lines 1 network.relay.server
+  expect ("the relay follows the restored account: " <> string/join resumed ", ") (resumed == [written])
+  complete <- missing network machine subject
+  expect ("the relay and the AppView have everything again: " <> complete) (complete == "")
+
+-- | The launch and then a restore, with the commands in deploy/fly/README.md.
+rehearsal: [IO, Throw String] Unit
+rehearsal = with-network (\network -> do
+  subject <- within network (\machine -> do
+    subject <- launched network machine
+    introduced network machine subject
+    kept network machine subject
+    subject)
+  within network (returned network subject _))
 
 port-text: String -> [Throw String] String
 port-text address = do
@@ -305,5 +393,5 @@ cases = do
   a <- scenario "what the image for Fly exposes" exposure
   b <- scenario "the image after a restart" restarts
   c <- scenario "an account that isn't ready" held
-  d <- scenario "a launch without the live network" rehearsal
+  d <- scenario "a launch and a restore without the live network" rehearsal
   [a, b, c, d]
