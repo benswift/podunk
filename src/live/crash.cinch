@@ -1,0 +1,50 @@
+-- Killing the server in the middle of a write.
+import data/list
+import data/machine
+import data/nat
+import data/option
+import data/string
+import effect/process
+import effect/throw
+import live/database
+import live/harness
+import live/local
+import live/web
+import text/json (print-json)
+import text/show (nat-to-string)
+
+export killed-writes
+
+record-query: String -> List (String, String)
+record-query key = [("repo", test-did), ("collection", "app.example.record"), ("rkey", key)]
+
+-- | Kill the server this many milliseconds after a write is sent. The write
+-- may be lost or kept, but an earlier one must still be there and the
+-- repository must verify. The server checks it before it answers.
+killed: String -> Nat -> [IO, Throw String] Unit
+killed account delay = do
+  let name = nat-to-string delay
+  let safe = string-concat "safe-" name
+  wait <- need "a delay" (checked-nat-to-i64 delay)
+  token <- token-of account
+  launch <- launch-local account ["local", test-did]
+  with-running launch (\running -> do
+    _ <- post running.address "createRecord" token (note safe safe) 200
+    let curl = Launch { program = "curl", folder = None, env = [], args = [
+          "-s", "-o", "/dev/null", "-H", string-concat "Authorization: Bearer " token,
+          "-H", "Content-Type: application/json", "--data", print-json (note (string-concat "cut-" name) name),
+          string-concat running.address "/xrpc/com.atproto.repo.createRecord"] }
+    with-child curl (\_ -> do
+      pause wait
+      ignore (child-kill running.server 9)))
+  with-server launch (\address -> do
+    _ <- query address "repo.getRecord" (record-query safe) 200
+    _ <- query-as car-type address "sync.getRepo" [("did", test-did)] 200
+    ())
+  with-database account (\db -> do
+    current <- sql db "SELECT (SELECT archive FROM history_v1 ORDER BY seq DESC LIMIT 1) = (SELECT archive FROM head_v1)"
+    expect "the last event is the head" (current == "1"))
+
+-- | The delays fall before, during and after the commit.
+killed-writes: [IO, Throw String] Unit
+killed-writes = with-account (\account -> each (killed account) [0, 2, 4, 6, 8, 10, 12, 15, 20, 30])

@@ -13,6 +13,7 @@ import effect/net
 import effect/test
 import effect/throw
 import json (object, text-field)
+import live/crash
 import live/database
 import live/harness
 import live/local
@@ -171,4 +172,5 @@ account-cases: [IO] List TestCase
 account-cases = do
   images <- scenario "listing and reading blobs" blobs
   states <- scenario "account state, sessions and request limits" lifecycle
-  [images, states]
+  crashes <- scenario "a server killed during a write" killed-writes
+  [images, states, crashes]
