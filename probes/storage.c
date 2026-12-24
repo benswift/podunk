@@ -2,7 +2,9 @@
 #include <stdint.h>
 #include <string.h>
 
-int64_t pds_store(uintptr_t, int64_t, uintptr_t, int64_t);
+int64_t pds_store(uintptr_t, int64_t, uintptr_t, int64_t, uintptr_t, int64_t);
+int64_t pds_bound(int64_t);
+int64_t pds_commit_event(int64_t, uintptr_t, int64_t);
 int64_t pds_read(uintptr_t, int64_t);
 
 int64_t pds_clear_grants(uintptr_t, int64_t);
@@ -10,16 +12,22 @@ int64_t pds_active(int64_t);
 int64_t pds_ticket(int64_t, uintptr_t, int64_t, uintptr_t, int64_t, int64_t, int64_t);
 
 int main(void) {
-    uintptr_t initial = (uintptr_t)"one", next = (uintptr_t)"two";
+    uintptr_t initial = (uintptr_t)"one", next = (uintptr_t)"two", event = (uintptr_t)"event";
     char buf[3];
-    assert(pds_store(0, 0, initial, 3) == 1);
-    assert(pds_store(0, 0, next, 3) == 0);
-    assert(pds_store(initial, 3, next, 3) == 1);
-    assert(pds_store(initial, 3, initial, 3) == 0);
+    assert(pds_store(0, 0, initial, 3, 0, 0) == 1);
+    assert(pds_store(0, 0, next, 3, 0, 0) == 0);
+    assert(pds_store(initial, 3, next, 3, event, 5) == 1);
+    assert(pds_store(initial, 3, initial, 3, event, 5) == 0);
     assert(pds_read(0, 0) == 3);
     assert(pds_read((uintptr_t)buf, 2) < 0);
     assert(pds_read((uintptr_t)buf, 3) == 3);
     assert(memcmp(buf, "two", 3) == 0);
+    // The event is stored with the head that it announces, after a timestamp.
+    char stamped[29];
+    int64_t latest = pds_bound(1);
+    assert(pds_commit_event(latest, (uintptr_t)stamped, 29) == 29);
+    assert(memcmp(stamped + 24, "event", 5) == 0);
+    assert(pds_commit_event(latest - 1, 0, 0) == 0);
     unsigned char digest[32] = {0};
     uintptr_t key = (uintptr_t)digest;
     assert(pds_ticket(2, key, 32, initial, 3, 100, 105) == 1);
