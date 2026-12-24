@@ -107,12 +107,6 @@ results catalog request source =
     One write _ -> describe write
     Many items -> [("results", array (map (\write -> object (("$type", JStr (result-type write)) : describe write)) items))]
 
--- | Whether a single write asks for what the repository already holds.
-settled: Changes -> Draft -> Bool
-settled changes next = case changes of
-  One (Put _ _) _ -> is-empty (draft-changes next)
-  _ -> False
-
 -- Sign the draft, check that the commit event proves the step, then store it.
 persist: Identity -> Head -> Tid -> Draft -> [IO] Result WriteError Head
 persist identity head rev draft = do
@@ -146,7 +140,8 @@ write-records catalog identity head authority procedure body = do
     changes -> do
       wanted <-? edits catalog request.validation (repository/has-record source) (writes changes)
       draft <-? result/from-option InvalidWrite (repository/draft source wanted)
-      if settled changes draft then Ok (object (results catalog request source), head) else do
+      -- Writing only what the repository already holds commits nothing either.
+      if is-empty (draft-changes draft) then Ok (object (results catalog request source), head) else do
         next <-? persist identity head rev draft
         let after = verified next
         Ok (object (append (results catalog request after) [("commit", commit-json after)]), next)

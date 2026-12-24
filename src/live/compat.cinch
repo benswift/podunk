@@ -47,6 +47,15 @@ idle-writes address token = do
     again <- post address "putRecord" token (note "self" "first") 200
     kept <- text-at ["cid"] again
     expect "an unchanged record keeps its CID" (kept == cid && is-none (field "commit" again)))
+  commits-nothing address "an unchanged batch" (do
+    empty <- post address "applyWrites" token (batch-of []) 200
+    same "a batch without writes" empty (object [("results", array [])])
+    again <- post address "applyWrites" token (batch-of [step "update" [("rkey", JStr "self"), ("value", text-record "first")]]) 200
+    same "a batch with an unchanged record" again (object [("results", array [object [
+      ("$type", JStr "com.atproto.repo.applyWrites#updateResult"),
+      ("uri", JStr (string/concat-all ["at://", test-did, "/app.example.record/self"])),
+      ("cid", JStr cid),
+      ("validationStatus", JStr "unknown")]])]))
   commits-nothing address "a batch that misses" (do
     let value = ("value", text-record "first")
     _ <- post address "applyWrites" token (batch-of [step "update" [("rkey", JStr "absent"), value]]) 400

@@ -5,7 +5,7 @@
 | [com.atproto.server.describeServer](https://github.com/bluesky-social/atproto/blob/c359beb45a1565b88ccae524c5ba6215e45d2bff/lexicons/com/atproto/server/describeServer.json) | service DID from the port or the public hostname, empty signup domain list | @atproto/pds 0.7.2 |
 | com.atproto.repo.getRecord | local DID or handle, collection, rkey and optional CID | TypeScript records and cidForLex |
 | com.atproto.repo.listRecords | local DID or handle, cursor, limit, reverse | official client pagination in both directions |
-| com.atproto.repo.applyWrites | atomic batch, unique paths, commit metadata and a result for each write | official client rollback and stale swap tests |
+| com.atproto.repo.applyWrites | atomic batch, unique paths, commit metadata and a result for each write, no commit if nothing changes | official client rollback and stale swap tests |
 | com.atproto.sync.getLatestCommit | local DID | TypeScript commit CID and revision |
 | com.atproto.sync.listBlobs | linked CIDs in ascending order, cursor and limit, no since filter | shared image references and deletion compared with the official PDS |
 | com.atproto.sync.getRepoStatus | local DID only | official client |
