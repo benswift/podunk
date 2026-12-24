@@ -82,7 +82,8 @@
 - [ ] 9. Move the compiler pin once the [SHA-512 build failure](CINCH.md#sha-512-on-later-revisions) is fixed upstream.
 - [x] 9. Bound slow clients, control frames and silent TLS connections. Reject foreign hosts and browser WebSockets.
 - [x] 9. Kill the server during a write and check that acknowledged writes survive.
-- [ ] 9. Serve requests concurrently or cache the verified repository. Support several subscribers.
+- [x] 9. Reuse the verified repository until the stored bytes change.
+- [ ] 9. Serve requests concurrently and support several subscribers.
 - [ ] 9. Add blob quotas and keep event numbering across an import.
 
 ## Release criteria

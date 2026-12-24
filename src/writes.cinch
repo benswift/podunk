@@ -110,7 +110,7 @@ settled changes records source = case changes of
   _ -> False
 
 -- Sign the new contents, verify the result as a reader would, then store it.
-persist: Identity -> Head -> Tid -> List (RepoPath, Value) -> [IO] Result WriteError VerifiedRepo
+persist: Identity -> Head -> Tid -> List (RepoPath, Value) -> [IO] Result WriteError Head
 persist identity head rev records = do
   built <-? option-to-result WriteUnavailable (local-repo identity.did rev records)
   next <-? option-to-result WriteUnavailable (verify-repo identity built.archive)
@@ -119,11 +119,12 @@ persist identity head rev records = do
   _ <-? expect stored InvalidWrite
   result <- replace-head head.snapshot.packed built.archive
   case result of
-    Saved -> Ok next
+    Saved snapshot -> Ok (Head { repo = next, snapshot })
     Stale -> Err SwapConflict
     SaveFailed -> Err WriteUnavailable
 
-write-records: Catalog -> Identity -> Head -> Authority -> Procedure -> Bytes -> [IO] Result WriteError Json
+-- | Carry out a request. Gives the response and the head it leaves behind.
+write-records: Catalog -> Identity -> Head -> Authority -> Procedure -> Bytes -> [IO] Result WriteError (Json, Head)
 write-records catalog identity head authority procedure body = do
   _ <-? expect (bytes-len body <= max-request-bytes) InvalidWrite
   input <-? option-to-result InvalidWrite (parse body)
@@ -135,10 +136,10 @@ write-records catalog identity head authority procedure body = do
   _ <-? expect (unchanged request head.repo) SwapConflict
   case request.changes of
     -- Deleting a record that is not there succeeds and commits nothing.
-    One (Delete path) _ | is-none (repo/lookup-record path head.repo) -> Ok (object [])
+    One (Delete path) _ | is-none (repo/lookup-record path head.repo) -> Ok (object [], head)
     changes -> do
       records <-? apply-writes catalog request.validation (repo/contents head.repo) (writes changes)
-      if settled changes records head.repo then Ok (object (results catalog request head.repo)) else do
+      if settled changes records head.repo then Ok (object (results catalog request head.repo), head) else do
         _ <-? expect (rev > repo/rev head.repo) WriteUnavailable
         next <-? persist identity head rev records
-        Ok (object (append-list (results catalog request next) [("commit", commit-json next)]))
+        Ok (object (append-list (results catalog request next.repo) [("commit", commit-json next.repo)]), next)

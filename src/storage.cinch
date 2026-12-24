@@ -16,10 +16,11 @@ export SaveResult (..), create-head, replace-head, clear-restored-grants
 data Snapshot = { packed: Bytes, archive: Bytes, attestation: Bytes }
 
 data SaveResult
-  | Saved
+  -- | What is now stored.
+  | Saved Snapshot
+  -- | The stored head was not the expected one.
   | Stale
   | SaveFailed
-  deriving (Eq)
 
 foreign import ccall "pds_store" store-raw: I64 -> I64 -> I64 -> I64 -> [IO] I64
 foreign import ccall "pds_read" read-raw: I64 -> I64 -> [IO] I64
@@ -38,7 +39,7 @@ save previous archive = case attest archive of
       (bytes-data expected) (bytes-len-i64 expected)
       (bytes-data next) (bytes-len-i64 next)))
     case status of
-      1 -> Saved
+      1 -> Saved (Snapshot { packed = next, archive, attestation = sig })
       0 -> Stale
       _ -> SaveFailed
 

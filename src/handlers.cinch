@@ -49,45 +49,81 @@ data Site
 -- | The server's own DID and its loopback HTTP origin.
 data Server = { service: Did, origin: String, site: Site }
 
-respond: Server -> HttpWireRequest -> [IO] HttpWireResponse
-respond server request = settle (case server.site of
-  ReadOnly source -> do
-    route <-? parse-route request
-    case (route, source) of
-      (DescribeServer, _) -> Ok (describe-server server.service)
-      (Read query, Some repo) -> repository-query query repo None request
-      _ -> Err unknown-method
+-- | Answer a request, given the last head that verified. Gives back the one
+-- to use for the next request.
+respond: Server -> Option Head -> HttpWireRequest -> [IO] (HttpWireResponse, Option Head)
+respond server held request = case server.site of
+  ReadOnly source -> (settle (read-only server source request), held)
   Local account -> do
-    _ <-? expect (header-names-ok request) (invalid "Unexpected header")
-    trusted <- trusted-host request
-    _ <-? expect trusted (invalid "Unrecognised host")
-    route <-? parse-route request
-    _ <-? charge (budget route request)
-    status <-? option-to-result (internal "Account state unavailable") account-status
-    _ <-? expect (status == Active || stays-open route) (problem 400 "RepoDeactivated" "Account is deactivated")
-    account-response server account status route request)
+    admitted <- admit request
+    case admitted of
+      Err refusal -> (refusal, held)
+      Ok (status, route) -> do
+        (answer, next) <- account-response server account status route held request
+        (settle answer, next)
 
-account-response: Server -> Account -> Status -> Route -> HttpWireRequest -> [IO] Answer
-account-response server account status route request =
+read-only: Server -> Option VerifiedRepo -> HttpWireRequest -> Answer
+read-only server source request = do
+  route <-? parse-route request
+  case (route, source) of
+    (DescribeServer, _) -> Ok (describe-server server.service)
+    (Read query, Some repo) -> repository-query query repo None request
+    _ -> Err unknown-method
+
+-- | The checks that come before any route's own.
+admit: HttpWireRequest -> [IO] Result HttpWireResponse (Status, Route)
+admit request = do
+  _ <-? expect (header-names-ok request) (invalid "Unexpected header")
+  trusted <- trusted-host request
+  _ <-? expect trusted (invalid "Unrecognised host")
+  route <-? parse-route request
+  _ <-? charge (budget route request)
+  status <-? option-to-result (internal "Account state unavailable") account-status
+  _ <-? expect (status == Active || stays-open route) (problem 400 "RepoDeactivated" "Account is deactivated")
+  Ok (status, route)
+
+account-response: Server -> Account -> Status -> Route -> Option Head -> HttpWireRequest -> [IO] (Answer, Option Head)
+account-response server account status route held request =
+  let
+    identity = account.identity
+    owner = identity.did
+    reading = with-head identity held
+  in case route of
+    GetAttestation -> reading (\head ->
+      Ok (http-response-bytes 200 "application/octet-stream" head.snapshot.attestation))
+    GetBlob -> reading (\head -> blob-query head.repo request)
+    DescribeRepo -> reading (\head -> description-query identity head.repo request)
+    Read query -> reading (\head -> do
+      alias <- local-handle
+      repository-query query head.repo alias request)
+    WriteRecords procedure -> do
+      written <- write-response server account procedure held request
+      case written of
+        Ok (response, head) -> (Ok response, Some head)
+        Err refusal -> (Err refusal, held)
+    _ -> do
+      answer <- other-response server account status route held request
+      (answer, held)
+
+-- | Answer from the stored head.
+with-head: Identity -> Option Head -> (Head -> [IO] Answer) -> [IO] (Answer, Option Head)
+with-head identity held action = do
+  found <- stored identity held
+  case found of
+    Err refusal -> (Err refusal, held)
+    Ok head -> do
+      answer <- action head
+      (answer, Some head)
+
+-- | Routes that neither read nor write records.
+other-response: Server -> Account -> Status -> Route -> Option Head -> HttpWireRequest -> [IO] Answer
+other-response server account status route held request =
   let
     identity = account.identity
     owner = identity.did
   in case route of
     DescribeServer -> Ok (describe-server server.service)
     GetRepoStatus -> status-query owner status request
-    GetAttestation -> do
-      head <-? stored identity
-      Ok (http-response-bytes 200 "application/octet-stream" head.snapshot.attestation)
-    GetBlob -> do
-      head <-? stored identity
-      blob-query head.repo request
-    DescribeRepo -> do
-      head <-? stored identity
-      description-query identity head.repo request
-    Read query -> do
-      head <-? stored identity
-      alias <- local-handle
-      repository-query query head.repo alias request
     Resolve lookup -> identity-query lookup identity request
     View method -> view-response owner method request
     Session action -> session-response (Parties { service = server.service, owner }) action request
@@ -97,14 +133,12 @@ account-response server account status route request =
     UploadBlob -> do
       allowed <-? authority server account request
       upload-response allowed request
-    WriteRecords procedure -> do
-      allowed <-? authority server account request
-      write-response account allowed procedure request
-    ChangeStatus wanted -> change-status identity wanted request
+    ChangeStatus wanted -> change-status identity held wanted request
+    _ -> Err unknown-method
 
--- | The stored repository, verified again for each request that reads it.
-stored: Identity -> [IO] Result HttpWireResponse Head
-stored identity = option-to-result (internal "Cannot verify stored repository") (current identity)
+-- | The stored repository, verified again if it is not the one held.
+stored: Identity -> Option Head -> [IO] Result HttpWireResponse Head
+stored identity held = option-to-result (internal "Cannot verify stored repository") (current identity held)
 
 charge: Option Budget -> [IO] Result HttpWireResponse Unit
 charge drawn = case drawn of
@@ -185,13 +219,14 @@ upload-problem error = case error of
   UnsupportedImage -> invalid "Expected a supported image up to 2000000 bytes"
   StorageFailed -> internal "Cannot store image"
 
-write-response: Account -> Authority -> Procedure -> HttpWireRequest -> [IO] Answer
-write-response account allowed procedure request = do
+write-response: Server -> Account -> Procedure -> Option Head -> HttpWireRequest -> [IO] Result HttpWireResponse (HttpWireResponse, Head)
+write-response server account procedure held request = do
+  allowed <-? authority server account request
   _ <-? expect (may-call allowed procedure) outside-grant
   _ <-? expect (json-input request) (invalid "Expected JSON")
-  head <-? stored account.identity
-  written <-? map-err write-problem (write-records account.catalog account.identity head allowed procedure (req-body request))
-  Ok (reply 200 written)
+  head <-? stored account.identity held
+  (written, next) <-? map-err write-problem (write-records account.catalog account.identity head allowed procedure (req-body request))
+  Ok (reply 200 written, next)
 
 write-problem: WriteError -> HttpWireResponse
 write-problem error = case error of
@@ -202,8 +237,8 @@ write-problem error = case error of
 
 -- | Activate or deactivate the account. An account becomes active only if
 -- its repository still verifies.
-change-status: Identity -> Status -> HttpWireRequest -> [IO] Answer
-change-status identity wanted request = do
+change-status: Identity -> Option Head -> Status -> HttpWireRequest -> [IO] Answer
+change-status identity held wanted request = do
   operator <- is-operator (credential request)
   _ <-? expect operator (unauthenticated "Operator token required")
   let body = req-body request
@@ -212,7 +247,7 @@ change-status identity wanted request = do
         Deactivated -> json-input request && valid-advice body
   _ <-? expect valid (invalid "Invalid account request")
   _ <-? case wanted of
-    Active -> map-result (const ()) (stored identity)
+    Active -> map-result (const ()) (stored identity held)
     Deactivated -> Ok ()
   _ <-? option-to-result (internal "Account transition failed") (set-status wanted)
   Ok empty

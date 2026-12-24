@@ -1,6 +1,5 @@
--- The account's stored repository, verified each time it is read.
+-- The account's stored repository, verified whenever its bytes change.
 import assemble
-import check
 import clock
 import data/option
 import identity
@@ -15,11 +14,17 @@ export Head (..), current, Startup (..), startup
 -- | The verified repository and the stored bytes it came from.
 data Head = { repo: VerifiedRepo, snapshot: Snapshot }
 
-current: Identity -> [IO] Option Head
-current identity = do
-  snapshot <-? load-snapshot
-  repo <-? verify-repo identity snapshot.archive
-  Some (Head { repo, snapshot })
+-- | The stored head, given the last one that verified. Equal bytes need no
+-- new check.
+current: Identity -> Option Head -> [IO] Option Head
+current identity held = do
+  packed <-? load-stored
+  case held of
+    Some head | head.snapshot.packed == packed -> held
+    _ -> do
+      snapshot <-? open-snapshot packed
+      repo <-? verify-repo identity snapshot.archive
+      Some (Head { repo, snapshot })
 
 data Startup
   | Serve
@@ -28,16 +33,16 @@ data Startup
   | Upgrade
 
 -- | Derive the account's identity from its signing key, make sure there is a
--- head and verify what is stored.
-startup: Startup -> Did -> [IO] Option Identity
+-- head and verify it.
+startup: Startup -> Did -> [IO] Option (Identity, Head)
 startup mode did = do
   key <-? local-public
   let identity = Identity { did, key }
   _ <-? case mode of
     Serve -> create-first did
     Upgrade -> upgrade identity
-  _ <-? current identity
-  Some identity
+  first <-? current identity None
+  Some (identity, first)
 
 -- | Store an empty repository unless the account already has a head.
 create-first: Did -> [IO] Option Unit
@@ -45,12 +50,16 @@ create-first did = do
   rev <-? revision-now
   built <-? local-repo did rev []
   result <- create-head built.archive
-  ensure (result /= SaveFailed)
+  case result of
+    SaveFailed -> None
+    _ -> Some ()
 
 -- | An archive from before attestations is stored on its own.
 upgrade: Identity -> [IO] Option Unit
 upgrade identity = do
-  archive <-? load-stored
-  _ <-? verify-repo identity archive
-  result <- replace-head archive archive
-  ensure (result == Saved)
+  stored <-? load-stored
+  _ <-? verify-repo identity stored
+  result <- replace-head stored stored
+  case result of
+    Saved _ -> Some ()
+    _ -> None

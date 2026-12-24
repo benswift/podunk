@@ -57,18 +57,20 @@ The server handles one request at a time.
 
 ## Resource use
 
-Each request that reads or writes records verifies the complete repository.
+The server verifies the complete repository when the stored bytes change. It
+keeps the result and compares the stored bytes for each later request. In
+hybrid TLS mode it verifies the repository for every request.
 `mise run measure` gave these medians on the development host with 100-byte
 records.
 
 | Records | CAR | Read | Write | Peak memory |
 |---:|---:|---:|---:|---:|
-| 1 | 570 B | 2 ms | 5 ms | 18 MiB |
-| 200 | 53 kB | 7 ms | 19 ms | 19 MiB |
-| 1,000 | 263 kB | 28 ms | 79 ms | 23 MiB |
-| 4,000 | 1.0 MB | 107 ms | 299 ms | 40 MiB |
-| 8,000 | 2.1 MB | 215 ms | 605 ms | 63 MiB |
-| 70 | 4.1 MB | 31 ms | 90 ms | 68 MiB |
+| 1 | 570 B | 1 ms | 5 ms | 18 MiB |
+| 200 | 53 kB | 1 ms | 17 ms | 19 MiB |
+| 1,000 | 263 kB | 1 ms | 51 ms | 23 MiB |
+| 4,000 | 1.0 MB | 2 ms | 193 ms | 40 MiB |
+| 8,000 | 2.1 MB | 2 ms | 388 ms | 62 MiB |
+| 70 | 4.1 MB | 3 ms | 55 ms | 73 MiB |
 
 The last row uses 59,000-byte records near the 4 MiB snapshot limit.
 A write that would pass the limit fails and leaves the head unchanged.
@@ -107,6 +109,5 @@ before accepting requests.
 - Rehearse key rotation against the real directory. Local tests cover
   did:web rotation and a disposable PLC directory. They do not cover an
   operator losing a PLC rotation key.
-- Serve requests concurrently, or cache the verified repository, before
-  exposing a repository with thousands of records.
+- Serve requests concurrently before exposing the server to many clients.
 - Add blob quotas and per-client limits at the ingress.

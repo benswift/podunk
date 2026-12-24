@@ -109,6 +109,10 @@ The signature proves integrity under the supplied key. It does not establish
 whose key it is, whether the records fit their Lexicons or whether the
 archive is the latest.
 
+The serving loop passes the last verified head from one request to the next.
+`current` in src/head.cinch reuses it only while SQLite holds the same bytes.
+Storage that changes under a running server is verified again.
+
 ## Signatures
 
 Both the server and the verify driver use the adapter in native/ecdsa.c. The

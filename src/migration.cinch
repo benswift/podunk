@@ -41,6 +41,6 @@ import-archive signer expected archive = do
   _ <-? expect (repo/data-root target == repo/data-root source) ImportFailed
   result <- create-head built.archive
   case result of
-    Saved -> Ok ()
+    Saved _ -> Ok ()
     Stale -> Err HeadExists
     SaveFailed -> Err ImportFailed
