@@ -119,11 +119,16 @@ contents coverage height previous layer = case layer of
     Some (Contents { left, entries = first : after.entries, below = append-list below after.below })
 
 build: Coverage -> List (TreeKey, Cid) -> Option (Block, List Block)
-build coverage index =
-  let
-    leaves = sort-by (comparing (.name)) (map leaf index)
-    height = from-option 0 (maximum (map (.level) leaves))
-  in node coverage height leaves
+build coverage index = do
+  let leaves = sort-by (comparing (.name)) (map leaf index)
+  _ <-? ensure (rising leaves)
+  node coverage (from-option 0 (maximum (map (.level) leaves))) leaves
+
+-- | Whether no key repeats in sorted leaves.
+rising: List Leaf -> Bool
+rising leaves = case leaves of
+  first : second : rest -> first.name < second.name && rising (second : rest)
+  _ -> True
 
 -- | Build every node of the tree over a complete index.
 tree-blocks: List (TreeKey, Cid) -> Option (Block, List Block)
