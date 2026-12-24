@@ -83,6 +83,14 @@ read-row read position = do
     time <-? parse-datetime text
     Some (Row (Stamp { seq, time }) payload)
 
+-- | The number and time of a row, which needs no check of its archive.
+stamp-at: Nat -> [IO] Option Stamp
+stamp-at position = do
+  row <-? read-row history-raw position
+  case row of
+    NoRow -> None
+    Row stamp _ -> Some stamp
+
 load-revision: Identity -> Nat -> [IO] Option Revision
 load-revision identity position = do
   row <-? read-row history-raw position
@@ -105,25 +113,25 @@ next-event identity high last =
       seq <-? nat/checked-from-i64 frame.seq
       if seq == last + 1 then Some (Event seq frame.bytes) else None
 
--- | The message that follows a sequence number. The first retained row has no
--- predecessor in the history, so it becomes a sync event.
+-- | The message that follows a sequence number. A commit in the first retained
+-- row has no predecessor in the history, so it becomes a sync event.
 frame-after: Identity -> (first: Nat) -> (last: Nat) -> [IO] Option Frame
 frame-after identity first last = do
   kind <-? event-kind (last + 1)
   case kind of
     AccountEvent status -> do
-      after <-? load-revision identity (last + 1)
-      Some (account-frame after.stamp identity.did status)
+      stamp <-? stamp-at (last + 1)
+      Some (account-frame stamp identity.did status)
     IdentityEvent -> do
-      after <-? load-revision identity (last + 1)
-      Some (identity-frame after.stamp identity.did)
-    CommitEvent -> if last < first then sync-at identity (last + 1) else do
+      stamp <-? stamp-at (last + 1)
+      Some (identity-frame stamp identity.did)
+    CommitEvent -> do
       row <-? read-row commit-event-raw (last + 1)
       case row of
-        NoRow -> rebuilt identity last
+        NoRow -> if last < first then sync-at identity (last + 1) else rebuilt identity last
         Row stamp raw -> do
-          event <-? open-event identity raw
-          Some (stored-frame stamp event)
+          checked <-? open-event identity raw
+          if last < first then stored-sync-frame stamp checked else Some (stored-frame stamp checked)
 
 sync-at: Identity -> Nat -> [IO] Option Frame
 sync-at identity position = do
