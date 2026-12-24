@@ -132,6 +132,21 @@ If podunk can't use the account or its settings, `fly logs` says so and the
 Machine stays up. Repair the files over `fly ssh console`, then restart the
 Machine.
 
+## Back out
+
+Deactivate the account over `fly ssh console`, then stop the Machine. The relay
+reports that the account is inactive.
+
+```sh
+cd /data/podunk
+sed 's/^/Authorization: Bearer /' access.token |
+  curl --fail-with-body -H @- --json '{}' \
+    http://127.0.0.1:2583/xrpc/com.atproto.server.deactivateAccount
+```
+
+`fly machine stop` asks which Machine to stop. The DID stays in the directory for
+good, and the rotation key can move it to another server.
+
 ## Restore
 
 A restore imports a copy with the saved keys. The sessions, the app password and

@@ -115,20 +115,25 @@ with-account-on action = do
     begin machine plc-subject.did
     action machine)
 
--- | Send a JSON file on the Machine to one of podunk's procedures.
-call-with: Machine -> (operation: String) -> (file: String) -> [IO, Throw String] Json
-call-with machine operation file = do
-  answer <- console machine (string/concat-all [
-    "sed 's/^/Authorization: Bearer /' /data/podunk/access.token | curl --fail-with-body -sS -H @- --json @", file,
-    " http://127.0.0.1:2583/xrpc/com.atproto.repo.", operation]) ""
-  read-json operation (string/to-bytes answer)
+-- | Send JSON to one of podunk's procedures as the operator. `body` is the text,
+-- or `@` and the name of a file on the Machine.
+post-from: Machine -> (operation: String) -> (body: String) -> [IO, Throw String] String
+post-from machine operation body = console machine (string/concat-all [
+  "sed 's/^/Authorization: Bearer /' /data/podunk/access.token | curl --fail-with-body -sS -H @- --json '", body,
+  "' http://127.0.0.1:2583/xrpc/com.atproto.", operation]) ""
+
+-- | Write the record in a file on the Machine.
+put-record: Machine -> (file: String) -> [IO, Throw String] Json
+put-record machine file = do
+  answer <- post-from machine "repo.putRecord" ("@" <> file)
+  read-json "putRecord" (string/to-bytes answer)
 
 -- | Write a record as the operator. Gives the line that the relay prints for it.
 write: Machine -> Subject -> String -> [IO, Throw String] String
 write machine subject text = do
   let body = with-fields [("repo", JStr subject.did)] (note "one" text)
   _ <- console machine "cat >/tmp/body.json" (json/print body)
-  written <- call-with machine "putRecord" "/tmp/body.json"
+  written <- put-record machine "/tmp/body.json"
   commit <- at ["commit"] written
   forwarded-as commit
 
@@ -295,7 +300,7 @@ launched network machine = do
 -- relay's subscriber.
 introduced: Network -> Machine -> Subject -> [IO, Throw String] Unit
 introduced network machine subject = do
-  profile <- call-with machine "putRecord" "/opt/podunk/fly/profile.json"
+  profile <- put-record machine "/opt/podunk/fly/profile.json"
   validity <- text-at ["validationStatus"] profile
   expect "the profile is valid" (validity == "valid")
   commit <- at ["commit"] profile
@@ -373,7 +378,17 @@ returned network subject machine = do
   complete <- missing network machine subject
   expect ("the relay and the AppView have everything again: " <> complete) (complete == "")
 
--- | The launch and then a restore, with the commands in deploy/fly/README.md.
+-- | The operator backs out, and the relay reports it.
+retired: Network -> Subject -> Machine -> [IO, Throw String] Unit
+retired network subject machine = do
+  _ <- post-from machine "server.deactivateAccount" "{}"
+  reported <- read-lines 1 network.relay.server
+  expect ("the relay reports the end: " <> string/join reported ", ") (reported == ["account false"])
+  hidden <- query machine.address "sync.getRepoStatus" [("did", subject.did)] 200
+  active <- at ["active"] hidden
+  same "the account's status" active (JBool False)
+
+-- | The launch, a restore and the end, with the commands in deploy/fly/README.md.
 rehearsal: [IO, Throw String] Unit
 rehearsal = with-network (\network -> do
   subject <- within network (\machine -> do
@@ -381,7 +396,9 @@ rehearsal = with-network (\network -> do
     introduced network machine subject
     kept network machine subject
     subject)
-  within network (returned network subject _))
+  within network (\machine -> do
+    returned network subject machine
+    retired network subject machine))
 
 port-text: String -> [Throw String] String
 port-text address = do

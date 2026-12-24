@@ -299,8 +299,7 @@ Then:
 1. Deploy the image. It waits for an account.
 2. Create the signing key on the Machine and save the keys that Ben keeps.
 3. Sign the genesis operation on Ben's computer, review it and submit it.
-4. Create the account, remove the hold file and check the public routes from
-   outside.
+4. Give the Machine the account's DID and check the public routes from outside.
 5. Request the crawl and wait for the relay to connect. A new host gets no
    cursor, so events from before that moment may never arrive.
 6. Write the profile, make the first post and find it through the public
