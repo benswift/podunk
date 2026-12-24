@@ -131,7 +131,7 @@ write-records: Catalog -> Identity -> Head -> Authority -> Procedure -> Bytes ->
 write-records catalog identity head authority procedure body = do
   _ <-? expect (bytes-len body <= max-request-bytes) InvalidWrite
   input <-? option-to-result InvalidWrite (parse body)
-  rev <-? option-to-result WriteUnavailable revision-now
+  rev <-? option-to-result WriteUnavailable (revision-after (repo/rev head.repo))
   request <-? option-to-result InvalidWrite (parse-request procedure rev input)
   _ <-? expect (permits authority request) OutsideGrant
   alias <- local-handle
@@ -144,6 +144,5 @@ write-records catalog identity head authority procedure body = do
       wanted <-? edits catalog request.validation (repo/has-record head.repo) (writes changes)
       draft <-? option-to-result InvalidWrite (repo/draft head.repo wanted)
       if settled changes draft then Ok (object (results catalog request head.repo), head) else do
-        _ <-? expect (rev > repo/rev head.repo) WriteUnavailable
         next <-? persist identity head rev draft
         Ok (object (append-list (results catalog request next.repo) [("commit", commit-json next.repo)]), next)

@@ -5,7 +5,7 @@ import effect/clock (clock-monotonic-ns, clock-wall-ns)
 import numbers
 import syntax
 
-export now-seconds, revision-now, Deadline, deadline-in
+export now-seconds, revision-now, revision-after, Deadline, deadline-in
 
 -- | Time since 1970 in units of the given number of nanoseconds.
 clock-in: { unit: U64 | unit /= 0 } -> [IO] Option Nat
@@ -21,6 +21,13 @@ revision-now: [IO] Option Tid
 revision-now = do
   micros <-? clock-in 1000
   tid-at micros 0
+
+-- | A revision for the commit that follows this one, even if the clock is
+-- behind it.
+revision-after: Tid -> [IO] Option Tid
+revision-after last = do
+  now <-? revision-now
+  tid-after last now
 
 -- | An instant on the monotonic clock in nanoseconds, as sockets take it.
 type Deadline = I64

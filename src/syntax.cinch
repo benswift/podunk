@@ -17,7 +17,7 @@ import text/json/types (ToJSON, FromJSON, string-value)
 import text/scan (string-downcase-ascii)
 
 export RecordKey, parse-key, render-key, key-char
-export Tid, ClockId, parse-tid, render-tid, tid-key, tid-at, tid-beside
+export Tid, ClockId, parse-tid, render-tid, tid-key, tid-at, tid-after, tid-beside
 export Did, parse-did, render-did
 export Handle, parse-handle, render-handle
 export AtIdentifier (..), parse-identifier, render-identifier, names-account
@@ -120,6 +120,16 @@ tid-alphabet = unpack "234567abcdefghijklmnopqrstuvwxyz"
 -- | The TID for a microsecond since 1970.
 tid-at: Nat -> ClockId -> Option Tid
 tid-at micros clock = parse-tid (pack (tid-digits 13 (micros * 1024 + clock) []))
+
+-- | The microsecond of a TID, from its first eleven digits.
+tid-micros: Tid -> Nat
+tid-micros tid =
+  foldl (\total c -> total * 32 + from-option 0 (elem-index c tid-alphabet)) 0 (take 11 (unpack (render-tid tid)))
+
+-- | A TID later than the last one: the present if the clock has moved on,
+-- and otherwise the microsecond after the last.
+tid-after: Tid -> Tid -> Option Tid
+tid-after last now = if now > last then Some now else tid-at (tid-micros last + 1) 0
 
 -- | The TID for the same microsecond with another clock identifier, which
 -- fills the last two digits.

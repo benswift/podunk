@@ -147,8 +147,8 @@ Posts, likes, follows and profiles are checked against their Lexicons by
 default. An explicit `validate: true` also rejects unknown collections.
 Setting it to false skips the schema and keeps the checks on the path, record
 type, data model and blobs. A new TID is the current microsecond with clock
-identifier zero. A clock that would repeat or decrease the revision fails the
-write.
+identifier zero. If the clock is not past the last revision, the next one is a
+microsecond after it, as in the official PDS and Indigo.
 
 ## Sessions
 

@@ -144,10 +144,29 @@ permission-cases = [
       assert "more" (not (asks "atproto repo:*" "atproto repo:app.bsky.feed.post")),
       assert "nothing declared" (not (asks "atproto" ""))])]
 
+-- | The revision that follows one, given what the clock says.
+follows: String -> String -> Option String -> Check
+follows last now expected = assert (string-concat-all [last, " then ", now]) ((do
+  before <-? parse-tid last
+  present <-? parse-tid now
+  render-tid <$> tid-after before present) == expected)
+
+revision-cases: List TestCase
+revision-cases = [
+  TestCase "the next revision" (\_ -> [
+    follows "3jzfcijpj2z2a" "3jzfcijpj3222" (Some "3jzfcijpj3222"),
+    -- A clock that stands still, or runs behind.
+    follows "3jzfcijpj2z22" "3jzfcijpj2z22" (Some "3jzfcijpj3222"),
+    follows "3jzfcijpj2z2a" "3jzfcijpj2z22" (Some "3jzfcijpj3222"),
+    follows "3jzfcijpj2z2a" "2222222222222" (Some "3jzfcijpj3222"),
+    follows "3jzfcijzzzz22" "3jzfcijpj2z22" (Some "3jzfcik222222"),
+    -- There is no TID after the last one.
+    follows "jzzzzzzzzzz22" "3jzfcijpj2z22" None])]
+
 spelling-cases: [IO] List TestCase
 spelling-cases = do
   generated <- compared
-  concat [permission-cases, generated, [
+  concat [permission-cases, revision-cases, generated, [
     TestCase "an NSID authority has at most 253 characters" (\_ -> append-list (boundary 253 True) (boundary 254 False)),
     TestCase "the last day of 9999" (\_ -> [
       judge "datetime" "9999-12-31T23:59:59Z" True,
