@@ -60,7 +60,8 @@ The handle of a did:web account must be the domain in its DID.
 
 ## Create a did:plc
 
-A did:plc is an entry in the PLC directory. A rotation key controls it. Make the key
+A did:plc is an entry in the PLC directory. The handle and the server can change
+later without losing followers. A rotation key controls the entry. Make the key
 on your own computer with [goat](https://github.com/bluesky-social/goat), save it
 in a password manager and never put it on the server.
 
@@ -90,6 +91,21 @@ rotation.key and start the account with its DID, as in `server local did:plc:…
 The handle's domain must also name the DID. The server does that for its own
 hostname. Any other domain needs a DNS TXT record called `_atproto.example.com`
 that contains `did=did:plc:…`.
+
+### Change the handle
+
+Add the DNS record for the new domain, then update the directory from your own
+computer.
+
+```sh
+goat plc update --handle new.example.com "$did" >update.json
+PLC_SIGNING_KEY=$(cat rotation.key) goat plc sign update.json >signed.json
+goat plc submit --did "$did" signed.json
+```
+
+Write the new handle to `account.handle` in the account directory, without a
+trailing newline, and restart the server. It tells relays to read the directory
+again.
 
 ## Backup and restore
 
@@ -143,13 +159,9 @@ cp "$images"/* "$restored/blobs/"
 ```
 
 `$server` and `$archive` are absolute paths. For a did:plc account, put the new
-key in the PLC directory before you start the server. `server key` prints it.
-
-```sh
-goat plc update --atproto-key "$signing_key" "$did" >update.json
-PLC_SIGNING_KEY=$(cat rotation.key) goat plc sign update.json >signed.json
-goat plc submit --did "$did" signed.json
-```
+key in the PLC directory before you start the server. `server key` prints it. Use
+`--atproto-key` with that key in place of `--handle` in the commands that
+[change the handle](#change-the-handle).
 
 To verify an exported CAR against its detached signature downloaded from
 `/local/archive.mldsa65`, use `bin/pq verify PINNED_PUBLIC_KEY CAR SIGNATURE`.

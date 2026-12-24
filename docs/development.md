@@ -253,8 +253,8 @@ Newer pg versions warn about concurrent queries in BsyncService.setupAppEvents.
 
 `mise run test:plc` also needs `mise run setup:appview`. It runs Bluesky's PLC
 directory in memory, creates a DID in it with src/plc.cinch and compares the
-directory's DID document with the server's. It then changes the signing key with
-goat, as the [deployment guide](../deploy/README.md#create-a-didplc)
+directory's DID document with the server's. It then changes the handle and the
+signing key with goat, as the [deployment guide](../deploy/README.md#create-a-didplc)
 describes.
 
 ## Ubuntu service test

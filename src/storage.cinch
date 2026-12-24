@@ -9,11 +9,13 @@ import data/bytes/build as build
 import data/nat as nat
 import data/option as option
 import data/result as result
+import data/string as string
 import identifiers (tid-micros)
+import text/json as json
 
 export Stored, unchecked, unattested, load-stored
 export Snapshot (..), load-snapshot, open-snapshot
-export SaveError (..), create-head, replace-head, clear-restored-grants
+export SaveError (..), create-head, replace-head, clear-restored-grants, announce
 
 -- | A signature and an archive as storage holds them. `open-snapshot` checks
 -- them.
@@ -40,6 +42,7 @@ data SaveError
 foreign import ccall "pds_create" create-raw: I64 -> I64 -> I64 -> [IO] I64
 foreign import ccall "pds_replace" replace-raw: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
 foreign import ccall "pds_read" read-raw: I64 -> I64 -> [IO] I64
+foreign import ccall "pds_announce" announce-raw: I64 -> I64 -> [IO] I64
 foreign import ccall "pds_clear_grants" clear-grants-raw: I64 -> I64 -> [IO] I64
 
 -- | Attest an archive and store it with one of the shim's functions.
@@ -71,6 +74,14 @@ replace-head (Stored previous) archive event = do
     (bytes-data previous) (bytes/len-i64 previous)
     (bytes-data next) (bytes/len-i64 next)
     (bytes-data body) (bytes/len-i64 body))))
+
+-- | Remember the DID document of an account that has a head. If relays may
+-- have read another one, this adds the event that makes them read it again.
+announce: Json -> [IO] Option Unit
+announce document = do
+  let text = string/to-bytes (json/print document)
+  status <- hold text (announce-raw (bytes-data text) (bytes/len-i64 text))
+  ensure (status == 1)
 
 -- | The stored bytes, before any check.
 load-stored: [IO] Option Stored

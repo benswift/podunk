@@ -206,6 +206,10 @@ for the earliest revision it has and for a new or reactivated account.
 
 A new account announces itself with an identity event, an account event and
 a sync event. The identity event makes a relay read the DID document again.
+SQLite keeps the last DID document that was announced. If a new handle, hostname
+or key has changed it when the server starts, the server adds another identity
+event.
+
 The number of the first event is the microsecond of the account's first
 revision, and each later event adds one. An import starts a new history from
 a later revision, so its numbers are higher than any that a relay has seen.

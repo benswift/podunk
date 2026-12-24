@@ -173,7 +173,8 @@ if (phase === 'imported') {
 if (phase === 'older') {
   assert.equal(first, 1)
   const live = await connect(0)
-  for (const [index, kind] of ['#sync', '#commit', '#commit'].entries()) {
+  // 0.2.0 never announced the identity, so this version does.
+  for (const [index, kind] of ['#sync', '#commit', '#commit', '#identity'].entries()) {
     const { header, body } = await live.read()
     assert.equal(header.t, kind)
     assert.equal(body.seq, 1 + index)
@@ -181,7 +182,7 @@ if (phase === 'older') {
   await write('after the upgrade')
   const { header, body } = await live.read()
   assert.equal(header.t, '#commit')
-  assert.equal(body.seq, 4)
+  assert.equal(body.seq, 5)
   await live.close()
   clearTimeout(timeout)
   process.exit(0)

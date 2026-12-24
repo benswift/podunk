@@ -6,8 +6,10 @@ import data/string as string
 import effect/http as http
 import effect/test as test
 import effect/throw (Throw)
+import live/database
 import live/harness
 import live/local
+import live/sockets
 import live/web
 import numbers
 import raw-json (object, strings)
@@ -153,6 +155,36 @@ amend entry changes = do
   _ <- goat ["submit", "--did", entry.subject.did, "-"] signed
   ()
 
+-- | The number of the newest event.
+newest: String -> [IO, Throw String] String
+newest folder = with-database folder (\db -> sql db "SELECT max(seq) FROM history_v1")
+
+-- | A new handle takes one operation, one file and a restart.
+renamed: [IO, Throw String] Unit
+renamed = with-entry (\entry -> do
+  serve-subject entry.subject entry.folder (\_ -> ())
+  first <- newest entry.folder
+  serve-subject entry.subject entry.folder (\_ -> ())
+  still <- newest entry.folder
+  expect "an ordinary restart announces nothing" (still == first)
+  amend entry ["--handle", "renamed.test"]
+  store (entry.folder <> "/account.handle") (string/to-bytes "renamed.test")
+  let subject = Subject { ..entry.subject, name = "renamed.test" }
+  serve-subject subject entry.folder (\address -> do
+    agrees (Entry { ..entry, subject }) address
+    port <- port-of address
+    frame <- with-subscriber port ("?cursor=" <> first) read-frame
+    let next = event-number "#identity" frame.payload
+    expect "the new handle is announced" (maybe False (\number -> nat-to-string number /= first) next))
+  last <- newest entry.folder
+  serve-subject subject entry.folder (\_ -> ())
+  final <- newest entry.folder
+  expect "it is announced once" (final == last)
+  -- The directory's entry has moved on from the first operation.
+  answer <- status-of ".work/plc" ["submit", entry.folder <> "/../genesis.json", entry.directory] ""
+  let (code, _) = answer
+  expect "submit doesn't take the new entry for the old one" (code == 1))
+
 -- | A new signing key takes one operation and an import under that key.
 rekeyed: [IO, Throw String] Unit
 rekeyed = with-entry (\entry -> with-folder (\root -> do
@@ -177,5 +209,6 @@ rekeyed = with-entry (\entry -> with-folder (\root -> do
 cases: [IO] List test/Case
 cases = do
   created <- scenario "a DID from Cinch in the official directory" creation
+  moved <- scenario "a new handle" renamed
   changed <- scenario "a new signing key" rekeyed
-  [created, changed]
+  [created, moved, changed]

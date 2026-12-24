@@ -31,6 +31,8 @@ static sqlite3 *open_store(void) {
                          "body BLOB NOT NULL);"
                          "CREATE TABLE IF NOT EXISTS identity_event_v1("
                          "seq INTEGER PRIMARY KEY REFERENCES history_v1(seq) ON DELETE CASCADE);"
+                         "CREATE TABLE IF NOT EXISTS identity_v1("
+                         "id INTEGER PRIMARY KEY CHECK(id=1), document BLOB NOT NULL);"
                          "CREATE TABLE IF NOT EXISTS session_v1("
                          "access BLOB PRIMARY KEY,refresh BLOB UNIQUE NOT NULL,"
                          "access_exp INTEGER NOT NULL,refresh_exp INTEGER NOT NULL) WITHOUT ROWID;"
@@ -93,6 +95,43 @@ int64_t pds_create(uintptr_t data, int64_t length, int64_t first) {
                               "INSERT INTO head_v1 SELECT 1,archive FROM history_v1 LIMIT 1;"
                               "COMMIT", NULL, NULL, NULL) == SQLITE_OK)
         status = 1;
+done:
+    sqlite3_finalize(stmt);
+    if (!sqlite3_get_autocommit(db)) sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
+    sqlite3_close(db);
+    return status;
+}
+
+// Remember the DID document, and add an identity event if relays may have read
+// another one. No relay reads a new account's document before its server first
+// runs, so the event that pds_create wrote covers the first document.
+int64_t pds_announce(uintptr_t document, int64_t size) {
+    if (size <= 0 || size > 65536) return -1;
+    sqlite3 *db = open_store();
+    if (!db) return -1;
+    sqlite3_stmt *stmt = NULL;
+    int64_t status = -1;
+    if (sqlite3_exec(db, "BEGIN IMMEDIATE", NULL, NULL, NULL) != SQLITE_OK ||
+        sqlite3_prepare_v2(db, "INSERT INTO history_v1(archive) SELECT archive FROM head_v1 WHERE CASE"
+                               " WHEN EXISTS(SELECT 1 FROM identity_v1)"
+                               " THEN (SELECT document FROM identity_v1)<>?1"
+                               " ELSE NOT EXISTS(SELECT 1 FROM identity_event_v1) END",
+                           -1, &stmt, NULL) != SQLITE_OK ||
+        sqlite3_bind_blob(stmt, 1, (void *)document, size, SQLITE_STATIC) != SQLITE_OK ||
+        sqlite3_step(stmt) != SQLITE_DONE)
+        goto done;
+    int added = sqlite3_changes(db);
+    sqlite3_finalize(stmt);
+    stmt = NULL;
+    if ((added && sqlite3_exec(db, "INSERT INTO identity_event_v1 VALUES(last_insert_rowid())",
+                               NULL, NULL, NULL) != SQLITE_OK) ||
+        sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO identity_v1 VALUES(1,?1)", -1, &stmt, NULL) != SQLITE_OK ||
+        sqlite3_bind_blob(stmt, 1, (void *)document, size, SQLITE_STATIC) != SQLITE_OK ||
+        sqlite3_step(stmt) != SQLITE_DONE)
+        goto done;
+    int rc = sqlite3_finalize(stmt);
+    stmt = NULL;
+    if (rc == SQLITE_OK && sqlite3_exec(db, "COMMIT", NULL, NULL, NULL) == SQLITE_OK) status = 1;
 done:
     sqlite3_finalize(stmt);
     if (!sqlite3_get_autocommit(db)) sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);

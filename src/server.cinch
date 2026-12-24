@@ -20,11 +20,13 @@ import identity
 import lexicon (parse-catalog)
 import migration
 import origin
+import queries (public-document)
 import raw-json (parse)
 import recovery
 import repository (verify-repo)
 import signatures (render-did-key)
 import signer (local-public)
+import storage (announce)
 import stream (Service, http-limits, serve-local)
 import strings (strip-prefix)
 import text/strconv (parse-uint)
@@ -81,13 +83,22 @@ load-tls = do
   Some (tls/config-with-curves [tls/X25519MlKem768] (tls/config-with-certificate pair tls/config-server-default))
 
 -- | Print the URL, which tells whoever started the server that it is ready.
-announce: String -> String -> [IO] Unit
-announce scheme address = ioWrite (string/to-bytes (string/concat-all [scheme, "://", address, "\n"]))
+print-url: String -> String -> [IO] Unit
+print-url scheme address = ioWrite (string/to-bytes (string/concat-all [scheme, "://", address, "\n"]))
 
 bound-port: String -> Option U64
 bound-port bound = do
   port <-? strip-prefix "127.0.0.1:" bound
   to-option (parse-uint port 10 16)
+
+-- | Make relays read the DID document again if it has changed since the server
+-- last ran.
+refresh-identity: Address -> Identity -> [IO] Option Unit
+refresh-identity address identity = do
+  found <- public-document address identity
+  case found of
+    None -> Some ()
+    Some document -> announce document
 
 serve: Site -> Option Hostname -> Option Head -> Listener -> [IO] Result Failure Unit
 serve site host first listener = do
@@ -99,19 +110,21 @@ serve site host first listener = do
   let hdl = server/handler-func (\request -> fst (respond server None request))
   case site of
     ReadOnly _ -> do
-      announce "http" bound
+      print-url "http" bound
       _ <-? map-err (const NetworkFailed) (server/serve-listener-n http-limits listener 0 hdl)
       Ok ()
-    Local account -> case account.transport of
-      Plain -> do
-        announce "http" bound
-        serve-local (Service { listener, address, respond = respond server, identity = account.identity }) first
-        Err NetworkFailed
-      Hybrid -> do
-        tls <-? result/from-option TlsUnavailable load-tls
-        announce "https" bound
-        accept-tls tls listener hdl
-        Err NetworkFailed
+    Local account -> do
+      _ <-? result/from-option InvalidData (refresh-identity address account.identity)
+      case account.transport of
+        Plain -> do
+          print-url "http" bound
+          serve-local (Service { listener, address, respond = respond server, identity = account.identity }) first
+          Err NetworkFailed
+        Hybrid -> do
+          tls <-? result/from-option TlsUnavailable load-tls
+          print-url "https" bound
+          accept-tls tls listener hdl
+          Err NetworkFailed
 
 -- | Serve a site on a loopback port, and under a public name if there is one.
 -- Port zero takes any free port.

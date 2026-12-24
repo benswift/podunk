@@ -25,7 +25,7 @@ import text/http as http
 import text/url as url
 
 export RepoQuery (..), repository-query, blob-query, status-query
-export Lookup (..), identity-query, description-query
+export Lookup (..), identity-query, description-query, public-document
 
 -- | A client can name the repository by its DID or by the account's handle.
 expect-repo: VerifiedRepo -> Option Handle -> String -> Result WireResponse Unit
@@ -180,6 +180,12 @@ own-document address identity name = do
     (Loopback _, Some (Web domain)) -> Some domain
     (Loopback _, _) -> None)
   Ok (did-document identity name host)
+
+-- | The DID document, unless the settings don't allow for one.
+public-document: Address -> Identity -> [IO] Option Json
+public-document address identity = to-option (do
+  name <-? own-handle identity.did
+  own-document address identity name)
 
 -- | The public ways to resolve this account.
 data Lookup
