@@ -9,6 +9,14 @@ clang -Wall -Wextra -Werror -I"$(pkg-config --variable=includedir libcrypto)" -c
 clang -Wall -Wextra -Werror -I"$(pkg-config --variable=includedir libcrypto)" -c native/sign.c -o ".work/$1-sign.o"
 clang -Wall -Wextra -Werror -I"$(pkg-config --variable=includedir icu-uc)" -c native/graphemes.c -o ".work/$1-graphemes.o"
 target=$1
+# Build from a copy of the source without linear types. `mise run check` checks
+# the types as they are written.
+copy=.work/$target-source
+rm -rf "$copy"
+(cd src && find . -name '*.cinch') | while read -r file; do
+    mkdir -p "$copy/$(dirname "$file")"
+    sed 's/^data %1 /data /' "src/$file" >"$copy/$file"
+done
 set -- --native-object ".work/$target-ecdsa.o" --native-object ".work/$target-sign.o" --native-object "$(pkg-config --variable=libdir libcrypto)/libcrypto.$extension"
 set -- "$@" --native-object ".work/$target-graphemes.o" --native-object "$(pkg-config --variable=libdir icu-uc)/libicuuc.$extension"
 case "$target" in
@@ -34,4 +42,4 @@ if [ "$database" ]; then
     fi
     set -- "$@" --native-object ".work/$database.o" --native-object "${SQLITE_ARCHIVE:-$sqlite}"
 fi
-cinch build "src/$target.cinch" "$@" -o ".work/$target"
+cinch build "$copy/$target.cinch" "$@" -o ".work/$target"

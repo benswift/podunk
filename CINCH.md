@@ -230,6 +230,9 @@ or make it go away. With `CINCH_BASE_ARTIFACT=0` the seed compiles the library
 into the program, which takes as long. tools/build-native.sh does that for the
 live tests.
 
+tools/build-native.sh builds a copy of the source in which `data %1` is `data`, and
+`mise run check` checks the types as they are written.
+
 Setup builds the seed in release mode, because a debug seed is several times
 slower. These are times in seconds on the development host with a warm base
 library. The six checks and builds ran at the same time.

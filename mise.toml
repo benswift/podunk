@@ -43,7 +43,7 @@ run = "node tools/reference/catalog.mjs"
 run = "node tools/appview/dpop.mjs"
 
 [tasks.clean]
-run = "rm -rf src/build probes/build .work/*.o .work/offline .work/offline.ll* .work/server .work/server.ll* .work/plc .work/plc.ll* .work/bot .work/bot.ll* .work/pq .work/pq.ll* .work/live .work/live.ll*"
+run = "rm -rf src/build probes/build .work/*.o .work/offline .work/offline.ll* .work/server .work/server.ll* .work/plc .work/plc.ll* .work/bot .work/bot.ll* .work/pq .work/pq.ll* .work/*-source .work/live .work/live.ll*"
 
 [tasks."test:integration"]
 depends = ["server-build", "live-build"]
