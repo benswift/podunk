@@ -1,8 +1,10 @@
 -- Several subscribers at once: what each one gets, who makes room for a
 -- newcomer, and what one that stops reading costs the others.
 import algebra/semigroup ((<>))
+import buffer (split-bytes)
 import category/traversable (traverse)
 import data/bytes as bytes
+import data/bytes/build as build
 import data/list (concat, find-map)
 import data/string as string
 import effect/clock (monotonic-ns)
@@ -164,6 +166,31 @@ idle = with-account (\account -> serve account (\address -> do
     waited <- since start
     expect "a subscriber catches up without waiting" (waited < 1500))))
 
+-- | Subscribers that stop inside a frame must not make a request wait. What
+-- has arrived of a frame counts once the rest comes, and so does the start of
+-- the next one.
+unfinished: [IO, Throw String] Unit
+unfinished = with-account (\account -> serve account (\address -> do
+  port <- port-of address
+  parts <- need "a ping in two parts" (split-bytes 1 ping)
+  let (first, others) = parts
+  audience port "" 8 [] (\eight -> do
+    each (\sock -> write-bytes sock first) eight
+    prompt-reads address
+    each (\sock -> write-bytes sock (build/concat [others, first])) eight
+    each answers eight
+    prompt-reads address
+    each (\sock -> write-bytes sock others) eight
+    each answers eight)))
+
+-- | Fifty small reads must take less than a second.
+prompt-reads: String -> [IO, Throw String] Unit
+prompt-reads address = do
+  start <- monotonic-ns
+  _ <- read-time address
+  waited <- since start
+  expect (string/concat-all ["fifty reads take ", string/from-u64 waited, " ms"]) (waited < 1000)
+
 -- | The median time of a small read in microseconds.
 read-time: String -> [IO, Throw String] Nat
 read-time address = do
@@ -179,4 +206,5 @@ cases = do
   a <- scenario "eight subscribers, and a ninth" crowd
   b <- scenario "a subscriber that stops reading" stalled
   c <- scenario "reads beside eight idle subscribers" idle
-  [a, b, c]
+  d <- scenario "subscribers that stop inside a frame" unfinished
+  [a, b, c, d]

@@ -399,7 +399,8 @@ identity event that makes it look up the new key. For did:plc, the
 `mise run test:load` needs `mise run setup:integration`. It holds
 connections open through Caddy and directly, checks foreign Host and
 Origin headers, and reads and writes a repository of 4,000 records. It also
-follows the events with nine subscribers, and with one that stops reading.
+follows the events with nine subscribers, and with some that stop reading or stop
+inside a frame.
 `mise run measure` prints latency, peak memory and database growth for
 several repository sizes. [Results](security.md#resource-use).
 

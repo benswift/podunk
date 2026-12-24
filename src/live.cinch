@@ -45,8 +45,7 @@ finish action = do
 
 main: [IO] Int
 main = case process/args of
-  -- Second processes, for the load suite and for the bot.
-  Ok ["trickle", port, certificate] -> finish (load/trickle port certificate)
+  -- A second process, for the bot.
   Ok ["stub", folder] -> finish (stub/stub folder)
   Ok ["measure"] -> finish (workload/print-measurements [(1, 100), (200, 100), (1000, 100), (4000, 100), (8000, 100), (70, 59000)])
   Ok [name] -> do

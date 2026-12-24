@@ -17,7 +17,7 @@ import live/workload
 import numbers
 import text/strconv (parse-uint)
 
-export cases, trickle
+export cases
 
 head-path: String
 head-path = "/xrpc/com.atproto.sync.getLatestCommit?did=" <> test-did
@@ -63,68 +63,6 @@ fill: String -> String -> String -> Nat -> [IO, Throw String] Unit
 fill address token text count = if count == 0 then () else do
   _ <- post address "putRecord" token (note (nat-to-string count) text) 200
   fill address token text (count - 1)
-
-answered: forall (r: Region). tls/Conn r -> [IO, Throw String] tls/Conn r
-answered conn = do
-  got <- tls/read conn 16
-  (reply, next) <- need "the server answers a ping" (to-option got)
-  expect "the answer is a pong" (reply == pong)
-  next
-
--- | The other process in `trickled-frame`. It holds the subscription, sends
--- a frame one byte at a time and says when the server drops it.
-trickle: String -> String -> [IO, Throw String] Unit
-trickle port certificate = do
-  config <- trusting certificate
-  word <- need "a port" (to-option (parse-uint port 10 16))
-  opened <- dial-tls config word
-  asked <- write-tls opened (string/to-bytes (upgrade-request host ""))
-  (status, upgraded) <- tls-status asked
-  expect "the subscription opens" (status == 101)
-  -- A ping split in two within the deadline must keep the subscription.
-  half <- write-tls upgraded (bytes/from-list [137, 129, 0])
-  pause 100
-  whole <- write-tls half (bytes/from-list [0, 0, 0, 65])
-  kept <- answered whole
-  pause 300
-  again <- write-tls kept ping
-  ready <- answered again
-  ioWrite (string/to-bytes "held\n")
-  drip ready 131
-  ioWrite (string/to-bytes "dropped\n")
-
--- | Send the start of a 125-byte ping slowly, until the connection closes.
-drip: forall (r: Region). tls/Conn r -> Nat -> [IO, Throw String] Unit
-drip conn left =
-  if left == 0 then do
-    ended <- tls/read conn 1
-    expect "the connection has closed" (case ended of
-      Ok (rest, _) -> bytes/len rest == 0
-      Err _ -> True)
-  else do
-    sent <- tls/write conn (bytes/from-list [if left == 131 then 137 else if left == 130 then 253 else 0])
-    case sent of
-      Err _ -> ()
-      Ok (_, next) -> do
-        pause 100
-        drip next (left - 1)
-
-trickled-frame: [IO, Throw String] Unit
-trickled-frame = behind-edge "127.0.0.1/32" (\_ _ edge -> do
-  program <- absolute ".work/live"
-  port <- need "a port" (checked-u64-to-nat edge.port)
-  let client = Launch { program, args = ["trickle", nat-to-string port, edge.certificate], folder = None, env = [] }
-  with-child client (\child -> do
-    first <- read-line child
-    expect "the subscription is held" (first == "held")
-    pause 200
-    prompt "trickled frames" edge
-    prompt "trickled frames" edge
-    prompt "trickled frames" edge
-    last <- read-line child
-    expect "the server drops a trickled frame" (last == "dropped"))
-  -- The server still takes subscribers.
-  subscribes edge 101)
 
 subscribes: Edge -> Nat -> [IO, Throw String] Unit
 subscribes edge wanted = do
@@ -220,11 +158,10 @@ many-records = do
 cases: [IO] List test/Case
 cases = do
   a <- scenario "withheld bodies and unread downloads" slow-clients
-  b <- scenario "a trickled WebSocket frame" trickled-frame
   c <- scenario "only the relay can subscribe" relay-allowlist
   d <- scenario "foreign hosts, origins and form posts" foreign-origins
   named <- scenario "the names of a server" named-hosts
   e <- scenario "a silent TLS connection" silent-tls
   f <- scenario "4,000 records" many-records
   crowded <- subscribers/cases
-  append [a, b, c, d, named, e, f] crowded
+  append [a, c, d, named, e, f] crowded

@@ -20,7 +20,8 @@ import text/scan (string-contains, string-ends-with, string-split-on, string-sta
 
 export since, with-socket, write-socket, read-within, reply-status, drained
 export trusting, dial-tls, write-tls, tls-status, upgrade-request, get-request
-export with-subscriber, Frame (..), read-frame, event-number, ping, pong, answers-ping
+export with-subscriber, Frame (..), read-frame, event-number, ping, write-bytes, answers,
+  answers-ping
 
 -- | The milliseconds since a reading of the monotonic clock.
 since: U64 -> [IO] U64
@@ -38,9 +39,12 @@ with-socket port action = do
   try-throw outcome
 
 write-socket: Socket -> String -> [IO, Throw String] Unit
-write-socket sock text = do
-  sent <- net/write sock (string/to-bytes text)
-  _ <- need "the server takes the request" (to-option sent)
+write-socket sock text = write-bytes sock (string/to-bytes text)
+
+write-bytes: Socket -> Bytes -> [IO, Throw String] Unit
+write-bytes sock content = do
+  sent <- net/write sock content
+  _ <- need "the server takes what it is sent" (to-option sent)
   ()
 
 -- | What arrives next, within this many milliseconds.
@@ -148,8 +152,12 @@ pong = bytes/from-list [138, 1, 65]
 
 answers-ping: Socket -> [IO, Throw String] Unit
 answers-ping sock = do
-  sent <- net/write sock ping
-  _ <- need "the server takes a ping" (to-option sent)
+  write-bytes sock ping
+  answers sock
+
+-- | Check that the answer to a ping comes next.
+answers: Socket -> [IO, Throw String] Unit
+answers sock = do
   answer <- read-exactly sock (bytes/len pong)
   expect "the server answers a ping" (answer == pong)
 

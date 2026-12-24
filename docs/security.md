@@ -72,8 +72,6 @@ The server handles one request at a time.
 - Caddy buffers request bodies and responses, so slow public clients wait
   on Caddy. Each concurrent download can use 5 MB of Caddy's memory, and
   Caddy sets no connection limit.
-- A WebSocket control frame must arrive within half a second of its first
-  byte. Otherwise the server drops the subscriber.
 - Eight subscribers can follow the events, and a ninth takes the place of the
   oldest. One that stops reading can hold the server for five seconds before
   it is closed, and it can come back. Caddy only forwards subscriptions from

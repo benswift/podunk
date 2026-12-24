@@ -57,8 +57,8 @@ signs out when a 4xx response calls its session or grant invalid.
 
 `trusted-host` accepts loopback names, the configured handle and the public
 name in `service.host`. WebSocket upgrades must also carry no Origin. Each
-socket operation has a timeout and each control frame has one deadline, because
-a slow client would otherwise hold the only thread.
+socket operation has a timeout, because a slow client would otherwise hold the
+only thread. Part of a control frame waits in its `Channel` for the rest.
 
 ## Identifiers and paths
 

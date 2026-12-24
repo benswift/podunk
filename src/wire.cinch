@@ -1,15 +1,15 @@
 -- The server's side of a WebSocket (RFC 6455) that carries repository events.
+import buffer (slice)
 import check
 import clock (nanoseconds)
 import data/bytes as bytes
 import data/bytes/build as build
 import data/nat as nat
-import data/option as option
 import data/string as string
-import data/time/duration (from-millis, from-seconds)
+import data/time/duration (from-seconds)
 import effect/net (Socket)
 import effect/net as net
-import effect/time (Deadline, deadline-after)
+import effect/time (deadline-after)
 import net/http/web-socket/frame as frame
 import numbers
 import reply (single-header)
@@ -80,35 +80,37 @@ data Control
   | Pong
   | Close
 
--- | An open WebSocket. It is linear, so whoever has one must pass it on or
--- finish it. `send-event` and `poll-control` give it back while the subscriber
--- is there. Otherwise they close the socket.
+-- | An open WebSocket and what has arrived of the subscriber's next frame. It
+-- is linear, so whoever has one must pass it on or finish it. `send-event` and
+-- `poll-control` give it back while the subscriber is there. Otherwise they
+-- close the socket.
 data %1 Channel
-  | Channel Socket
+  | Channel Socket Bytes
 
 -- | Accept an upgrade request with the response from `handshake`.
 open: Socket -> (response: Bytes) -> [IO] Option Channel
 open sock response = do
   -- An idle poll holds up the whole server, so it has the shortest timeout.
   limited <- net/set-read-timeout sock 1
+  let channel = Channel sock (bytes/new 0)
   case limited of
     Err _ -> do
-      hang-up (Channel sock)
+      hang-up channel
       None
-    Ok _ -> send (Channel sock) response
+    Ok _ -> send channel response
 
 hang-up: Channel %1 -> [IO] Unit
-hang-up (Channel sock) = ignore (net/close sock)
+hang-up (Channel sock _) = ignore (net/close sock)
 
 -- | Send all of a message within five seconds.
 send: Channel %1 -> Bytes -> [IO] Option Channel
-send (Channel sock) bytes = do
+send (Channel sock held) bytes = do
   deadline <- deadline-after (from-seconds 5)
   written <- net/write-deadline sock bytes (nanoseconds deadline)
   case written of
-    Ok _ -> Some (Channel sock)
+    Ok _ -> Some (Channel sock held)
     Err _ -> do
-      hang-up (Channel sock)
+      hang-up (Channel sock held)
       None
 
 send-event: Channel %1 -> Bytes -> [IO] Option Channel
@@ -125,54 +127,58 @@ close channel code = do
 finish: Channel %1 -> [IO] Unit
 finish channel = close channel frame/close-normal
 
--- | What a look at the connection finds.
-data Heard
-  | Silence
-  | Frame Control (List U8)
-  | Malformed
-  | Gone
-
--- | Answer a control frame if one is waiting.
+-- | Answer a control frame if all of one has arrived. Part of a frame waits in
+-- the channel, so a subscriber that stops inside one costs no more than one
+-- that says nothing.
 poll-control: Channel %1 -> [IO] Option Channel
-poll-control (Channel sock) = case hear sock of
-  Silence -> Some (Channel sock)
-  Frame Ping payload -> send (Channel sock) (encode-frame frame/op-pong (bytes/from-u8s payload))
-  Frame Pong _ -> Some (Channel sock)
-  Frame Close _ -> do
-    finish (Channel sock)
-    None
-  Malformed -> do
-    close (Channel sock) frame/close-protocol-error
-    None
-  Gone -> do
-    hang-up (Channel sock)
-    None
+poll-control (Channel sock held) = do
+  arrived <- hear sock held
+  case arrived of
+    None -> do
+      hang-up (Channel sock held)
+      None
+    Some input -> case first-frame input of
+      Partial -> Some (Channel sock input)
+      Malformed -> do
+        close (Channel sock input) frame/close-protocol-error
+        None
+      Whole Ping payload rest -> send (Channel sock rest) (encode-frame frame/op-pong (bytes/from-u8s payload))
+      Whole Pong _ rest -> Some (Channel sock rest)
+      Whole Close _ rest -> do
+        finish (Channel sock rest)
+        None
 
--- | Read a control frame if one is waiting. Once it starts, the rest must
--- arrive by one deadline, so a trickled frame cannot hold the only thread.
-hear: Socket -> [IO] Heard
-hear sock = case net/read-timeout sock 2 of
-  Err net/TimedOut -> Silence
-  Err _ -> Gone
-  Ok start -> option/from Gone (do
-    _ <-? ensure (bytes/len start > 0)
-    deadline <- deadline-after (from-millis 500)
-    header <-? read-up-to sock deadline 2 start
-    case control-header header of
-      None -> Some Malformed
-      Some (control, size) -> do
-        whole <-? read-up-to sock deadline (size + 6) header
-        Some (Frame control (unmask whole 0)))
+-- | The longest control frame: two bytes of header, four of mask and 125 of
+-- payload.
+max-control-bytes: Nat
+max-control-bytes = 131
 
--- | Add to `start` until it has this many bytes.
-#[diverges]
-read-up-to: Socket -> Deadline -> (size: Nat) -> Bytes -> [IO] Option { out: Bytes | size <= bytes/len out }
-read-up-to sock deadline size start =
-  if size <= bytes/len start then Some start else do
-    missing <-? nat/checked-to-i64 (size - bytes/len start)
-    chunk <-? to-option (net/read-deadline sock (wrapping-i64-to-u64 missing) (nanoseconds deadline))
-    _ <-? ensure (bytes/len chunk > 0)
-    read-up-to sock deadline size (build/concat [start, chunk])
+-- | Add what has arrived to the bytes from before, which never hold a frame of
+-- the greatest length. None means that the subscriber has gone.
+hear: Socket -> (held: Bytes) -> [IO] Option Bytes
+hear sock held = do
+  room <-? nat/checked-to-i64 (saturating-sub max-control-bytes (bytes/len held))
+  case net/read-timeout sock (wrapping-i64-to-u64 room) of
+    Err net/TimedOut -> Some held
+    Err _ -> None
+    Ok more -> if bytes/len more == 0 then None else Some (build/concat [held, more])
+
+-- | What the bytes from a subscriber begin with.
+data Heard
+  -- | Nothing, or part of a frame.
+  | Partial
+  | Malformed
+  -- | A frame's kind and payload, and the bytes after it.
+  | Whole Control (List U8) Bytes
+
+first-frame: Bytes -> Heard
+first-frame input =
+  if bytes/len input < 2 then Partial else case control-header input of
+    None -> Malformed
+    Some (control, size) ->
+      if size + 6 <= bytes/len input
+        then Whole control (unmask input size 0) (slice input (size + 6) (bytes/len input - (size + 6)))
+        else Partial
 
 -- | The kind and payload size of a masked control frame.
 control-header: (2 <= bytes/len header) => (header: Bytes) -> Option (Control, Nat)
@@ -182,10 +188,10 @@ control-header header = do
   control <-? lookup opcode [(frame/op-ping, Ping), (frame/op-pong, Pong), (frame/op-close, Close)]
   if 128 <= masked-size && masked-size <= 253 then Some (control, masked-size - 128) else None
 
--- | The payload behind a two-byte header and a four-byte mask, from the
--- given position.
-unmask: (6 <= bytes/len whole) => (whole: Bytes) -> Nat -> List U8
-unmask whole i =
-  if i + 6 < bytes/len whole then
-    bit-xor-u8 (bytes/get-u8 whole (i + 6)) (bytes/get-u8 whole (2 + nat/rem i 4)) : unmask whole (i + 1)
+-- | A payload of this size behind a two-byte header and a four-byte mask, from
+-- the given position.
+unmask: (size + 6 <= bytes/len input) => (input: Bytes) -> (size: Nat) -> Nat -> List U8
+unmask input size i =
+  if i < size then
+    bit-xor-u8 (bytes/get-u8 input (i + 6)) (bytes/get-u8 input (2 + nat/rem i 4)) : unmask input size (i + 1)
   else []
