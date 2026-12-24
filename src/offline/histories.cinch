@@ -1,0 +1,102 @@
+-- Tree roots after long histories of writes, from the diamondback PDS. The
+-- files are in vendor/diamondback.
+import category/functor ((<$>))
+import category/traversable
+import cbor (encode)
+import config (read-file)
+import content
+import data/json
+import data/list
+import data/nat
+import data/option
+import data/string
+import effect/test
+import json (field, items, parse, text, text-field)
+import model
+import offline/inputs
+import relation/eq
+import strings (split)
+import tree
+
+export history-cases
+
+type Index = List (TreeKey, Cid)
+
+-- | The vectors name each record by a number, which is its whole content.
+numbered: Json -> Option Cid
+numbered json = case json of
+  JNum n -> do
+    small <-? checked-int-to-i64 n
+    Some (identify DagCbor (encode (Fields [("n", Integer small)])))
+  _ -> None
+
+-- | Apply one write: an action, a path and a number.
+apply: Index -> Json -> Option Index
+apply index json = do
+  parts <-? items json
+  case parts of
+    [action, path, n] -> do
+      verb <-? text action
+      name <-? text path
+      key <-? tree-key name
+      let others = filter (\(other, _) -> render-tree-key other /= name) index
+      if verb == "delete" then Some others else (\cid -> (key, cid) : others) <$> numbered n
+    _ -> None
+
+apply-all: Index -> List Json -> Option Index
+apply-all index writes = case writes of
+  [] -> Some index
+  write : rest -> do
+    next <-? apply index write
+    apply-all next rest
+
+-- | Apply a commit's writes and compare the root with the recorded one.
+follow: Index -> Json -> Option (Index, Bool)
+follow index commit = do
+  writes <-? list-field "writes" commit
+  next <-? apply-all index writes
+  root <-? text-field "root" commit
+  Some (next, (render-cid <$> tree-root next) == Some root)
+
+agrees: Index -> List Json -> Option Bool
+agrees index commits = case commits of
+  [] -> Some True
+  commit : rest -> do
+    (next, same) <-? follow index commit
+    if same then agrees next rest else Some False
+
+history: Json -> Option (List Check)
+history json = do
+  commits <-? list-field "commits" json
+  Some [holds "every root" (agrees [] commits)]
+
+-- | A tree of one record, which some of the writes empty on the way.
+emptied: Json -> Option (List Check)
+emptied json = do
+  before <-? list-field "before" json
+  start <-? case before of
+    [path, n] -> do
+      name <-? text path
+      key <-? tree-key name
+      cid <-? numbered n
+      Some [(key, cid)]
+    _ -> None
+  (_, same) <-? follow start json
+  Some [assert "root" same]
+
+-- | The JSON on each line of a file.
+load-lines: String -> [IO] Option (List Json)
+load-lines name = do
+  raw <-? read-file name
+  whole <-? string-from-bytes raw
+  traverse (\line -> parse (string-to-bytes line)) (filter (_ /= "") (map pack (split '\n' whole)))
+
+history-cases: [IO] List TestCase
+history-cases = do
+  histories <- load-lines "vendor/diamondback/sequences.jsonl"
+  single <- load "vendor/diamondback/emptied.json"
+  concat [
+    maybe [broken "write histories"] (cases-for "write history" history) histories,
+    from-option [broken "emptied trees"] (do
+      json <-? single
+      cases-for "emptied tree" emptied <$> items json)]

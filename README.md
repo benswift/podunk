@@ -53,4 +53,5 @@ See the [test commands](docs/development.md), [conformance report](CONFORMANCE.m
 
 [MIT licence](LICENSE). The [interop fixtures](vendor/interop/LICENSE-CC0) are CC0.
 The bundled record schemas come from [atproto](vendor/atproto/NOTICE), used under
-its MIT licence.
+its MIT licence. The [write histories](vendor/diamondback/NOTICE) come from
+[diamondback](https://github.com/haileyok/diamondback), under its MIT licence.

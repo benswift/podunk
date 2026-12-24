@@ -1,8 +1,10 @@
 -- Properties of the codecs and the tree over generated repositories.
+import batch hiding (holds)
 import car
 import category/functor ((<$>))
 import cbor (encode, decode)
 import content
+import data/json
 import data/bytes
 import data/bytes/build (bytes-clone)
 import data/list
@@ -13,14 +15,17 @@ import data/result
 import data/string
 import effect/test
 import effect/test/property
+import json (object)
+import lexicon
 import model
 import offline/inputs
+import path
 import relation/eq
 import restore
 import text/show (nat-to-string)
 import tree
 
-export property-cases
+export property-cases, write-cases
 
 -- | Sizes on both sides of each change in the length of a CBOR head.
 gen-size: Gen Nat
@@ -118,3 +123,59 @@ property-cases = [
   holds-for "a generated tree gives back its records" gen-index restores,
   holds-for "a repeated key has no tree" gen-index repeats-fail,
   holds-for "a damaged archive is not a tree" gen-damage damage-shows]
+
+-- | A write to one of a few keys: its kind, key and value.
+type Attempt = (Nat, (Nat, Nat))
+
+gen-steps: Gen (List Attempt)
+gen-steps = gen-list 20 (gen-pair (gen-nat 3) (gen-pair (gen-nat 3) (gen-nat 3)))
+
+write-of: Attempt -> Option Write
+write-of (kind, (key, value)) = do
+  path <-? repo-path "app.example.record" (nat-to-string key)
+  let record = object [("$type", JStr "app.example.record"), ("n", JNum (nat-to-int value))]
+  Some (case kind of
+    0 -> Create path record
+    1 -> Update path record
+    2 -> Put path record
+    _ -> Delete path)
+
+-- | The keys that exist after a write, or None if it has to fail.
+expected: Attempt -> List Nat -> Option (List Nat)
+expected (kind, (key, _)) taken =
+  let
+    others = filter (_ /= key) taken
+    exists = elem key taken
+  in case kind of
+    0 -> if exists then None else Some (key : taken)
+    1 -> if exists then Some (key : others) else None
+    2 -> Some (key : others)
+    _ -> if exists then Some others else None
+
+-- | Whether writes succeed, fail and leave as many records as the model says.
+follows: Catalog -> List (RepoPath, Value) -> List Nat -> List Attempt -> [IO] Bool
+follows catalog records taken steps = case steps of
+  [] -> list-length records == list-length taken
+  step : rest -> case write-of step of
+    None -> False
+    Some write -> do
+      outcome <- apply-writes catalog Skip records [write]
+      case (outcome, expected step taken) of
+        (Ok next, Some keys) -> follows catalog next keys rest
+        (Err _, None) -> follows catalog records taken rest
+        _ -> False
+
+-- | Run an effectful property on generated values. It cannot shrink them.
+trials: forall a. Gen a -> (a -> [IO] Bool) -> PropSeed -> Nat -> [IO] Bool
+trials gen holds seed left = if left == 0 then True else case gen-run-live seed 256 gen of
+  None -> False
+  Some (value, _, next) -> do
+    good <- holds value
+    if good then trials gen holds next (left - 1) else False
+
+write-cases: [IO] List TestCase
+write-cases = case parse-catalog (object []) of
+  None -> [broken "an empty catalogue"]
+  Some catalog -> do
+    good <- trials gen-steps (follows catalog [] []) (prop-seed 9) 500
+    [TestCase "writes find the records they name" (\_ -> [assert "every trial" good])]

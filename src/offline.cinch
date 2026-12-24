@@ -6,6 +6,7 @@ import effect/process
 import effect/test
 import offline/conformance
 import offline/encodings
+import offline/histories
 import offline/proofs
 import offline/properties
 import offline/repositories
@@ -19,7 +20,9 @@ all-cases = do
   trees <- tree-cases
   repositories <- repository-cases
   proofs <- proof-cases
-  concat [spellings, encodings, trees, repositories, proofs, property-cases]
+  histories <- history-cases
+  writes <- write-cases
+  concat [spellings, encodings, trees, repositories, proofs, histories, property-cases, writes]
 
 main: [IO] Int
 main = case process-args of

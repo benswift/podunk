@@ -1,0 +1,4 @@
+sequences.jsonl and emptied.json come from vectors/tree in
+https://github.com/haileyok/diamondback at 269c8c2a2fa771438bba0edddfc6fdc6d89a835b,
+used under its MIT licence. Its scripts made the roots with @atproto/repo and
+atmos.
