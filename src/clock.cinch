@@ -1,37 +1,30 @@
--- Wall-clock time in the units the protocol uses, and deadlines.
-import effect/clock (monotonic-ns, wall-ns)
+-- Wall-clock time in the units the protocol uses, and deadlines for sockets.
+import data/nat as nat
+import data/time/monotonic (to-raw-nanos)
+import data/time/timestamp (to-unix-seconds)
+import effect/time (Deadline, deadline-instant, now)
 import identifiers
-import numbers
 
-export now-seconds, revision-now, revision-after, Deadline, deadline-in
-
--- | Time since 1970 in units of the given number of nanoseconds.
-wall-clock: { unit: U64 | unit /= 0 } -> [IO] Option Nat
-wall-clock unit = do
-  now <- wall-ns
-  checked-u64-to-nat (div-u64 now unit)
+export now-seconds, revision-now, revision-after, nanoseconds
 
 now-seconds: [IO] Option Nat
-now-seconds = wall-clock 1000000000
+now-seconds = do
+  present <- now
+  nat/checked-from-i64 (to-unix-seconds present)
 
 -- | A TID for the current microsecond with clock identifier zero.
 revision-now: [IO] Option Tid
 revision-now = do
-  micros <-? wall-clock 1000
-  tid-at micros 0
+  present <- now
+  tid-at present 0
 
 -- | A revision for the commit that follows this one, even if the clock is
 -- behind it.
 revision-after: Tid -> [IO] Option Tid
 revision-after last = do
-  now <-? revision-now
-  tid-after last now
+  present <- now
+  tid-after last present
 
--- | An instant on the monotonic clock in nanoseconds, as sockets take it.
-type Deadline = I64
-
--- | The instant this many milliseconds from now.
-deadline-in: I64 -> [IO] Deadline
-deadline-in milliseconds = do
-  now <- monotonic-ns
-  saturating-add-i64 (saturating-u64-to-i64 now) (wrapping-mul-i64 milliseconds 1000000)
+-- | A deadline as the socket functions take it.
+nanoseconds: Deadline -> I64
+nanoseconds deadline = to-raw-nanos (deadline-instant deadline)

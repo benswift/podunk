@@ -1,11 +1,13 @@
 -- Requests to other services on this host.
 import check
-import clock (Deadline, deadline-in)
+import clock (nanoseconds)
 import data/bytes as bytes
 import data/bytes/build as build
 import data/string as string
+import data/time/duration (from-seconds)
 import effect/net (Socket)
 import effect/net as net
+import effect/time (Deadline, deadline-after)
 import text/http (WireResponse, req-with-header, req-with-host)
 import text/http as http
 import text/strconv (parse-uint)
@@ -33,7 +35,7 @@ max-response-bytes = 2000000
 #[diverges]
 receive: Socket -> Deadline -> Nat -> List Bytes -> [IO] Option WireResponse
 receive sock deadline size parts = do
-  chunk <-? to-option (net/read-deadline sock 16384 deadline)
+  chunk <-? to-option (net/read-deadline sock 16384 (nanoseconds deadline))
   let total = size + bytes/len chunk
   _ <-? ensure (total <= max-response-bytes)
   if bytes/len chunk /= 0 then receive sock deadline total (chunk : parts) else do
@@ -44,7 +46,7 @@ receive sock deadline size parts = do
 
 exchange: Socket -> Deadline -> Bytes -> [IO] Option WireResponse
 exchange sock deadline request = do
-  written <-? to-option (net/write-deadline sock request deadline)
+  written <-? to-option (net/write-deadline sock request (nanoseconds deadline))
   _ <-? ensure (wrapping-u64-to-i64 written == bytes/len-i64 request)
   receive sock deadline 0 []
 
@@ -52,11 +54,11 @@ exchange sock deadline request = do
 -- any, becomes the Authorization header.
 get: Port -> String -> Option String -> [IO] Option WireResponse
 get (Port port) target token = do
-  deadline <- deadline-in 3000
+  deadline <- deadline-after (from-seconds 3)
   let host = string/concat "127.0.0.1:" (string/from-u64 port)
   let request = req-with-header (req-with-host (http/new-request "GET" target (bytes/new 0)) host) "Connection" "close"
   let authorised = maybe request (req-with-header request "Authorization") token
-  sock <-? to-option (net/connect-deadline "127.0.0.1" port deadline)
+  sock <-? to-option (net/connect-deadline "127.0.0.1" port (nanoseconds deadline))
   response <- exchange sock deadline (http/render-request authorised)
   _ <- ignore (net/close sock)
   response

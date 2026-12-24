@@ -1,12 +1,14 @@
 -- The accept loop, which serves one event subscriber between requests.
 import check
-import clock (Deadline, deadline-in)
+import clock (nanoseconds)
 import data/bytes as bytes
 import data/bytes/build as build
 import data/string as string
+import data/time/duration (from-seconds)
 import effect/http/server as server
 import effect/net (Listener, Socket, listener-handle)
 import effect/net as net
+import effect/time (Deadline, deadline-after)
 import event
 import head (Head)
 import identity (Identity)
@@ -103,7 +105,7 @@ data Incoming = { raw: Bytes, request: WireRequest }
 #[diverges]
 receive: Socket -> Deadline -> Bytes -> [IO] Option Incoming
 receive sock deadline pending = do
-  chunk <-? to-option (net/read-deadline sock 16384 deadline)
+  chunk <-? to-option (net/read-deadline sock 16384 (nanoseconds deadline))
   _ <-? ensure (bytes/len chunk > 0)
   let raw = build/concat [pending, chunk]
   if bytes/len raw > max-request-bytes then refuse sock "413 Content Too Large"
@@ -117,7 +119,7 @@ incoming: Socket -> [IO] Option Incoming
 incoming sock = do
   _ <-? to-option (net/set-read-timeout sock 5000)
   _ <-? to-option (net/set-write-timeout sock 5000)
-  deadline <- deadline-in 5000
+  deadline <- deadline-after (from-seconds 5)
   receive sock deadline (bytes/new 0)
 
 -- | Handle one request.

@@ -8,6 +8,7 @@ import data/ascii as ascii
 import data/nat as nat
 import data/option as option
 import data/string as string
+import data/time/timestamp (Timestamp, to-unix-micros)
 import raw-json (from-text)
 import strings (cut, split, strip-prefix)
 import text/json/types (FromJSON, ToJSON, string-value)
@@ -114,9 +115,14 @@ tid-digits width n acc =
 tid-alphabet: List Char
 tid-alphabet = unpack "234567abcdefghijklmnopqrstuvwxyz"
 
--- | The TID for a microsecond since 1970.
-tid-at: Nat -> ClockId -> Option Tid
-tid-at micros clock = parse-tid (pack (tid-digits 13 (micros * 1024 + clock) []))
+-- | The TID for the microsecond of an instant.
+tid-at: Timestamp -> ClockId -> Option Tid
+tid-at instant clock = do
+  micros <-? nat/checked-from-i64 (to-unix-micros instant)
+  tid-of-micros micros clock
+
+tid-of-micros: Nat -> ClockId -> Option Tid
+tid-of-micros micros clock = parse-tid (pack (tid-digits 13 (micros * 1024 + clock) []))
 
 -- | The microsecond of a TID, from its first eleven digits.
 tid-micros: Tid -> Nat
@@ -125,8 +131,10 @@ tid-micros tid =
 
 -- | A TID later than the last one: the present if the clock has moved on,
 -- and otherwise the microsecond after the last.
-tid-after: Tid -> Tid -> Option Tid
-tid-after last now = if now > last then Some now else tid-at (tid-micros last + 1) 0
+tid-after: Tid -> Timestamp -> Option Tid
+tid-after last now = do
+  present <-? tid-at now 0
+  if present > last then Some present else tid-of-micros (tid-micros last + 1) 0
 
 -- | The TID for the same microsecond with another clock identifier, which
 -- fills the last two digits.

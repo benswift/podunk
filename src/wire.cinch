@@ -1,13 +1,15 @@
 -- The server's side of a WebSocket (RFC 6455) that carries repository events.
 import category/functor ((<$>))
 import check
-import clock (Deadline, deadline-in)
+import clock (nanoseconds)
 import data/bytes as bytes
 import data/bytes/build as build
 import data/nat as nat
 import data/string as string
+import data/time/duration (from-millis)
 import effect/net (Socket)
 import effect/net as net
+import effect/time (Deadline, deadline-after)
 import net/http/web-socket/frame as frame
 import numbers
 import reply (single-header)
@@ -99,7 +101,7 @@ poll-control sock = case net/read-timeout sock 2 of
   Err _ -> None
   Ok start -> do
     _ <-? ensure (bytes/len start > 0)
-    deadline <- deadline-in 500
+    deadline <- deadline-after (from-millis 500)
     header <-? read-up-to sock deadline 2 start
     case control-header header of
       None -> do
@@ -115,7 +117,7 @@ read-up-to: Socket -> Deadline -> (size: Nat) -> Bytes -> [IO] Option { out: Byt
 read-up-to sock deadline size start =
   if size <= bytes/len start then Some start else do
     missing <-? nat/checked-to-i64 (size - bytes/len start)
-    chunk <-? to-option (net/read-deadline sock (wrapping-i64-to-u64 missing) deadline)
+    chunk <-? to-option (net/read-deadline sock (wrapping-i64-to-u64 missing) (nanoseconds deadline))
     _ <-? ensure (bytes/len chunk > 0)
     read-up-to sock deadline size (build/concat [start, chunk])
 

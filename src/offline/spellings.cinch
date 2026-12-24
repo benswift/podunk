@@ -2,6 +2,7 @@
 import category/functor ((<$>))
 import data/list (concat)
 import data/string as string
+import data/time/timestamp (from-unix-micros)
 import effect/test (Check, assert)
 import effect/test as test
 import formats
@@ -141,24 +142,24 @@ permission-cases = [
       assert "more" (not (asks "atproto repo:*" "atproto repo:app.bsky.feed.post")),
       assert "nothing declared" (not (asks "atproto" ""))])]
 
--- | The revision that follows one, given what the clock says.
-follows: String -> String -> Option String -> Check
-follows last now expected = assert (string/concat-all [last, " then ", now]) ((do
+-- | The revision that follows one, given the microsecond that the clock says.
+follows: String -> I64 -> Option String -> Check
+follows last micros expected = assert (string/concat-all [last, " at ", string/from-i64 micros]) ((do
   before <-? parse-tid last
-  present <-? parse-tid now
-  render-tid <$> tid-after before present) == expected)
+  now <-? from-unix-micros micros
+  render-tid <$> tid-after before now) == expected)
 
 revision-cases: List test/Case
 revision-cases = [
   test/Case "the next revision" (\_ -> [
-    follows "3jzfcijpj2z2a" "3jzfcijpj3222" (Some "3jzfcijpj3222"),
+    follows "3jzfcijpj2z2a" 1688137381887008 (Some "3jzfcijpj3222"),
     -- A clock that stands still, or runs behind.
-    follows "3jzfcijpj2z22" "3jzfcijpj2z22" (Some "3jzfcijpj3222"),
-    follows "3jzfcijpj2z2a" "3jzfcijpj2z22" (Some "3jzfcijpj3222"),
-    follows "3jzfcijpj2z2a" "2222222222222" (Some "3jzfcijpj3222"),
-    follows "3jzfcijzzzz22" "3jzfcijpj2z22" (Some "3jzfcik222222"),
+    follows "3jzfcijpj2z22" 1688137381887007 (Some "3jzfcijpj3222"),
+    follows "3jzfcijpj2z2a" 1688137381887007 (Some "3jzfcijpj3222"),
+    follows "3jzfcijpj2z2a" 0 (Some "3jzfcijpj3222"),
+    follows "3jzfcijzzzz22" 1688137381887007 (Some "3jzfcik222222"),
     -- There is no TID after the last one.
-    follows "jzzzzzzzzzz22" "3jzfcijpj2z22" None])]
+    follows "jzzzzzzzzzz22" 1688137381887007 None])]
 
 cases: [IO] List test/Case
 cases = do
