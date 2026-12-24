@@ -1,5 +1,5 @@
--- Several subscribers at once: what each one gets, who makes room for a
--- newcomer, and what one that stops reading costs the others.
+-- Many subscribers at once: what each one gets, who makes room for a newcomer,
+-- and what they cost everyone else.
 import algebra/semigroup ((<>))
 import buffer (split-bytes)
 import category/traversable (traverse)
@@ -21,6 +21,10 @@ import numbers
 import raw-json (array, object)
 
 export cases
+
+-- | The most subscribers that the server takes.
+places: Nat
+places = 64
 
 write: String -> String -> String -> [IO, Throw String] Unit
 write address token text = do
@@ -70,36 +74,37 @@ first-number account = do
   written <- with-database account (\db -> sql db "SELECT min(seq) FROM history_v1")
   need "a number" (parse-nat 53 written)
 
--- | Eight subscribers get the same events in order and answers to their pings.
--- A ninth takes the place of the oldest, which comes back with its cursor and
--- has missed nothing.
+-- | A full house gets the same events in order and answers to its pings. One
+-- more takes the place of the newest, which comes back with its cursor and has
+-- missed nothing. Nobody else is closed.
 crowd: [IO, Throw String] Unit
 crowd = with-account (\account -> serve account (\address -> do
   token <- token-of account
   port <- port-of address
   first <- first-number account
   write address token "before"
-  audience port "?cursor=0" 8 [] (\eight -> do
+  audience port "?cursor=0" places [] (\full -> do
     write address token "during"
-    received <- same-events 5 eight
+    received <- same-events 5 full
     numbered <- need "events with numbers" (traverse number-of received)
     expect "the events are in order" (numbered == [
       ("#identity", first), ("#account", first + 1), ("#sync", first + 2),
       ("#commit", first + 3), ("#commit", first + 4)])
-    each answers-ping eight
-    (oldest, second, rest) <- need "eight subscribers" (case eight of
-      one : two : others -> Some (one, two, others)
-      _ -> None)
-    with-subscriber port "" (\ninth -> do
-      dismissed oldest
+    each (\sock -> write-bytes sock ping) full
+    each answers full
+    (newest, others) <- need "a newest subscriber" (case reverse full of
+      last-in : earlier -> Some (last-in, earlier)
+      [] -> None)
+    with-subscriber port "" (\extra -> do
+      dismissed newest
       write address token "after"
-      missed <- same-events 1 (concat [[second, ninth], rest])
+      missed <- same-events 1 (Cons extra others)
       with-subscriber port ("?cursor=" <> nat-to-string (first + 4)) (\returned -> do
-        dismissed second
+        dismissed extra
         resumed <- events 1 returned
         expect "it gets what it missed" (resumed == missed)
         write address token "together"
-        _ <- same-events 1 (concat [[returned, ninth], rest])
+        _ <- same-events 1 (Cons returned others)
         ())))))
 
 -- | Write 14 large records in one commit, so that its event takes 840 kB. The
@@ -113,54 +118,64 @@ bulk address token operation number = do
   _ <- post address "applyWrites" token (object [("repo", JStr test-did), ("writes", writes)]) 200
   ()
 
--- | Send one large event to a subscriber that reads. Gives its size and how
--- long that took in milliseconds.
-large-event: String -> String -> Socket -> Nat -> [IO, Throw String] (Nat, U64)
+-- | Send one large event to a subscriber that reads. Gives its size, and in
+-- milliseconds how long the request took and how long the event took after it.
+large-event: String -> String -> Socket -> Nat -> [IO, Throw String] (Nat, U64, U64)
 large-event address token reader number = do
   start <- monotonic-ns
   bulk address token "update" number
+  asked <- since start
+  answered <- monotonic-ns
   received <- same-events 1 [reader]
-  waited <- since start
-  (foldl (\total event -> total + bytes/len event) 0 received, waited)
+  told <- since answered
+  (foldl (\total event -> total + bytes/len event) 0 received, asked, told)
 
--- | Send large events until one is late, because the server waits for someone
--- who does not read. The buffers between two sockets can hold tens of
--- megabytes. Gives the size of the events.
-until-late: String -> String -> Socket -> (left: Nat) -> [IO, Throw String] Nat
-until-late address token reader left =
-  if left == 0 then throw "a subscriber that stops reading never holds the server up" else do
-    (size, waited) <- large-event address token reader left
-    expect "the server waits for five seconds at most" (waited < 10000)
-    if waited > 3000 then size else do
-      others <- until-late address token reader (left - 1)
-      size + others
+-- | Send large events until the server has waited for this many subscribers that
+-- do not read. The buffers between two sockets can hold tens of megabytes. A
+-- request must not wait for two of them. Gives the size of the events.
+until-late: String -> String -> Socket -> (silent: Nat) -> (left: Nat) -> [IO, Throw String] Nat
+until-late address token reader silent left =
+  if silent == 0 then 0
+  else if left == 0 then throw "a subscriber that stops reading never holds the server up"
+  else do
+    (size, asked, told) <- large-event address token reader left
+    expect (string/concat-all ["a request takes ", string/from-u64 asked, " ms"]) (asked < 8000)
+    let late = length-nat (filter (_ > 3000) [asked, told])
+    others <- until-late address token reader (saturating-sub silent late) (left - 1)
+    size + others
 
--- | A subscriber that stops reading holds the server up once. It is then
--- closed, and the others go on.
+-- | Subscribers that stop reading hold the server up once each, with time for a
+-- request in between. They are then closed, and the others go on.
 stalled: [IO, Throw String] Unit
 stalled = with-account (\account -> serve account (\address -> do
   token <- token-of account
   port <- port-of address
   bulk address token "create" 201
-  with-subscriber port "" (\silent -> with-subscriber port "" (\reader -> do
-    sent <- until-late address token reader 200
-    (_, waited) <- large-event address token reader 0
-    expect "the others are not held up again" (waited < 2000)
-    left <- drained silent
-    expect "the silent subscriber is cut off" (left < sent)))))
+  with-subscriber port "" (\reader -> audience port "" 2 [] (\silent -> do
+    sent <- until-late address token reader 2 200
+    (_, asked, told) <- large-event address token reader 0
+    expect "the others are not held up again" (asked < 2000 && told < 2000)
+    each (\sock -> do
+      left <- drained sock
+      expect "the silent subscriber is cut off" (left < sent)) silent))))
 
--- | Idle subscribers must not make a request wait for them, or keep one that
--- is catching up from its next event.
-idle: [IO, Throw String] Unit
-idle = with-account (\account -> serve account (\address -> do
+-- | A request must not wait for a full house, whether everyone is catching up
+-- or everyone is idle. Nor may the idle ones keep a subscriber that is catching
+-- up from its next event.
+full-house: [IO, Throw String] Unit
+full-house = with-account (\account -> serve account (\address -> do
   token <- token-of account
   port <- port-of address
   each (write address token) (map nat-to-string (iterate 40 (_ + 1) 0))
   alone <- read-time address
-  audience port "" 8 [] (\_ -> do
+  let slower name most taken = expect (string/concat-all ["a small read takes ", nat-to-string taken, " microseconds beside ", name,
+        " and ", nat-to-string alone, " alone"]) (taken < alone + most)
+  audience port "?cursor=0" places [] (\_ -> do
     beside <- read-time address
-    expect (string/concat-all ["a small read takes ", nat-to-string beside, " microseconds beside eight idle subscribers and ",
-      nat-to-string alone, " without them"]) (beside < alone + 5000)
+    slower "subscribers that are catching up" 20000 beside)
+  audience port "" places [] (\_ -> do
+    beside <- read-time address
+    slower "idle subscribers" 5000 beside
     start <- monotonic-ns
     _ <- with-subscriber port "?cursor=0" (events 43)
     waited <- since start
@@ -203,8 +218,8 @@ read-time address = do
 
 cases: [IO] List test/Case
 cases = do
-  a <- scenario "eight subscribers, and a ninth" crowd
+  a <- scenario "a full house, and one more" crowd
   b <- scenario "a subscriber that stops reading" stalled
-  c <- scenario "reads beside eight idle subscribers" idle
+  c <- scenario "reads beside a full house" full-house
   d <- scenario "subscribers that stop inside a frame" unfinished
   [a, b, c, d]

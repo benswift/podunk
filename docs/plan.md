@@ -67,7 +67,7 @@ These facts, checked at version 0.2.0, shape the plan.
 | 10.1  | Current upstream Cinch, and a daily build against it      |                            |
 | 10.2  | Types that stop the mistakes found in the audit           | 10.1                       |
 | 10.3  | Event numbers that survive a restore                      | 10.1                       |
-| 10.4  | Eight subscribers on the present loop                     | 10.3                       |
+| 10.4  | Several subscribers on the present loop                   | 10.3                       |
 | 10.5  | A public hostname and did:plc accounts                    | 10.1                       |
 | 10.6  | A tool that creates the DID, and a handle that can change | 10.5                       |
 | 10.7  | The bot                                                   | 10.1                       |
@@ -130,19 +130,23 @@ through a restore and accepts its next commit.
 Bluesky doesn't publish the addresses of its relay, so an address list cannot
 reserve the one slot.
 
-- Keep up to eight subscribers in a list, each with its own position.
+- Keep up to 64 subscribers in a list, each with its own position. In December
+  2026 [firehose.directory](https://firehose.directory) lists 15 public relays,
+  and 13 of them follow a typical small server.
 - Give the wait for a new connection a time limit, and make it the only long
   wait. A request that is waiting is answered at once. Each pass then checks one
-  subscriber for control frames, in turn, for 1 ms.
-- When the list is full, close the oldest subscription. A relay reconnects with
-  its cursor and misses nothing. Turning new subscribers away would let eight
-  idle strangers keep the relay out.
+  subscriber for control frames, in turn, for 1 ms, and prepares one event for
+  everyone who is missing it.
+- When the list is full, close the newest subscription to make room. Closing the
+  oldest would let a crowd push out the relays. Indigo's relay reconnects at once,
+  gets its last event again and stops reading after 2,500 events in an hour. In a
+  test with room for eight and 12 other relays, it stopped within four minutes.
 - Give each send a deadline and drop a subscriber that misses it.
 
-Tests: eight subscribers receive identical frames in order; a ninth replaces the
-oldest, which resumes from its cursor; a stalled subscriber is dropped while the
-others and ordinary requests continue; with eight idle subscribers the median
-small read stays under 5 ms.
+Tests: 64 subscribers receive identical frames in order; one more replaces the
+newest, which resumes from its cursor; stalled subscribers are dropped while the
+others and ordinary requests continue; 64 idle subscribers add less than 5 ms to
+the median small read.
 
 ### 10.5 A public hostname and did:plc accounts
 

@@ -1,6 +1,8 @@
 -- The subscribers that follow the events. They share the only thread with
 -- ordinary requests, so each step here must be short.
 import data/nat as nat
+import data/time/duration (from-millis)
+import effect/time (Deadline, deadline-after, deadline-expired)
 
 import event (FutureCursor, OutdatedCursor, notice-frame)
 import identity (Identity)
@@ -14,26 +16,27 @@ export Wait (..), attend
 data %1 Subscriber
   | Subscriber Channel Nat
 
--- | The most subscribers at one time.
+-- | The most subscribers at one time. Relays follow every server that they know
+-- of, and in December 2026 a small server had 13 of them.
 max-subscribers: Nat
-max-subscribers = 8
+max-subscribers = 64
 
--- | Add a subscriber that has every event up to a number. The newest comes
--- first. A full list loses its oldest subscriber: a relay that is closed comes
--- back with its cursor and misses nothing.
+-- | Add a subscriber that has every event up to a number, behind the others. If
+-- no place is left it takes the newest one's, so that a crowd can't close the
+-- relays that came first. A closed relay comes straight back and counts its last
+-- event again, and it stops for an hour once it has counted too many.
 admit: Channel %1 -> (last: Nat) -> List Subscriber %1 -> [IO] List Subscriber
-admit channel last subscribers = keep max-subscribers (Cons (Subscriber channel last) subscribers)
+admit channel last subscribers = place max-subscribers (Subscriber channel last) subscribers
 
--- | Keep this many subscribers and dismiss the rest.
-keep: Nat -> List Subscriber %1 -> [IO] List Subscriber
-keep room subscribers = case subscribers of
-  [] -> []
+place: (places: Nat) -> Subscriber %1 -> List Subscriber %1 -> [IO] List Subscriber
+place places newcomer subscribers = case subscribers of
+  [] -> Cons newcomer []
   first : rest ->
-    if room == 0 then do
+    if places <= 1 then do
       dismiss (Cons first rest)
-      []
+      Cons newcomer []
     else do
-      others <- keep (room - 1) rest
+      others <- place (places - 1) newcomer rest
       Cons first others
 
 -- | Close every connection.
@@ -54,8 +57,10 @@ data Wait
   | NotAtAll
 
 -- | Look for a control frame from the subscriber whose turn it is, then send
--- each one the next event that it is missing. Gives back those that are still
--- there, and how long the server may wait before it calls this again.
+-- the next event that someone is missing. Everyone who is missing the same one
+-- gets it, so a turn checks one event at most, however many follow. Gives back
+-- those that are still there, and how long the server may wait before it calls
+-- this again.
 attend: Identity -> (turn: Nat) -> List Subscriber %1 -> [IO] (Wait, List Subscriber)
 attend identity turn subscribers = case subscribers of
   [] -> (Forever, [])
@@ -68,23 +73,46 @@ attend identity turn subscribers = case subscribers of
         dismiss present
         (Forever, [])
       Some high -> do
-        served <- deliver identity high present
+        let point = take-turn turn (behind high present)
+        served <- case point of
+          None -> present
+          Some last -> do
+            next <- next-event identity high last
+            enough <- deadline-after (from-millis 100)
+            deliver enough last next present
         let wait = patience high served
         (wait, served)
 
-deliver: Identity -> (high: Nat) -> List Subscriber %1 -> [IO] List Subscriber
-deliver identity high subscribers = case subscribers of
+-- | The last events of those that are missing one, given the latest.
+behind: (high: Nat) -> Ref (List Subscriber) -> List Nat
+behind high subscribers = case subscribers of
   [] -> []
-  first : rest -> do
-    there <- advance identity high first
-    others <- deliver identity high rest
+  Subscriber _ last : rest ->
+    let seen = copyOut last
+    in if seen == high then behind high rest else seen : behind high rest
+
+take-turn: Nat -> List Nat -> Option Nat
+take-turn turn points = case points of
+  [] -> None
+  _ : rest -> nth (nat/rem turn (1 + length-nat rest)) points
+
+-- | Send what follows an event to everyone for whom it is the last, oldest
+-- first. One that stops reading can take five seconds. Whoever is left after
+-- the deadline waits for another turn, so that requests are answered in between.
+deliver: Deadline -> (last: Nat) -> Option (Next last) -> List Subscriber %1 -> [IO] List Subscriber
+deliver enough last next subscribers = case subscribers of
+  [] -> []
+  Subscriber channel seen : rest -> do
+    late <- deadline-expired enough
+    there <- if seen == last && not late then advance last next channel else Some (Subscriber channel seen)
+    others <- deliver enough last next rest
     case there of
       Some subscriber -> Cons subscriber others
       None -> others
 
--- | Send a subscriber the next event if it is missing one.
-advance: Identity -> (high: Nat) -> Subscriber %1 -> [IO] Option Subscriber
-advance identity high (Subscriber channel last) = case next-event identity high last of
+-- | Send a subscriber what follows its last event. None means that it has gone.
+advance: (last: Nat) -> Option (Next last) -> Channel %1 -> [IO] Option Subscriber
+advance last next channel = case next of
   None -> do
     finish channel
     None
@@ -123,8 +151,4 @@ size subscribers = case subscribers of
 patience: (high: Nat) -> Ref (List Subscriber) -> Wait
 patience high subscribers = case subscribers of
   [] -> Forever
-  Subscriber _ last : rest ->
-    if copyOut last /= high then NotAtAll
-    else case patience high rest of
-      NotAtAll -> NotAtAll
-      _ -> Briefly
+  _ : _ -> if is-empty (behind high subscribers) then Briefly else NotAtAll

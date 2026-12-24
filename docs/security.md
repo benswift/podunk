@@ -72,10 +72,13 @@ The server handles one request at a time.
 - Caddy buffers request bodies and responses, so slow public clients wait
   on Caddy. Each concurrent download can use 5 MB of Caddy's memory, and
   Caddy sets no connection limit.
-- Eight subscribers can follow the events, and a ninth takes the place of the
-  oldest. One that stops reading can hold the server for five seconds before
-  it is closed, and it can come back. Caddy only forwards subscriptions from
-  the addresses in PDS_RELAY.
+- 64 subscribers can follow the events, and one more takes the place of the
+  newest. If strangers take every place before a relay comes back from a restart,
+  they can push it out again.
+- A subscriber that stops reading holds the server for five seconds once the
+  buffers on the way to it are full. It is then closed, and it can come back.
+  Filling the buffers takes megabytes of events. deploy/Caddyfile only forwards
+  subscriptions from the addresses in PDS_RELAY.
 - Local processes bypass Caddy. Each idle connection can hold the server
   for five seconds, in both plain and hybrid TLS modes.
 - The request limits apply to the whole account, so an attacker who can
@@ -103,10 +106,9 @@ A write that would pass the limit fails and leaves the head unchanged.
 The database keeps 64 snapshots, up to 256 MiB. The blob directory has no
 quota and keeps images after their records are deleted.
 
-Subscribers slow the other requests a little. In a repository of one record a
-read took 1 ms without them, and 2.5 ms beside either one or eight. A write
-followed by its event took 5 ms without subscribers, 8 ms with one and 18 ms
-with eight.
+Subscribers cost the other requests little. In a repository of one record a read
+took 1 ms, both alone and beside 64 subscribers. A write took 5 ms, and its event
+had reached one subscriber or all 64 after 8 ms.
 
 ## Service isolation
 

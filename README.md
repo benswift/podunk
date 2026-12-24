@@ -6,7 +6,7 @@ records over XRPC, restart the server and export the signed repository from
 SQLite.
 
 The official TypeScript client can log in with a local app password and
-publish a post with an image. The server supports eight WebSocket subscribers,
+publish a post with an image. The server supports 64 WebSocket subscribers,
 replay across restarts and authenticated reads from a local AppView. Tests use
 two isolated accounts and an Indigo relay. The [development
 guide](docs/development.md) covers offline migration, a read-only Caddy

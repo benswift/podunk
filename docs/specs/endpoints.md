@@ -16,7 +16,7 @@
 | com.atproto.sync.getRepo | full CAR only | byte comparison with TypeScript export |
 | com.atproto.sync.getRecord | current signed inclusion or absence proof | @atproto/repo verifyProofs after restart and deletion |
 | com.atproto.sync.getBlocks | rootless CAR, current snapshot only | official client and byte comparison with record proof |
-| com.atproto.sync.subscribeRepos | up to eight subscribers, commit, sync, account and identity messages, cursor replay | Node ws client, isolated Indigo relay and nine plain sockets |
+| com.atproto.sync.subscribeRepos | up to 64 subscribers, commit, sync, account and identity messages, cursor replay | Node ws client, isolated Indigo relay and nine plain sockets |
 | app.bsky.feed.getPosts, app.bsky.feed.getLikes, app.bsky.actor.getProfile, app.bsky.graph.getFollowers | authenticated GET to configured loopback AppView | SDK viewer state and independent service JWT verification |
 | com.atproto.repo.createRecord | local token or DPoP `repo` scope, explicit or generated key, swapCommit | TypeScript CAR verification and scoped XRPC checks |
 | com.atproto.repo.putRecord | local token or DPoP `repo` scope, swapRecord and swapCommit, no commit if nothing changes | TypeScript CAR verification |

@@ -225,17 +225,23 @@ without the notice. The server
 checks both signatures of a stored archive before it sends anything from it.
 A failed check of an archive or a stored event ends the subscription.
 
-Up to eight subscribers can follow the events, on the same thread as ordinary
-requests. The loop in src/stream.cinch looks for a control frame from one
-subscriber for 1 ms, sends each subscriber the next event that it is missing,
-then answers one waiting request. When nobody is missing an event it waits up
-to 50 ms for a request and starts again.
+Up to 64 subscribers can follow the events, on the same thread as ordinary
+requests. In each turn the loop in src/stream.cinch looks for a control frame
+from one subscriber for 1 ms. It picks one that is missing an event, sends the
+next event to everyone who is missing the same one, then answers one waiting
+request. When nobody is missing an event it waits up to 50 ms for a request and
+starts again.
 
-A ninth subscriber takes the place of the oldest, which can come back with its
-cursor and miss nothing. Turning the ninth away would let eight idle strangers
-keep a relay out. A subscriber has five seconds to take a message and is then
-closed. The server waits for it, so a slow request or a slow subscriber can
-delay the others. The TLS server handles ordinary requests only.
+One more subscriber takes the place of the newest, so a crowd can't push out the
+relays that came first. When a connection closes, Indigo's relay comes back at
+once and gets its last event again. It counts that event against its limits for
+each server, such as 2,500 an hour, and stops reading when it reaches one.
+
+A subscriber has five seconds to take a message and is then closed. The server
+waits for it, so a slow request or a slow subscriber can delay the others. After
+100 ms a turn starts no more sends, so a waiting request is answered before the
+next slow subscriber can hold the server up. The TLS server handles ordinary
+requests only.
 
 ## AppView reads
 
