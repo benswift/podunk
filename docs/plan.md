@@ -104,7 +104,7 @@ message leads to the fix. Then:
 - give a type of its own to each value that such a mistake can confuse, starting
   with mistakes that could damage data or expose the account
 - simplify types that cost a reader more than the mistakes they stop
-- keep the mistakes that matter as `#[compile_fail(type)]` tests
+- test that a checked type can only be made by its own module
 - apply the same measure to the new code in the steps below.
 
 ### 10.3 Event numbers

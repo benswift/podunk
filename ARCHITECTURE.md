@@ -15,12 +15,13 @@ subfolders, and `cinch check` reaches them only through their program.
 | Group | Modules |
 | --- | --- |
 | Helpers | check, strings, numbers, base58, buffer, raw-json, jwt |
-| Protocol types | identifiers, repo-path, content, model, cbor, formats, language, signatures, identity |
-| Repository | mst, tree, blockset, car, restore, commit, diff, repository |
+| Protocol types | identifiers, repo-path, content, model, cbor, formats, language, signatures, identity, scopes |
+| Repository | mst, tree, blockset, car, restore, commit, diff, undo, repository |
 | Lexicon | catalog (generated), graphemes, lexicon |
-| Account directory | config, clock, signer, attestation, assemble, storage, head, account, blobs, tickets, credentials, session |
-| Operations | event, replay, batch, listing, writes, migration, recovery |
-| HTTP | reply, origin, loopback, appview, queries |
+| Time and network | clock, loopback |
+| Account directory | config, signer, attestation, assemble, storage, account, blobs, tickets, credentials, session |
+| Operations | event, head, replay, batch, listing, writes, migration, recovery |
+| HTTP | reply, origin, appview, queries |
 | OAuth | dpop, clients, forms, grants, possession, authorize, tokens, oauth |
 | Server | wire, stream, routes, handlers, server |
 | Operator tool | pq |
@@ -41,6 +42,11 @@ an account's ML-DSA public key and verifies a backup's signature.
 4. `account-response` has one case for each route. A handler returns an
    `Answer`, and an error response stops it early.
 
+A check of who is asking returns a value that only its own module can make:
+`Operator` from src/credentials.cinch, `LiveSession` from src/session.cinch or
+the `Permissions` of a grant. The functions that change the account take that
+value.
+
 Each subsystem has its own error type. src/handlers.cinch maps them to XRPC
 errors, src/oauth.cinch to OAuth errors and src/server.cinch to exit codes.
 A failure of the server's own storage gives a 5xx response, because a client
@@ -54,7 +60,7 @@ hold the only thread.
 ## Identifiers and paths
 
 Only the parsers in src/identifiers.cinch can make a DID, handle, NSID, record
-key or TID. A `RepoPath` pairs an NSID with a record key. An `AtUri` is a
+key or TID. The DID of a server has its own type, `ServiceDid`. A `RepoPath` pairs an NSID with a record key. An `AtUri` is a
 repository, a collection or a record. Rendering gives back the exact input.
 There is no separate canonical form for comparing identities.
 
@@ -135,13 +141,14 @@ The handler first rejects a procedure that the caller may never use.
 `write-records` parses the body into a `Request`, checks that the caller may
 make it and compares its swap conditions with the stored head. It applies
 the writes to the stored tree and signs the new commit. `accept` checks that
-signature against the account's key before it makes a `VerifiedRepo`. The
-commit's own CAR slice must then prove the step. src/undo.cinch loads the tree
-from the slice alone, undoes each operation and compares the root with the
-previous one, as a relay does. A
+signature against the account's key before it makes a `VerifiedRepo`.
+`commit-event` in src/event.cinch then makes the commit's event and checks it
+from its own bytes. The account must have signed the commit, and undoing the
+operations on the event's blocks must give the previous root. src/undo.cinch
+does this as a relay does. A
 [conditional SQLite update](docs/decisions/002-local-snapshots.md) then
-replaces the stored head if its bytes have not changed. The response follows
-the update.
+replaces the stored head if its bytes have not changed, and stores the event
+with it. The response follows the update.
 
 Posts, likes, follows and profiles are checked against their Lexicons by
 default. An explicit `validate: true` also rejects unknown collections.
@@ -173,10 +180,8 @@ file.
 src/diff.cinch compares two verified repositories. A commit event carries
 the new commit, the tree nodes that cover each changed path and each new
 record block once. It holds at most 200 changes and a CAR of 2,000,000 bytes,
-and a write past either limit is an invalid request. The write stores its
-event with the new head. Before replay sends a stored event, it checks the
-account's signature on the commit and undoes the operations on the event's own
-blocks. A row without a stored event comes from an older version of the
+and a write past either limit is an invalid request. Replay repeats the check
+from the write before it sends a stored event. A row without a stored event comes from an older version of the
 server, and replay builds the event from two snapshots. It sends a sync event
 for the earliest revision it has and for a reactivated account.
 

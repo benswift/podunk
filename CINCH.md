@@ -18,6 +18,13 @@ These points add to the guide or say how podunk applies it.
 - Give a value with rules its own type: a refinement, or a `data` type with
   one constructor that stays private to the module that checks the rules.
   The seed has no `newtype`.
+- An exported function that changes something and can fail returns a `Result`.
+  The compiler rejects an ignored `Result`, even after `_ <-`, and lets an
+  ignored `Option` or `Bool` pass.
+- A check that allows something returns a value that only it can make, and the
+  function that acts on the check takes that value.
+- Name the parameters in a signature when a reader could swap two of the same
+  type, as in `inverts: (before: Cid) -> (after: Cid) -> …`.
 - Status codes from C become constructors in the module that declares the
   foreign import.
 - Map each subsystem's error type to a response or an exit code in one
@@ -38,6 +45,7 @@ These points add to the guide or say how podunk applies it.
 | To see | Read |
 | --- | --- |
 | a type that only its parser can make | `Nsid` in src/identifiers.cinch |
+| a check that gives its caller evidence | `operator` in src/credentials.cinch, `set-status` in src/account.cinch |
 | a length or a limit proved in a type | `slice` in src/buffer.cinch, `ClockId` in src/identifiers.cinch |
 | a type parameter that exists only for the checker | `Table` in src/tickets.cinch |
 | JSON instances, derived and written by hand | `Grant` in src/grants.cinch, `Did` in src/identifiers.cinch |
@@ -55,8 +63,8 @@ These points add to the guide or say how podunk applies it.
 - `proof`, `handle`, `handler`, `resume`, `signature`, `component`, `own` and
   `meta` are keywords. The error often names the next token. A top-level
   function cannot be called `snapshot`.
-- `Name` and `Query` are taken. Defining `Name` gives a clear error.
-  Exporting your own `Query` reports that it is not in scope.
+- `Name`, `Query` and `Secret` are taken. Defining `Name` gives a clear error.
+  Exporting your own `Query` or `Secret` reports that it is not in scope.
 - `(..)` is valid in an export list only. An import list names each
   constructor beside the types and functions. A type and a constructor with
   the same name come in together. A plain import brings in everything
@@ -100,7 +108,7 @@ These points add to the guide or say how podunk applies it.
   types.
 - `map`, `filter`, `any`, `traverse`, `maybe` and the folds take pure
   functions. With an effectful one the compiler reports "effect rows do not
-  match". Write a short recursive function instead, as `all-valid` in
+  match". Write a short recursive function instead, as `check-stored` in
   src/blobs.cinch does.
 - Only the defining module can read the fields of a type it exports without
   `(..)`. Export a function for each field that others need.
@@ -154,7 +162,7 @@ answer found = case found of
   Some n -> if n == 1 then Yes else No
   None -> No
 
-#[noinline]
+#[inline(never)]
 code: Option Int -> Int
 code found = case answer found of
   Yes -> 0
@@ -172,7 +180,7 @@ a call crashes. `Bool` is unaffected, and so is a type where any constructor
 has a field. See
 [issue 2](https://github.com/benswift/podunk/issues/2).
 
-To avoid the crash, put `#[noinline]` on the function that returns the enum.
+To avoid the crash, put `#[inline(never)]` on the function that returns the enum.
 The type checker cannot find the bug. Run `mise run test:integration` after
 changing a function that returns an enum.
 
@@ -231,8 +239,13 @@ ends the whole run.
 
 `effect/test/property` generates and shrinks inputs for pure properties. For an
 effectful one, `trials` in src/offline/properties.cinch draws values with
-`gen-run-live`, without shrinking. `#[compile_fail(type)]` marks a declaration
-that must not type check, as `forged` in src/offline/spellings.cinch does.
+`gen-run-live`, without shrinking.
+
+`#[compile_fail(type)]` marks a declaration that must not type check. For each
+one the compiler checks the whole program again, which adds six to ten seconds
+to a check of src/offline.cinch, so podunk has none. src/offline/exports.cinch
+reads the export lists and fails if a checked type's constructor is exported.
+Add a new checked type to its list.
 
 `process/spawn` has no read timeout, so the mise tasks set one.
 
