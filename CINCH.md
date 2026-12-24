@@ -50,8 +50,9 @@ as `data/char`.
 
 ## Syntax that differs from the guides
 
-- `proof`, `handle`, `handler`, `resume` and `signature` are keywords. The
-  error usually names the next token.
+- `proof`, `handle`, `handler`, `resume`, `signature`, `component`, `own` and
+  `meta` are keywords. The error often names the next token. A top-level
+  function cannot be called `snapshot`.
 - `Name` and `Query` are taken. Defining `Name` gives a clear error.
   Exporting your own `Query` reports that it is not in scope.
 - `(..)` is valid in an export list only. An import list names each
@@ -76,6 +77,8 @@ as `data/char`.
 - A local module named `text` hides standard library modules such as
   `text/scan`, though `text/show` still resolves. The shared string helpers
   are in src/strings.cinch.
+- A parameter of type `[IO] a` can run at most once. Take `Unit -> [IO] a` to
+  run it again, as `times` in src/live/harness.cinch does.
 - Matching on a borrowed value gives references to its fields. Use `copyOut`
   to read a machine word through `Ref r a`.
 
@@ -153,15 +156,14 @@ from that revision runs an equivalent program correctly. See
 [issue 2](https://github.com/benswift/podunk/issues/2).
 
 To avoid the crash, put `#[noinline]` on the function that returns the enum.
-We compiled all six programs with a copy of the pinned compiler that reports
+We compiled the server and pq with a copy of the pinned compiler that reports
 each place where it assumes a pointer in this way, and it reported none. The
 type checker cannot find the bug. Run `mise run test:integration` after
 changing a function that returns an enum.
 
 ## SHA-512 on later revisions
 
-The pin is one merge behind upstream `main` as of 23 December 2026. The
-next revision, [e5cec225](https://github.com/iand675/cinch/commit/e5cec2255531d9e3b21e5fb053213d3e2272aa79),
+The upstream revision after the pin, [e5cec225](https://github.com/iand675/cinch/commit/e5cec2255531d9e3b21e5fb053213d3e2272aa79),
 passes the server in `cinch check` and then fails to build it. Small
 programs that call `sha384-sum` or `sha512-sum` fail the same way. TLS uses
 both hashes. This program builds with the pinned compiler and exits 0.
@@ -186,7 +188,7 @@ See [issue 1](https://github.com/benswift/podunk/issues/1).
 
 ## ELF text relocations on Linux x86_64
 
-All six executables set DT_TEXTREL. This small program reproduces it
+The four executables set DT_TEXTREL. This small program reproduces it
 without project modules or native objects.
 
 ```cinch
@@ -211,15 +213,38 @@ fixed address. See [issue 4](https://github.com/benswift/podunk/issues/4).
 Rust 1.100.1 emits warnings in upstream code. The
 [nightly](https://github.com/iand675/cinch/releases/tag/nightly-20261222-e5cec2255531-51054249989)
 is the self-hosted compiler. It has a different interface and ships without
-the standard library, so it cannot build this project.
+the standard library. With `--interfaces` it can read the base library that
+the seed caches, but it cannot check most of this project. Given the
+interfaces of our own modules as well, it passed `cbor` and failed on
+`base58`, `syntax`, `main` and `server`. Its fast backend crashed on a small
+list program. The build times in the author's blog posts are for that
+compiler, so they don't apply here yet.
 
 Use Clang 21. Clang 18 rejects the LLVM return attribute
 `range(i64 -1, 2)` in base.ll. The compiler keeps its cache outside the
 project. The first `cinch check` on a cold cache compiles the base library.
 
-A cold server build takes about four minutes on one core. `cinch check
-src/server.cinch` takes about three and finds type errors only, so build
-before trusting a change. The seed has no formatter.
+Setup builds the seed in release mode. A debug seed produces the same LLVM IR
+and takes four to six times as long. These are times in seconds on the
+development host with a warm base library.
+
+| Program | Check | Clean build | Build after editing its entry file |
+| --- | ---: | ---: | ---: |
+| server | 30 | 54 | 10 |
+| live | 23 | 46 | 10 |
+| offline | 11 | 24 | 5 |
+
+`cinch check` finds type errors only, so build before trusting a change. The
+seed has no formatter.
+
+## Testing
+
+`effect/test` runs a list of named cases in one process and reports the first
+failed check of each. A case is a pure function, so src/live runs its scenario
+first and reports the result as a case. Its checks throw with `effect/throw`,
+and `try-result` catches the message after the servers have stopped. A crash
+ends the whole run. `process-spawn` has no read timeout, so the mise tasks set
+one.
 
 ## Standard library
 
@@ -279,7 +304,7 @@ SQLITE_INCLUDE and SQLITE_ARCHIVE for a local unpacked development package.
 ### Cryptography
 
 - `sha256-bytes` uses the Cinch runtime's own implementation. It agrees with
-  Python hashlib at the padding boundaries. We have no audit of it.
+  OpenSSL at the padding boundaries. We have no audit of it.
 - ML-DSA functions take the message before the context. `mldsa-sign-with`
   also takes 32 random bytes. OpenSSL 3.5 verified Cinch signatures and
   Cinch verified OpenSSL's, both with a context string.
@@ -299,7 +324,7 @@ symbol and the positive handle convention when moving the pin.
 ## Concurrency
 
 The server runs on one thread. probes/workers.cinch uses two scoped workers
-with a common listener, and tools/probe_workers.py shows that they accept in
+with a common listener, and probes/stall.cinch shows that they accept in
 parallel. These rules matter for moving the server to that design.
 
 - The entry point needs `forall r. [Async r, Cancel r, IO]`. With only
