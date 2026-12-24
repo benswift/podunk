@@ -87,6 +87,15 @@
 - [x] 9. Reuse the verified repository until the stored bytes change.
 - [ ] 9. Serve requests concurrently and support several subscribers.
 - [ ] 9. Add blob quotas and keep event numbering across an import.
+- [ ] 10. Package the server for one always-on Fly Machine with a volume, and rehearse a restore from encrypted backups kept elsewhere.
+- [ ] 10. Give the server a public mode that answers only read and sync endpoints and reserves its subscriber slot for a relay.
+- [ ] 10. Create a did:plc with a recovery key held off the server, and ask a relay to crawl the server.
+- [ ] 10. Run an unofficial Cinch news bot, written in Cinch, from a new account on the public network for a month.
+- [ ] 10. Serve public traffic without Caddy. Compare both under slow clients, malformed requests and many connections first.
+- [ ] 11. Generate Cinch types, parsers and XRPC route signatures from Lexicon files.
+- [ ] 11. Host several accounts, with a separate writer, key and storage limit for each.
+- [ ] 11. Create accounts with invite codes, and let an operator suspend and remove them.
+- [ ] 12. Explore the areas [diamondback](https://github.com/haileyok/diamondback) covers, including its storage engine, continuous backups and proofs, and record how Cinch and Rattle differ in each.
 
 ## Release criteria
 
