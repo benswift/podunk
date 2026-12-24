@@ -249,6 +249,14 @@ contain a single value without a trailing newline.
 The test pins pg 8.10.0 to match the TypeScript reference lockfile.
 Newer pg versions warn about concurrent queries in BsyncService.setupAppEvents.
 
+## A did:plc in a local directory
+
+`mise run test:plc` also needs `mise run setup:appview`. It runs Bluesky's PLC
+directory in memory, creates a DID in it with src/plc.cinch and compares the
+directory's DID document with the server's. It then changes the signing key with
+goat, as the [deployment guide](../deploy/README.md#create-a-didplc)
+describes.
+
 ## Ubuntu service test
 
 On Linux with rootless Podman, run `mise run test:systemd`. The image
@@ -339,8 +347,7 @@ records keep their CIDs and that the old key no longer verifies new commits.
 The new directory numbers its events from the time of the import, so a relay
 can resume with the cursor it has. It gets an OutdatedCursor notice, then an
 identity event that makes it look up the new key. For did:plc, the
-holder of the PLC rotation key must also update the directory. The server
-holds no PLC rotation key.
+[directory also needs the new key](../deploy/README.md#restore-an-account-that-a-relay-follows).
 
 ## Load and resource tests
 

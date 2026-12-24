@@ -1,0 +1,141 @@
+-- Creates the did:plc of a new account. Run it on your own computer: it needs
+-- the rotation key, which the server must never hold.
+import address
+import algebra/semigroup ((<>))
+import buffer (hold)
+import category/functor ((<$>))
+import cbor (encode)
+import check
+import config (read-file)
+import data/bytes as bytes
+import data/result as result
+import data/string as string
+import effect/http as http
+import effect/process as process
+import genesis
+import identifiers
+import model (record-from-json)
+import raw-json (parse)
+import remote
+import signatures (parse-did-key)
+import signer (parse-rotation-key)
+import text/json as json
+import text/scan (string-downcase-ascii, string-strip)
+
+-- | Why a command stopped.
+data Failure
+  | BadArguments
+  | Unreadable String
+  | Invalid String
+  | NoAuthorities
+  | Unreachable http/Error
+  | Rejected Answer
+  | NotServed
+
+usage: String
+usage = string/join [
+  "plc sign HANDLE HOSTNAME SIGNING-KEY ROTATION-KEY-FILE",
+  "  Print a signed operation and the DID that it creates. Nothing is sent.",
+  "  SIGNING-KEY is the did:key that `server key` prints.",
+  "plc submit FILE DIRECTORY",
+  "  Check that output again and send it to a directory. The public one is",
+  "  https://plc.directory, where an entry can never be removed."] "\n"
+
+explain: Failure -> String
+explain failure = case failure of
+  BadArguments -> usage
+  Unreadable file -> "Cannot read " <> file
+  Invalid name -> "Invalid " <> name
+  NoAuthorities -> "Cannot read the certificate authorities"
+  Unreachable problem -> "Cannot reach the directory: " <> http/render-error problem
+  Rejected answer -> "The directory answered " <> nat-to-string answer.status <> maybe "" (": " <> _) (string/from-bytes answer.body)
+  NotServed -> "The directory took the operation but doesn't serve the DID yet. Run this again to check."
+
+exit-code: Failure -> Int
+exit-code failure = case failure of
+  Unreachable _ -> 1
+  Rejected _ -> 1
+  NotServed -> 1
+  BadArguments -> 2
+  Unreadable _ -> 3
+  NoAuthorities -> 3
+  Invalid _ -> 4
+
+load: String -> [IO] Result Failure Bytes
+load file = result/from-option (Unreadable file) (read-file file)
+
+valid: forall a. String -> Option a -> Result Failure a
+valid name found = result/from-option (Invalid name) found
+
+say: String -> [IO] Unit
+say text = ioWrite (string/to-bytes (text <> "\n"))
+
+run-sign: (name: String) -> (hostname: String) -> (did-key: String) -> (file: String) -> [IO] Result Failure Unit
+run-sign name-text hostname did-key file = do
+  name <-? valid "handle" (parse-handle (string-downcase-ascii name-text))
+  host <-? valid "hostname" (parse-hostname hostname)
+  signing <-? valid "signing key" (parse-did-key did-key)
+  raw <-? load file
+  key <-? valid "rotation key" (do
+    text <-? string/from-bytes raw
+    parse-rotation-key (string-strip text))
+  signed <-? valid "rotation key, which can't also be the signing key" (sign-genesis key signing name host)
+  say (json/print (genesis-file signed))
+  Ok ()
+
+-- | The path of the account's entry in the directory.
+entry: SignedGenesis -> String
+entry signed = "/" <> render-did (genesis-did signed)
+
+-- | Whether the directory holds the keys, handle and server that were signed.
+registered: Client -> Address -> SignedGenesis -> [IO] Result Failure Bool
+registered client directory signed = do
+  answer <-? map-err Unreachable (get client directory (entry signed <> "/data"))
+  let found = do
+        json <-? parse answer.body
+        record-from-json json
+  Ok (answer.status == 200 && (encode <$> found) == Some (encode (genesis-state signed)))
+
+register: Client -> Address -> SignedGenesis -> [IO] Result Failure Unit
+register client directory signed = do
+  answer <-? map-err Unreachable (post client directory (entry signed) (genesis-operation signed))
+  if answer.status == 200 then Ok () else Err (Rejected answer)
+
+-- | A second run finds the DID and sends nothing.
+run-submit: (file: String) -> (directory: String) -> [IO] Result Failure Unit
+run-submit file directory-text = do
+  directory <-? valid "directory" (parse-address directory-text)
+  raw <-? load file
+  signed <-? valid "operation" (do
+    json <-? parse raw
+    open-genesis json)
+  client <-? result/from-option NoAuthorities open-client
+  known <-? registered client directory signed
+  _ <-? if known then Ok () else register client directory signed
+  done <-? registered client directory signed
+  _ <-? expect done NotServed
+  say (render-did (genesis-did signed))
+  Ok ()
+
+run: List String -> [IO] Result Failure Unit
+run args = case args of
+  ["sign", name, hostname, did-key, file] -> run-sign name hostname did-key file
+  ["submit", file, directory] -> run-submit file directory
+  _ -> Err BadArguments
+
+-- The standard library can't write to standard error.
+foreign import ccall "write" write-raw: I64 -> I64 -> I64 -> [IO] I64
+
+complain: String -> [IO] Unit
+complain message = do
+  let line = string/to-bytes (message <> "\n")
+  ignore (hold line (write-raw 2 (bytes-data line) (bytes/len-i64 line)))
+
+main: [IO] Int
+main = case (do
+  args <-? map-err (const BadArguments) process/args
+  run args) of
+    Ok _ -> 0
+    Err failure -> do
+      complain (explain failure)
+      exit-code failure

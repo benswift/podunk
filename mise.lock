@@ -772,6 +772,52 @@ checksum_source = "mise-versions"
 url = "https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_windows_amd64.zip"
 url_api = "https://api.github.com/repos/caddyserver/caddy/releases/assets/711595070"
 
+[[tools."github:bluesky-social/goat"]]
+version = "0.2.11"
+backend = "github:bluesky-social/goat"
+specifiers = ["latest"]
+
+[tools."github:bluesky-social/goat"."platforms.linux-arm64"]
+checksum = "sha256:def52397762343c0259711322202ea0a27348f845f00e81e6b5d94789c22426f"
+checksum_source = "mise-versions"
+url = "https://github.com/bluesky-social/goat/releases/download/v0.2.11/goat_Linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/bluesky-social/goat/releases/assets/882736555"
+
+[tools."github:bluesky-social/goat"."platforms.linux-arm64-musl"]
+checksum = "sha256:def52397762343c0259711322202ea0a27348f845f00e81e6b5d94789c22426f"
+checksum_source = "mise-versions"
+url = "https://github.com/bluesky-social/goat/releases/download/v0.2.11/goat_Linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/bluesky-social/goat/releases/assets/882736555"
+
+[tools."github:bluesky-social/goat"."platforms.linux-x64"]
+checksum = "sha256:78b8be777feb291dbb3ffa40d6725af982b0d8340953d2202603bab29e303570"
+url = "https://github.com/bluesky-social/goat/releases/download/v0.2.11/goat_Linux_x86_64.tar.gz"
+url_api = "https://api.github.com/repos/bluesky-social/goat/releases/assets/882736530"
+
+[tools."github:bluesky-social/goat"."platforms.linux-x64-musl"]
+checksum = "sha256:78b8be777feb291dbb3ffa40d6725af982b0d8340953d2202603bab29e303570"
+checksum_source = "mise-versions"
+url = "https://github.com/bluesky-social/goat/releases/download/v0.2.11/goat_Linux_x86_64.tar.gz"
+url_api = "https://api.github.com/repos/bluesky-social/goat/releases/assets/882736530"
+
+[tools."github:bluesky-social/goat"."platforms.macos-arm64"]
+checksum = "sha256:c63049bbb12fcaf7ca6596f1cc50ba43f5379feb01fe1ceea749c6be2a9c1325"
+checksum_source = "mise-versions"
+url = "https://github.com/bluesky-social/goat/releases/download/v0.2.11/goat_Darwin_arm64.tar.gz"
+url_api = "https://api.github.com/repos/bluesky-social/goat/releases/assets/882736533"
+
+[tools."github:bluesky-social/goat"."platforms.macos-x64"]
+checksum = "sha256:e6213f8337f6a9adda71617d4a7478587ebcb13fde282f4cf75f6a5f2329eb90"
+checksum_source = "mise-versions"
+url = "https://github.com/bluesky-social/goat/releases/download/v0.2.11/goat_Darwin_x86_64.tar.gz"
+url_api = "https://api.github.com/repos/bluesky-social/goat/releases/assets/882736553"
+
+[tools."github:bluesky-social/goat"."platforms.windows-x64"]
+checksum = "sha256:11a09e46e5aefe9307bab30dadbe1939eff435f5fc3778c0796d66a038489f39"
+checksum_source = "mise-versions"
+url = "https://github.com/bluesky-social/goat/releases/download/v0.2.11/goat_Windows_x86_64.zip"
+url_api = "https://api.github.com/repos/bluesky-social/goat/releases/assets/882736546"
+
 [[tools.go]]
 version = "1.27.5"
 backend = "core:go"

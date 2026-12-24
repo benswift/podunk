@@ -11,12 +11,13 @@ import data/string as string
 import data/time/timestamp (Timestamp, to-unix-micros)
 import raw-json (from-text)
 import strings (cut, split, strip-prefix)
+import text/base32 as base32
 import text/json/types (FromJSON, ToJSON, string-value)
-import text/scan (string-downcase-ascii)
+import text/scan (string-downcase-ascii, string-take)
 
 export RecordKey, parse-key, render-key, key-char
 export Tid, ClockId, parse-tid, render-tid, tid-key, tid-at, tid-after, tid-beside, tid-micros
-export Did, parse-did, render-did, Method (..), did-method
+export Did, parse-did, render-did, Method (..), did-method, plc-did
 export Hostname, parse-hostname, render-hostname
 export ServiceDid, parse-service, render-service, public-service, loopback-service
 export Handle, parse-handle, render-handle
@@ -209,6 +210,12 @@ did-method (Did text) = do
       Some Plc
     "web" -> Web <$> parse-hostname name
     _ -> None
+
+-- | The did:plc that an operation creates, from the start of its hash.
+plc-did: (operation: Bytes) -> Did
+plc-did operation =
+  let digest = base32/raw-encode base32/Standard (sha256-bytes operation)
+  in Did (string/concat "did:plc:" (string-downcase-ascii (string-take 24 digest)))
 
 -- | A domain label: letters, digits and inner hyphens.
 label-ok: List Char -> Bool

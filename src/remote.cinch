@@ -1,0 +1,64 @@
+-- Requests to public servers over HTTPS, and to services on this machine.
+-- Cinch's client checks certificates but doesn't apply its own time limits, so
+-- a program that runs unattended needs a limit from outside.
+import address
+import algebra/semigroup ((<>))
+import check
+import crypto/tls as tls
+import crypto/x509 (cert-pool-append-pem, cert-pool-new)
+import data/path as path
+import data/string as string
+import effect/env as env
+import effect/fs as fs
+import effect/http as http
+import net/http/client/policy (redirect-off, retry-policy-none, ssrf-policy-allow-loopback)
+import text/json as json
+
+export Client, open-client, Answer (..), get, post
+
+-- | The certificate authorities that a public server's certificate can come
+-- from.
+data Client
+  | Client tls/Config
+
+data Answer = { status: Nat, body: Bytes }
+
+-- | Where Debian and Ubuntu keep the authorities. SSL_CERT_FILE names another
+-- file, as it does for OpenSSL.
+default-authorities: String
+default-authorities = "/etc/ssl/certs/ca-certificates.crt"
+
+open-client: [IO] Option Client
+open-client = do
+  file <-? to-option (env/get-or "SSL_CERT_FILE" default-authorities)
+  pem <-? to-option (fs/read (path/from-string file))
+  let (pool, added) = cert-pool-append-pem cert-pool-new pem
+  _ <-? ensure added
+  Some (Client (tls/config-with-roots pool tls/config-client-default))
+
+max-answer-bytes: Nat
+max-answer-bytes = 8000000
+
+-- | One attempt, without redirects. Only a loopback address may lead to this
+-- machine.
+options: Client -> Address -> http/ClientOptions
+options (Client trust) address =
+  let once = http/options-with-max-bytes max-answer-bytes (http/options-with-retry (retry-policy-none ())
+        (http/options-with-redirect (redirect-off ()) (http/options-with-tls trust http/options-default)))
+  in case address of
+    Public _ -> once
+    Loopback _ -> http/options-with-ssrf (ssrf-policy-allow-loopback ()) once
+
+send: Client -> Address -> (method: String) -> (path: String) -> List (String, String) -> Option Json -> [IO] Result http/Error Answer
+send client address method path headers content = do
+  -- GitHub rejects a request that doesn't name its client.
+  let named = ("User-Agent", "cinch-http") : headers
+  let body = maybe None (\json -> Some (string/to-bytes (json/print json))) content
+  response <-? http/send-url (options client address) method (base-url address <> path) named body
+  Ok (Answer { status = http/status response, body = http/body response })
+
+get: Client -> Address -> (path: String) -> [IO] Result http/Error Answer
+get client address path = send client address "GET" path [] None
+
+post: Client -> Address -> (path: String) -> Json -> [IO] Result http/Error Answer
+post client address path content = send client address "POST" path [("Content-Type", "application/json")] (Some content)

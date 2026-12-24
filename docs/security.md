@@ -39,6 +39,18 @@ The browser never receives the permanent operator token. A client can
 still misrepresent its intentions to an operator. Check both the client
 and callback before approving the request.
 
+## The rotation key
+
+Anyone who has the rotation key of a did:plc can move the account to another
+server and replace every other key. Keep it in a password manager. The server
+has no use for it, and `plc sign` doesn't accept one key as both the rotation key
+and the signing key. `plc sign` reads the rotation key from a file, so that it
+never appears in an argument list. If someone steals the signing key from the
+server, the owner can replace it with the rotation key.
+
+The directory keeps every operation forever. `plc submit` checks the signature
+and the DID before it sends anything, and reads the entry back afterwards.
+
 ## Availability
 
 The server handles one request at a time.

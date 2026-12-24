@@ -1,0 +1,181 @@
+-- The did:plc of a new account, against the official directory in memory.
+-- Bluesky's goat makes the keys and the later operations, as an operator would.
+import algebra/semigroup ((<>))
+import data/list (concat)
+import data/string as string
+import effect/http as http
+import effect/test as test
+import effect/throw (Throw)
+import live/harness
+import live/local
+import live/web
+import numbers
+import raw-json (object, strings)
+import text/json as json
+import text/scan (string-starts-with)
+
+export cases
+
+-- | An account with an entry in a directory, and the key that controls it.
+data Entry = { subject: Subject, folder: String, rotation: String, directory: String }
+
+-- | Run an action beside an empty directory.
+with-directory: forall a. (String -> [IO, Throw String] a) -> [IO, Throw String] a
+with-directory action = with-server (Launch { program = "node", args = ["tools/appview/directory.mjs"], folder = None, env = [] }) action
+
+-- | The first line that a server command prints about an account.
+told: String -> List String -> [IO, Throw String] String
+told folder args = do
+  launch <- launch-local folder args
+  with-server launch (\line -> line)
+
+-- | A new P-256 key in a file, as goat writes it.
+new-key: String -> [IO, Throw String] Unit
+new-key file = do
+  printed <- output-of "goat" ["key", "generate", "--terse"] ""
+  store file printed
+
+person: Subject
+person = Subject { did = "", name = "person.test", host = Some "repository.test" }
+
+-- | The operation for an account whose keys exist.
+signed-for: Subject -> String -> String -> [IO, Throw String] Json
+signed-for subject folder rotation = do
+  signing <- told folder ["key"]
+  host <- need "a hostname" subject.host
+  raw <- output-of ".work/plc" ["sign", subject.name, host, signing, rotation] ""
+  read-json "the signed operation" raw
+
+save: String -> Json -> [IO, Throw String] Unit
+save file json = store file (string/to-bytes (json/print json))
+
+-- | Every operation that the directory holds, one to a line.
+exported: String -> [IO, Throw String] Bytes
+exported directory = do
+  response <- send directory (Call { method = "GET", path = "/export", headers = [], body = None })
+  expect "the directory lists its operations" (http/status response == 200)
+  http/body response
+
+refused: String -> String -> String -> Json -> [IO, Throw String] Unit
+refused directory file name json = do
+  save file json
+  answer <- status-of ".work/plc" ["submit", file, directory] ""
+  let (code, output) = answer
+  expect (name <> " is refused") (code == 4 && output == string/to-bytes "")
+  held <- exported directory
+  expect (name <> " never reaches the directory") (held == string/to-bytes "")
+
+-- | A file that differs in any way from what was signed is not sent.
+tampered: String -> String -> Json -> [IO, Throw String] Unit
+tampered directory file signed = do
+  operation <- at ["operation"] signed
+  keys <- at ["rotationKeys"] operation
+  rotation <- need "a rotation key" (first-item keys)
+  let changed member value = with-fields [("operation", with-fields [(member, value)] operation)] signed
+  each (\(name, json) -> refused directory file name json) [
+    ("another handle", changed "alsoKnownAs" (strings ["at://thief.test"])),
+    ("a second handle", changed "alsoKnownAs" (strings ["at://person.test", "at://thief.test"])),
+    ("another signing key", changed "verificationMethods" (object [("atproto", rotation)])),
+    ("a later operation", changed "prev" (JStr "bafyreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy")),
+    ("no signature", changed "sig" (JStr "")),
+    ("an added member", changed "note" (JStr "unsigned")),
+    ("another DID", with-fields [("did", JStr "did:plc:podunktestaccountaaaaaaa")] signed)]
+
+-- | Create an account, sign its operation and submit it.
+with-entry: forall a. (Entry -> [IO, Throw String] a) -> [IO, Throw String] a
+with-entry action = with-directory (\directory -> with-subject person (\folder -> do
+  let rotation = folder <> "/../rotation.key"
+  let file = folder <> "/../genesis.json"
+  new-key rotation
+  signed <- signed-for person folder rotation
+  did <- text-at ["did"] signed
+  save file signed
+  printed <- output-of ".work/plc" ["submit", file, directory] ""
+  expect "submit prints the DID" (printed == string/to-bytes (did <> "\n"))
+  action (Entry { subject = Subject { ..person, did }, folder, rotation, directory })))
+
+-- | The server and the directory give the same DID document. The directory adds
+-- a JSON-LD context, and either may leave the DID out of an id.
+agrees: Entry -> String -> [IO, Throw String] Unit
+agrees entry address = do
+  ours <- document-of entry.subject address
+  response <- send entry.directory (Call { method = "GET", path = "/" <> entry.subject.did, headers = [], body = None })
+  theirs <- body-json response
+  each (\name -> do
+    here <- at [name] ours
+    there <- at [name] theirs
+    same ("the directory's " <> name) (whole-ids entry there) (whole-ids entry here))
+    ["id", "alsoKnownAs", "verificationMethod", "service"]
+
+-- | The same JSON with the DID in every id.
+whole-ids: Entry -> Json -> Json
+whole-ids entry json = case json of
+  JArr item rest -> JArr (whole-ids entry item) (whole-ids entry rest)
+  JObj "id" (JStr text) rest | string-starts-with "#" text -> JObj "id" (JStr (entry.subject.did <> text)) rest
+  _ -> json
+
+creation: [IO, Throw String] Unit
+creation = do
+  with-directory (\directory -> with-subject person (\folder -> do
+    let rotation = folder <> "/../rotation.key"
+    new-key rotation
+    signed <- signed-for person folder rotation
+    tampered directory (folder <> "/../genesis.json") signed
+    -- The server must not hold the rotation key, so the two keys differ.
+    operation <- at ["operation"] signed
+    keys <- at ["rotationKeys"] operation
+    public <- need "a rotation key" (first-item keys)
+    same-key <- case public of
+      JStr text -> status-of ".work/plc" ["sign", "person.test", "repository.test", text, rotation] ""
+      _ -> status-of ".work/plc" [] ""
+    let (code, _) = same-key
+    expect "one key can't do both jobs" (code == 4)))
+  with-entry (\entry -> do
+    -- Submitting again is safe, because it finds the DID first.
+    before <- exported entry.directory
+    _ <- output-of ".work/plc" ["submit", entry.folder <> "/../genesis.json", entry.directory] ""
+    after <- exported entry.directory
+    expect "the directory holds one operation" (after == before)
+    serve-subject entry.subject entry.folder (\address -> agrees entry address))
+
+-- | Change an entry as docs/development.md describes. goat takes the key from
+-- the environment, so it is in no argument list.
+amend: Entry -> List String -> [IO, Throw String] Unit
+amend entry changes = do
+  secret <- load-text entry.rotation
+  let goat args input = do
+        answer <- status-with "goat" ("plc" : args) [("ATP_PLC_HOST", entry.directory), ("PLC_SIGNING_KEY", secret)] input
+        let (code, output) = answer
+        expect (string/join ("goat plc" : args) " ") (code == 0)
+        need "goat prints text" (string/from-bytes output)
+  draft <- goat (concat [["update"], changes, [entry.subject.did]]) ""
+  signed <- goat ["sign", "-"] draft
+  _ <- goat ["submit", "--did", entry.subject.did, "-"] signed
+  ()
+
+-- | A new signing key takes one operation and an import under that key.
+rekeyed: [IO, Throw String] Unit
+rekeyed = with-entry (\entry -> with-folder (\root -> do
+  let fresh = root <> "/account"
+  let archive = root <> "/repo.car"
+  create-account entry.subject fresh
+  exported-head <- serve-subject entry.subject entry.folder (\address -> do
+    key <- signing-key entry.subject address
+    head <- export-to entry.subject archive address
+    (key, head))
+  let (retired, head) = exported-head
+  cid <- text-at ["cid"] head
+  current <- told fresh ["key"]
+  amend entry ["--atproto-key", current]
+  program <- server-path
+  ends-with 0 fresh program ["import", entry.subject.did, retired, cid, archive]
+  serve-subject entry.subject fresh (\address -> do
+    key <- signing-key entry.subject address
+    expect "the server uses the new key" (key == current && key /= retired)
+    agrees entry address)))
+
+cases: [IO] List test/Case
+cases = do
+  created <- scenario "a DID from Cinch in the official directory" creation
+  changed <- scenario "a new signing key" rekeyed
+  [created, changed]

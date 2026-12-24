@@ -15,20 +15,21 @@ subfolders, and `cinch check` reaches them only through their program.
 | Group | Modules |
 | --- | --- |
 | Helpers | check, strings, numbers, base58, buffer, raw-json, jwt |
-| Protocol types | identifiers, repo-path, content, model, cbor, formats, language, signatures, identity, scopes |
+| Protocol types | identifiers, address, repo-path, content, model, cbor, formats, language, signatures, identity, scopes |
 | Repository | mst, tree, blockset, car, restore, commit, diff, undo, repository |
 | Lexicon | catalog (generated), graphemes, lexicon |
-| Time and network | clock, loopback |
+| Time and network | clock, loopback, remote |
 | Account directory | config, signer, attestation, assemble, storage, account, blobs, tickets, credentials, session |
 | Operations | event, head, replay, batch, listing, writes, migration, recovery |
 | HTTP | reply, origin, appview, queries |
 | OAuth | dpop, clients, forms, grants, possession, authorize, tokens, oauth |
 | Server | wire, subscribers, stream, routes, handlers, server |
-| Operator tool | pq |
+| Operator tools | pq, genesis, plc |
 | Tests | offline and live, with their cases in src/offline and src/live |
 
-The programs are server, pq, offline and live. The package includes pq, which makes
-an account's ML-DSA public key and verifies a backup's signature.
+The programs are server, pq, plc, offline and live. The package includes pq, which
+makes an account's ML-DSA public key and verifies a backup's signature, and plc,
+which creates a did:plc.
 
 ## A request
 
@@ -65,7 +66,7 @@ an NSID with a record key. An `AtUri` is a repository, a collection or a record.
 Rendering gives back the exact input. There is no separate canonical form for
 comparing identities.
 
-An `Address` in src/origin.cinch is a port on this machine or a public
+An `Address` in src/address.cinch is a port on this machine or a public
 hostname. The server's own DID and the names it answers to come from it, and
 so does the endpoint in the account's DID document. The server listens on
 127.0.0.1 either way, and a proxy ends TLS for a public name.
@@ -74,6 +75,13 @@ An account can use did:web or did:plc. The handle of a did:web account is the
 domain in its DID, and the server publishes its DID document. The PLC directory
 publishes the document of a did:plc account, so `did.json` gives HTTP 404 and
 `resolveDid` returns what the server expects the document to say.
+
+A rotation key controls a did:plc, and the server must never hold it. So the plc
+program runs on the operator's computer. It makes the operation that creates the
+DID and sends it to the directory. A `SignedGenesis` in src/genesis.cinch exists
+only if the rotation key made the signature and the server's signing key is a
+different key. The DID is a hash of the signed operation, so a file that was
+changed after signing doesn't open.
 
 ## Data model
 

@@ -86,6 +86,9 @@ jobs:
           mise run setup:appview
           mise run test:oauth
           mise run test:appview
+      - name: Create a did:plc in the official directory
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: mise run test:plc
       - name: Extract package and restore an account
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: mise run test:package

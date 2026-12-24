@@ -90,15 +90,15 @@ rotation = with-folder (\root -> do
   let second = root <> "/rotated.car"
   exported <- serve old (\address -> do
     made <- post address "putRecord" retired (note "one" "kept") 200
-    key <- signing-key address
-    head <- export-to first address
+    key <- signing-key web-subject address
+    head <- export-to web-subject first address
     (made, key, head))
   let (made, before, head) = exported
   cid <- text-at ["cid"] head
   seen <- with-database old (\db -> sql db "SELECT max(seq) FROM history_v1")
   ends-with 0 new program ["import", test-did, before, cid, first]
   rotated <- serve new (\address -> do
-    key <- signing-key address
+    key <- signing-key web-subject address
     expect "the signing key is new" (key /= before)
     kept <- query address "repo.getRecord" record-one 200
     was <- at ["cid"] made
@@ -114,7 +114,7 @@ rotation = with-folder (\root -> do
     _ <- post address "deleteRecord" retired (note "one" "kept") 401
     stream address new "imported" [seen]
     _ <- post address "putRecord" current (with-fields [("record", with-fields [("n", JNum 1)] (text-record "kept"))] (note "one" "kept")) 200
-    latest <- export-to second address
+    latest <- export-to web-subject second address
     (key, latest))
   let (after, latest) = rotated
   last <- text-at ["cid"] latest

@@ -1,5 +1,6 @@
 -- What the server does for each route.
 import account
+import address
 import appview (ViewMethod, view-query)
 import batch
 import blobs

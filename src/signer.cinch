@@ -1,17 +1,22 @@
 -- Signing keys. OpenSSL owns the private key and only the public key and
 -- signature cross back into Cinch.
+import base58
 import buffer (hold, slice)
+import check
 import data/bytes as bytes
 import data/string as string
 import signatures
+import strings (strip-prefix)
 
 export Signed (..), sign-once, sign-local, local-public
+export RotationKey, parse-rotation-key, sign-rotation, rotation-public
 
 -- | A signature and the public key that verifies it.
 data Signed = { public: PublicKey, sig: Signature }
 
 foreign import ccall "pds_ephemeral_key" ephemeral-key: I64 -> [IO] I64
 foreign import ccall "pds_local_key" local-key: [IO] I64
+foreign import ccall "pds_secret_key" secret-key: I64 -> I64 -> [IO] I64
 foreign import ccall "pds_release_key" release-key: I64 -> [IO] I64
 foreign import ccall "pds_sign" sign-raw: I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
 
@@ -57,9 +62,33 @@ sign-local message = do
   key <- local-key
   sign-and-release P256 key message
 
--- | The account's public key, learnt by signing a fixed message that no
--- protocol uses.
-local-public: [IO] Option PublicKey
-local-public = do
-  signed <-? sign-local (string/to-bytes "cinch-pds/offline-recovery-v1")
+-- | Learn a public key by signing a fixed message that no protocol uses.
+public-of: (Bytes -> [IO] Option Signed) -> [IO] Option PublicKey
+public-of sign-with = do
+  signed <-? sign-with (string/to-bytes "cinch-pds/offline-recovery-v1")
   Some signed.public
+
+-- | The account's public key.
+local-public: [IO] Option PublicKey
+local-public = public-of sign-local
+
+-- | The secret that controls a did:plc. It outranks the signing key, so the
+-- server must never hold it.
+data RotationKey
+  | RotationKey { bytes: Bytes | bytes/len bytes == 32 }
+
+-- | Read a P-256 secret key as Bluesky's goat writes it.
+parse-rotation-key: String -> Option RotationKey
+parse-rotation-key text = do
+  digits <-? strip-prefix "z" text
+  full <-? decode-base58 34 digits
+  _ <-? ensure (slice full 0 2 == bytes/from-list [134, 38])
+  Some (RotationKey (slice full 2 32))
+
+sign-rotation: RotationKey -> Bytes -> [IO] Option Signed
+sign-rotation (RotationKey secret) message = do
+  key <- hold secret (secret-key (bytes-data secret) (bytes/len-i64 secret))
+  sign-and-release P256 key message
+
+rotation-public: RotationKey -> [IO] Option PublicKey
+rotation-public key = public-of (sign-rotation key)

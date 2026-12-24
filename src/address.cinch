@@ -1,0 +1,26 @@
+-- Where to reach a server.
+import algebra/semigroup ((<>))
+import category/functor ((<$>))
+import data/string as string
+import identifiers
+import strings (strip-prefix)
+import text/strconv (parse-uint)
+
+export Address (..), parse-address, base-url
+
+data Address
+  -- | A port on this machine, over plain HTTP.
+  | Loopback U64
+  -- | A public name, over HTTPS.
+  | Public Hostname
+
+parse-address: String -> Option Address
+parse-address text = case (strip-prefix "https://" text, strip-prefix "http://127.0.0.1:" text) of
+  (Some host, _) -> Public <$> parse-hostname host
+  (_, Some port) -> Loopback <$> to-option (parse-uint port 10 16)
+  _ -> None
+
+base-url: Address -> String
+base-url address = case address of
+  Loopback port -> "http://127.0.0.1:" <> string/from-u64 port
+  Public host -> "https://" <> render-hostname host

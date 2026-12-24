@@ -4,6 +4,7 @@ go = "1.27.5"
 postgres = "17.11"
 shellcheck = "latest"
 "aqua:rhysd/actionlint" = "latest"
+"github:bluesky-social/goat" = "latest"
 rust = "1.100.1"
 node = "26.15.1"
 
@@ -14,7 +15,7 @@ _.path = [".work/llvm/usr/lib/llvm-21/bin", ".work/cinch/seed/target/release"]
 run = "sh tools/setup.sh"
 
 [tasks.build]
-depends = ["offline-build", "live-build", "server-build"]
+depends = ["offline-build", "live-build", "server-build", "plc-build"]
 
 [tasks.offline-build]
 run = "sh tools/build-native.sh offline"
@@ -22,7 +23,7 @@ sources = ["src/*.cinch", "src/offline/*.cinch", "native/*.c", "tools/build-nati
 outputs = [".work/offline"]
 
 [tasks.check]
-run = ["cinch check src/server.cinch", "cinch check src/offline.cinch", "cinch check src/live.cinch"]
+run = ["cinch check src/server.cinch", "cinch check src/plc.cinch", "cinch check src/offline.cinch", "cinch check src/live.cinch"]
 
 [tasks.test]
 depends = ["offline-build"]
@@ -42,7 +43,7 @@ run = "node tools/reference/catalog.mjs"
 run = "node tools/appview/dpop.mjs"
 
 [tasks.clean]
-run = "rm -rf src/build probes/build .work/*.o .work/offline .work/offline.ll* .work/server .work/server.ll* .work/pq .work/pq.ll* .work/live .work/live.ll*"
+run = "rm -rf src/build probes/build .work/*.o .work/offline .work/offline.ll* .work/server .work/server.ll* .work/plc .work/plc.ll* .work/pq .work/pq.ll* .work/live .work/live.ll*"
 
 [tasks."test:integration"]
 depends = ["server-build", "live-build"]
@@ -66,6 +67,11 @@ run = "sh tools/build-native.sh server"
 sources = ["src/*.cinch", "native/*.c", "tools/build-native.sh", "tools/cinch-revision"]
 outputs = [".work/server"]
 
+[tasks.plc-build]
+run = "sh tools/build-native.sh plc"
+sources = ["src/*.cinch", "native/*.c", "tools/build-native.sh", "tools/cinch-revision"]
+outputs = [".work/plc"]
+
 [tasks.serve]
 depends = ["server-build"]
 run = ".work/server"
@@ -79,7 +85,7 @@ sources = ["src/*.cinch", "tools/cinch-revision"]
 outputs = [".work/pq"]
 
 [tasks.package]
-depends = ["server-build"]
+depends = ["server-build", "plc-build"]
 run = "sh tools/package.sh"
 
 [tasks."test:package"]
@@ -101,6 +107,11 @@ run = "npm ci --prefix tools/appview --ignore-scripts --no-audit --no-fund"
 [tasks."test:appview"]
 depends = ["package", "live-build"]
 run = ".work/live appview"
+timeout = "5m"
+
+[tasks."test:plc"]
+depends = ["server-build", "plc-build", "live-build"]
+run = ".work/live plc"
 timeout = "5m"
 
 [tasks."test:systemd"]

@@ -10,6 +10,7 @@ import live/load as load
 import live/moves as moves
 import live/oauth as oauth
 import live/package as package
+import live/plc as plc
 import live/relay as relay
 import live/repository as repository
 import live/workload as workload
@@ -25,6 +26,7 @@ suite-named name = case name of
   "relay" -> Some relay/cases
   "package" -> Some package/cases
   "appview" -> Some package/appview-cases
+  "plc" -> Some plc/cases
   _ -> None
 
 finish: ([IO, Throw String] Unit) -> [IO] Int

@@ -112,8 +112,8 @@ restored = with-account (\old -> with-folder (\root -> do
     with-relay ["-returns"] port (root <> "/relay") document (\child -> do
       token <- token-of old
       first <- commit web-subject running.address token "first"
-      key <- signing-key running.address
-      latest <- export-to backup running.address
+      key <- signing-key web-subject running.address
+      latest <- export-to web-subject backup running.address
       cid <- text-at ["cid"] latest
       lost <- commit web-subject running.address token "lost"
       seen <- read-line child

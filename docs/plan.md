@@ -174,7 +174,7 @@ rotation key.
 
 Later operations, such as a new signing key, use Bluesky's
 [goat](https://github.com/bluesky-social/goat). Rehearse a new signing key and a
-new handle on the local directory that `test:appview` runs.
+new handle on a local directory.
 
 The handle can move to another domain without losing followers, because they
 follow the DID. That takes one PLC operation, a new `account.handle` and a

@@ -1,4 +1,5 @@
 -- The accept loop, which serves requests and event subscribers on one thread.
+import address (Address)
 import check
 import clock (nanoseconds)
 import data/bytes as bytes

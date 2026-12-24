@@ -1,5 +1,6 @@
 -- Queries about the account: what its repository holds and who it is.
 import account
+import address
 import blobs (retrieve)
 import blockset
 import car (write-blocks)
@@ -14,7 +15,6 @@ import identifiers
 import identity
 import listing
 import model (Fields, Text, to-json)
-import origin (Address, Loopback, Public)
 import raw-json (object)
 import reply
 import repo-path

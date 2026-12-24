@@ -1,4 +1,5 @@
 #include <openssl/core_names.h>
+#include <openssl/crypto.h>
 #include <openssl/ec.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
@@ -63,12 +64,8 @@ cleanup:
     return result;
 }
 
-// Load the account's own key. Only P-256 is accepted.
-int64_t pds_local_key(void) {
-    FILE *fp = fopen("signing.pem", "r");
-    if (!fp) return 0;
-    EVP_PKEY *key = PEM_read_PrivateKey(fp, NULL, NULL, "");
-    fclose(fp);
+// Pass on a P-256 key and free any other.
+static int64_t only_p256(EVP_PKEY *key) {
     char group[64];
     if (!key || !EVP_PKEY_is_a(key, "EC") ||
         !EVP_PKEY_get_group_name(key, group, sizeof(group), NULL) ||
@@ -77,4 +74,26 @@ int64_t pds_local_key(void) {
         return 0;
     }
     return (intptr_t)key;
+}
+
+// Load the account's own key.
+int64_t pds_local_key(void) {
+    FILE *fp = fopen("signing.pem", "r");
+    if (!fp) return 0;
+    EVP_PKEY *key = PEM_read_PrivateKey(fp, NULL, NULL, "");
+    fclose(fp);
+    return only_p256(key);
+}
+
+// Load a key from its 32 secret bytes, in the RFC 5915 form without a public
+// key. OpenSSL works that out.
+int64_t pds_secret_key(uintptr_t secret, int64_t size) {
+    unsigned char der[51] = {0x30, 49, 2, 1, 1, 4, 32, [39] = 0xa0, 10, 6, 8,
+                             0x2a, 0x86, 0x48, 0xce, 0x3d, 3, 1, 7};
+    if (size != 32) return 0;
+    memcpy(der + 7, (void *)secret, 32);
+    const unsigned char *next = der;
+    EVP_PKEY *key = d2i_AutoPrivateKey(NULL, &next, sizeof(der));
+    OPENSSL_cleanse(der, sizeof(der));
+    return only_p256(key);
 }

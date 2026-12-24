@@ -56,9 +56,40 @@ The server then answers to that name, calls itself `did:web:pds.example.com`
 and gives `https://pds.example.com` as the endpoint in the account's DID
 document. It stops serving OAuth, which is for clients on this machine.
 
-Start a did:plc account with its DID, as in `server local did:plc:…`. Its
-handle can be any domain that you control. The handle of a did:web account must
-be the domain in its DID.
+The handle of a did:web account must be the domain in its DID.
+
+## Create a did:plc
+
+A did:plc is an entry in the PLC directory. A rotation key controls it. Make the key
+on your own computer with [goat](https://github.com/bluesky-social/goat), save it
+in a password manager and never put it on the server.
+
+```sh
+goat key generate --terse >rotation.key
+```
+
+Initialise the account directory with its handle and write `service.host`. Don't
+start the server yet. On the server, print the public half of the signing key.
+
+```sh
+(cd "$HOME/.podunk-test" && "$server" key)
+```
+
+On your own computer, sign the operation that creates the DID, then read the
+file. It names both keys, the handle and the server.
+
+```sh
+bin/plc sign example.com pds.example.com "$signing_key" rotation.key >genesis.json
+bin/plc submit genesis.json https://plc.directory
+```
+
+`submit` checks the file again, sends it and prints the DID. You can repeat it
+safely. An entry in the directory is public and can never be removed. Delete
+rotation.key and start the account with its DID, as in `server local did:plc:…`.
+
+The handle's domain must also name the DID. The server does that for its own
+hostname. Any other domain needs a DNS TXT record called `_atproto.example.com`
+that contains `did=did:plc:…`.
 
 ## Backup and restore
 
@@ -112,7 +143,13 @@ cp "$images"/* "$restored/blobs/"
 ```
 
 `$server` and `$archive` are absolute paths. For a did:plc account, put the new
-key in the PLC directory before you start the server.
+key in the PLC directory before you start the server. `server key` prints it.
+
+```sh
+goat plc update --atproto-key "$signing_key" "$did" >update.json
+PLC_SIGNING_KEY=$(cat rotation.key) goat plc sign update.json >signed.json
+goat plc submit --did "$did" signed.json
+```
 
 To verify an exported CAR against its detached signature downloaded from
 `/local/archive.mldsa65`, use `bin/pq verify PINNED_PUBLIC_KEY CAR SIGNATURE`.

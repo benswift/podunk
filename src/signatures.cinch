@@ -9,7 +9,7 @@ import strings (strip-prefix)
 
 export Curve (..), parse-algorithm, curve-code
 export Point, PublicKey, public-key, key-curve, key-point, parse-did-key, parse-public-key,
-  render-multikey
+  render-multikey, render-did-key
 export Compact, Signature, compact-signature, parse-signature, signature-bytes
 export Verdict (..), verify
 
@@ -92,6 +92,9 @@ parse-public-key algorithm did multibase = do
 
 render-multikey: PublicKey -> String
 render-multikey key = string/concat "z" (encode-base58 (build/concat [multicodec key.curve, key.point]))
+
+render-did-key: PublicKey -> String
+render-did-key key = string/concat "did:key:" (render-multikey key)
 
 foreign import ccall "pds_verify" verify-raw: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
 

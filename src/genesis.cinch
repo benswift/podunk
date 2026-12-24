@@ -1,0 +1,113 @@
+-- The signed operation that creates a did:plc. The DID is a hash of it, so the
+-- DID fixes the first keys, handle and server of the account.
+-- https://web.plc.directory/spec/v0.1/did-plc
+import address
+import algebra/semigroup ((<>))
+import cbor (encode)
+import check
+import identifiers
+import model
+import raw-json (field, object, text-field, texts)
+import signatures
+import signer
+import strings (decode-base64url, encode-base64url, strip-prefix)
+
+export Genesis (..), SignedGenesis, sign-genesis, open-genesis
+export genesis-did, genesis-state, genesis-operation, genesis-file
+
+-- | The first state of an account.
+data Genesis = { rotation: PublicKey, signing: PublicKey, name: Handle, host: Hostname }
+
+-- | An operation whose signature has been checked.
+data SignedGenesis = { genesis: Genesis, sig: Signature }
+
+-- | The keys, handle and server, as the directory stores them.
+state: Genesis -> List (String, Value)
+state genesis = [
+  ("rotationKeys", Items [Text (render-did-key genesis.rotation)]),
+  ("verificationMethods", Fields [("atproto", Text (render-did-key genesis.signing))]),
+  ("alsoKnownAs", Items [Text ("at://" <> render-handle genesis.name)]),
+  ("services", Fields [("atproto_pds", Fields [
+    ("type", Text "AtprotoPersonalDataServer"),
+    ("endpoint", Text (base-url (Public genesis.host)))])])]
+
+-- | The operation that gets signed. It is the first one, so none comes before.
+unsigned: Genesis -> List (String, Value)
+unsigned genesis = ("type", Text "plc_operation") : ("prev", Null) : state genesis
+
+operation: SignedGenesis -> Value
+operation signed = Fields (("sig", Text (encode-base64url (signature-bytes signed.sig))) : unsigned signed.genesis)
+
+-- | The account that the operation creates.
+genesis-did: SignedGenesis -> Did
+genesis-did signed = plc-did (encode (operation signed))
+
+-- | The operation as the directory takes it.
+genesis-operation: SignedGenesis -> Json
+genesis-operation signed = to-json (operation signed)
+
+-- | What the directory's data about the DID says after the operation.
+genesis-state: SignedGenesis -> Value
+genesis-state signed = Fields (("did", Text (render-did (genesis-did signed))) : state signed.genesis)
+
+-- | The only way to a `SignedGenesis`. The rotation key has to sign, and it
+-- can't also be the signing key, which the server holds.
+checked: Genesis -> Signature -> [IO] Option SignedGenesis
+checked genesis sig = do
+  _ <-? ensure (genesis.rotation /= genesis.signing)
+  verdict <- verify genesis.rotation (encode (Fields (unsigned genesis))) sig
+  _ <-? ensure (verdict == Valid)
+  Some (SignedGenesis { genesis, sig })
+
+sign-genesis: RotationKey -> (signing: PublicKey) -> Handle -> Hostname -> [IO] Option SignedGenesis
+sign-genesis key signing name host = do
+  rotation <-? rotation-public key
+  let genesis = Genesis { rotation, signing, name, host }
+  signed <-? sign-rotation key (encode (Fields (unsigned genesis)))
+  checked genesis signed.sig
+
+-- | The DID and the operation, for a person to review and for `open-genesis`.
+genesis-file: SignedGenesis -> Json
+genesis-file signed = object [("did", JStr (render-did (genesis-did signed))), ("operation", genesis-operation signed)]
+
+-- | Read a file and check it. It must be exactly what `genesis-file` makes.
+open-genesis: Json -> [IO] Option SignedGenesis
+open-genesis json = do
+  given <-? field "operation" json
+  (genesis, sig) <-? facts given
+  signed <-? checked genesis sig
+  wanted <-? record-from-json (genesis-file signed)
+  found <-? record-from-json json
+  _ <-? ensure (encode found == encode wanted)
+  Some signed
+
+-- | What an operation says, before any check.
+facts: Json -> Option (Genesis, Signature)
+facts given = do
+  rotation <-? parsed parse-did-key (only-text "rotationKeys" given)
+  methods <-? field "verificationMethods" given
+  signing <-? parsed parse-did-key (text-field "atproto" methods)
+  name <-? parsed (\alias -> parsed parse-handle (strip-prefix "at://" alias)) (only-text "alsoKnownAs" given)
+  services <-? field "services" given
+  server <-? field "atproto_pds" services
+  host <-? parsed public-host (text-field "endpoint" server)
+  sig <-? parsed (\text -> parsed parse-signature (decode-base64url text)) (text-field "sig" given)
+  Some (Genesis { rotation, signing, name, host }, sig)
+
+parsed: forall a b. (a -> Option b) -> Option a -> Option b
+parsed read found = do
+  value <-? found
+  read value
+
+-- | The text in a list of one.
+only-text: String -> Json -> Option String
+only-text key json = do
+  values <-? parsed texts (field key json)
+  case values of
+    [value] -> Some value
+    _ -> None
+
+public-host: String -> Option Hostname
+public-host text = case parse-address text of
+  Some (Public host) -> Some host
+  _ -> None

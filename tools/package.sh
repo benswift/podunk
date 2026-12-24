@@ -22,6 +22,7 @@ add() {
 }
 add 755 .work/server bin/server
 add 755 .work/pq bin/pq
+add 755 .work/plc bin/plc
 for script in approve init-local init-session init-pq recover; do
     add 755 "tools/$script.sh" "bin/$script.sh"
 done

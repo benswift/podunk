@@ -1,0 +1,125 @@
+-- DIDs, hostnames and addresses, and the operation that creates a did:plc.
+import address
+import base58
+import category/functor ((<$>))
+import cbor (encode)
+import data/bytes as bytes
+import data/bytes/build as build
+import data/option as option
+import data/string as string
+import effect/test (Check, assert)
+import effect/test as test
+import genesis
+import identifiers
+import model (Value, record-from-json, to-json)
+import offline/inputs
+import raw-json (field, items, members, object, strings, text-field)
+import signatures (P256, render-did-key)
+import signer
+import strings (strip-prefix)
+
+export cases
+
+-- | Whether the AT Protocol allows a DID's method, and what it says.
+method-of: String -> Option String
+method-of text = do
+  did <-? parse-did text
+  method <-? did-method did
+  Some (case method of
+    Plc -> "directory"
+    Web host -> render-hostname host)
+
+respelt-address: String -> Option String
+respelt-address text = base-url <$> parse-address text
+
+-- | The secret and the did:key of the P-256 vector in the interop suite.
+known-key: Json -> Option (Bytes, String)
+known-key vectors = do
+  listed <-? items vectors
+  vector <-? head listed
+  secret <-? text-field "privateKeyBytesBase58" vector
+  raw <-? decode-base58 32 secret
+  public <-? text-field "publicDidKey" vector
+  Some (raw, public)
+
+-- | A key as goat writes it, after the bytes that say what kind it is.
+multibase: (kind: Bytes) -> (secret: Bytes) -> String
+multibase kind secret = string/concat "z" (encode-base58 (build/concat [kind, secret]))
+
+-- | Sign an operation for a made-up account.
+signed-example: String -> [IO] Option SignedGenesis
+signed-example secret = do
+  key <-? parse-rotation-key secret
+  other <-? sign-once P256 (string/to-bytes "")
+  name <-? parse-handle "person.test"
+  host <-? parse-hostname "repository.test"
+  sign-genesis key other.public name host
+
+-- | An operation with another handle and the old signature.
+with-alias: String -> Json -> Option Value
+with-alias alias operation = do
+  listed <-? members operation
+  record-from-json (object (map (\(name, value) -> (name, if name == "alsoKnownAs" then strings [alias] else value)) listed))
+
+key-checks: (Bytes, String) -> [IO] List Check
+key-checks (raw, public) = do
+  let secret = multibase (bytes/from-list [134, 38]) raw
+  derived <- (do
+    key <-? parse-rotation-key secret
+    rotation-public key)
+  signed <- signed-example secret
+  opened <- (do
+    first <-? signed
+    open-genesis (genesis-file first))
+  moved <- (do
+    first <-? signed
+    operation <-? field "operation" (genesis-file first)
+    open-genesis (object [("did", JStr "did:plc:podunktestaccountaaaaaaa"), ("operation", operation)]))
+  forged <- (do
+    first <-? signed
+    operation <-? field "operation" (genesis-file first)
+    renamed <-? with-alias "at://thief.test" operation
+    open-genesis (object [("did", JStr (render-did (plc-did (encode renamed)))), ("operation", to-json renamed)]))
+  [assert "the public key of the interop vector" ((render-did-key <$> derived) == Some public),
+    assert "the file opens again" ((genesis-did <$> opened) == (genesis-did <$> signed) && is-some opened),
+    assert "the DID is a did:plc" (((\made -> method-of (render-did (genesis-did made))) <$> signed) == Some (Some "directory")),
+    assert "another DID does not open" (is-none moved),
+    assert "an unsigned change does not open, even with the right DID" (is-none forged),
+    assert "a K-256 secret is not read" (is-none (parse-rotation-key (multibase (bytes/from-list [129, 38]) raw))),
+    assert "a public key is not read" (is-none (parse-rotation-key (string/concat "z" (option/from "" (strip-prefix "did:key:z" public))))),
+    assert "a short secret is not read" (is-none (parse-rotation-key (string/concat "z" (encode-base58 raw)))),
+    assert "the prefix is needed" (is-none (parse-rotation-key (option/from "" (strip-prefix "z" secret))))]
+
+secret-keys: [IO] List Check
+secret-keys = do
+  vectors <- load "vendor/interop/crypto/w3c_didkey_P256.json"
+  case (do
+    listed <-? vectors
+    known-key listed) of
+      None -> [assert "the interop vector is readable" False]
+      Some known -> key-checks known
+
+cases: [IO] List test/Case
+cases = do
+  keys <- secret-keys
+  [test/Case "the key and the operation of a did:plc" (\_ -> keys),
+    test/Case "DID methods" (\_ -> map (\(did, method) -> assert did (method-of did == method)) [
+      ("did:plc:ewvi7nxzyoun6zhxrhs64oiz", Some "directory"),
+      ("did:web:repository.test", Some "repository.test"),
+      ("did:plc:ewvi7nxzyoun6zhxrhs64oi", None),
+      ("did:plc:ewvi7nxzyoun6zhxrhs64oi1", None),
+      ("did:web:Repository.test", None),
+      ("did:web:repository.test%3A2583", None),
+      ("did:web:repository.test:person", None),
+      ("did:web:localhost", None),
+      ("did:key:zDnaeTiq1PdzvZXUaMdezchcMJQpBdH2VN4pgrrEhMCCbmwSb", None)]),
+    test/Case "addresses" (\_ -> map (\(text, valid) -> assert text (respelt-address text == (if valid then Some text else None))) [
+      ("https://plc.directory", True),
+      ("http://127.0.0.1:2582", True),
+      ("http://plc.directory", False),
+      ("https://Plc.directory", False),
+      ("https://plc.directory/", False),
+      ("https://plc.directory:443", False),
+      ("https://127.0.0.1", False),
+      ("http://127.0.0.1", False),
+      ("http://127.0.0.1:65536", False)])]

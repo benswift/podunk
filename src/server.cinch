@@ -1,4 +1,5 @@
 -- The server's command line and its listening socket.
+import address
 import catalog
 import check
 import config (Settings, read-file, settings)
@@ -22,6 +23,8 @@ import origin
 import raw-json (parse)
 import recovery
 import repository (verify-repo)
+import signatures (render-did-key)
+import signer (local-public)
 import stream (Service, http-limits, serve-local)
 import strings (strip-prefix)
 import text/strconv (parse-uint)
@@ -134,6 +137,13 @@ run-local transport did port = do
   catalog <-? result/from-option InvalidData (parse-catalog schemas)
   listen (Local (Account { identity, transport, catalog })) chosen.host (Some first) port
 
+-- | Print the did:key of the account's signing key.
+run-key: [IO] Result Failure Unit
+run-key = do
+  key <-? result/from-option InvalidData local-public
+  ioWrite (string/to-bytes (string/concat (render-did-key key) "\n"))
+  Ok ()
+
 run-upgrade: String -> [IO] Result Failure Unit
 run-upgrade did = do
   owner <-? parse-owner did
@@ -169,6 +179,7 @@ run args = case args of
   ["recover", did, head, pin-file] -> run-recover did head pin-file
   ["import", did, key, head, file] -> run-import did key head file
   ["upgrade", did] -> run-upgrade did
+  ["key"] -> run-key
   ["local", did] -> run-local Plain did 0
   ["secure", did] -> run-local Hybrid did 0
   ["local", did, text] -> do
