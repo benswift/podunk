@@ -3,7 +3,7 @@
 # argument `name`, print the archive's path instead.
 set -eu
 umask 022
-version=0.2.0
+version=0.3.0
 name=podunk-$version-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)
 archive=.work/$name.tar.gz
 if [ "${1:-}" = name ]; then

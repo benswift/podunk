@@ -110,3 +110,4 @@ Stages 10 to 12 have a [detailed plan](docs/plan.md).
 - [x] 0.1.0-alpha.5. Exercise browser consent and verify scoped writes through the extracted package with a disposable HTTPS client.
 - [x] 0.1.0. Verify migration, recovery, deployment and security review for isolated Linux use. Pin both upstream conformance discrepancies and document [remaining limitations](docs/security.md#before-a-public-deployment).
 - [x] 0.2.0. Match the official PDS in the details clients rely on, grant record permissions to OAuth clients, reuse the verified head and edit the tree in place.
+- [x] 0.3.0. Serve 64 subscribers under a public hostname, create a did:plc, copy and restore a followed account, and package an account and its news bot for one Fly Machine.
