@@ -1,0 +1,24 @@
+# The app that runs Podunk Post. See README.md in this folder.
+app = "podunk-post"
+primary_region = "syd"
+
+# One volume, for one Machine. Two Machines would sign two histories of the
+# same account.
+[mounts]
+source = "podunk"
+destination = "/data"
+initial_size = "1gb"
+snapshot_retention = 30
+
+[http_service]
+internal_port = 8080
+force_https = true
+auto_stop_machines = "off"
+auto_start_machines = false
+
+[[restart]]
+policy = "always"
+
+[[vm]]
+size = "shared-cpu-1x"
+memory = "512mb"

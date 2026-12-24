@@ -38,7 +38,7 @@ jobs:
       - name: Lint workflow and shell scripts
         run: |
           mise exec -- actionlint
-          mise exec -- shellcheck tools/*.sh
+          mise exec -- shellcheck tools/*.sh deploy/fly/*.sh
       - name: Take the latest Cinch
         if: inputs.upstream
         shell: bash
@@ -95,6 +95,9 @@ jobs:
       - name: Extract package and restore an account
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: mise run test:package
+      - name: Test the image for Fly and rehearse a launch
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: mise run test:fly
       - name: Offline tests and conformance
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |

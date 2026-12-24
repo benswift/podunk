@@ -1,0 +1,309 @@
+-- The image for Fly, in Podman. A published port stands in for Fly's proxy,
+-- `podman exec` for `fly ssh console` and an anonymous volume for Fly's.
+import algebra/semigroup ((<>))
+import data/bytes as bytes
+import data/list (concat)
+import data/string as string
+import effect/http as http
+import effect/net (Socket)
+import effect/process (Child)
+import effect/test as test
+import effect/throw (Throw, throw, try-throw)
+import live/bot (about, due-days, quiet, saved-merged, settings)
+import live/database (pause)
+import live/edge (free-port, private-paths, public-paths)
+import live/harness
+import live/local
+import live/plc (agrees, register, with-directory)
+import live/sockets
+import live/stub
+import live/web
+import text/json as json
+import text/scan (string-contains, string-split-on, string-starts-with, string-strip)
+
+export cases
+
+-- | A container, and its address outside.
+data Machine = { id: String, address: String }
+
+-- | The public name in deploy/fly/fly.toml, which is also the first handle.
+public-name: String
+public-name = "podunk-post.fly.dev"
+
+podman: List String -> [IO, Throw String] String
+podman args = do
+  printed <- output-of "podman" args ""
+  text <- need "podman prints text" (string/from-bytes printed)
+  string-strip text
+
+-- | Run an action beside a Machine with an empty volume, which this port leads
+-- to. The Machine can reach these ports of this computer.
+with-machine: (port: String) -> (reachable: List String) -> (Machine -> [IO, Throw String] Unit) -> [IO, Throw String] Unit
+with-machine port reachable action = do
+  let network = string/join ("pasta:-4" : map ("-T," <> _) reachable) ","
+  id <- podman ["run", "--detach", "--pull=never", "--restart=always", "--read-only", "--network", network,
+    "--publish", string/concat-all ["127.0.0.1:", port, ":8080"], "--volume", "/data", "podunk-post"]
+  let machine = Machine { id, address = "http://127.0.0.1:" <> port }
+  outcome <- try-result (do
+    -- The programs on the Machine don't own its volume.
+    _ <- console machine "chown root:root /data" ""
+    action machine)
+  _ <- podman ["rm", "--force", "--volumes", "--time=0", id]
+  try-throw outcome
+
+-- | Run a shell command on the Machine, as the operator does.
+console: Machine -> (command: String) -> (input: String) -> [IO, Throw String] String
+console machine command input = do
+  answer <- status-of "podman" ["exec", "--interactive", "--user=root", machine.id, "sh", "-c", command] input
+  let (code, output) = answer
+  text <- need "the command prints text" (string/from-bytes output)
+  expect (string/concat-all ["on the Machine: ", command, ": ", text]) (code == 0)
+  string-strip text
+
+-- | Whether podunk answers from outside.
+answering: Machine -> [IO] Bool
+answering machine = do
+  outcome <- try-result (send machine.address (Call {
+    method = "GET", path = "/xrpc/com.atproto.server.describeServer", headers = [], body = None }))
+  case outcome of
+    Ok response -> http/status response == 200
+    Err _ -> False
+
+-- | Wait up to twenty seconds for something on the Machine.
+awaited: String -> (Unit -> [IO, Throw String] Bool) -> [IO, Throw String] Unit
+awaited name ready = attempts 200 name ready
+
+attempts: Nat -> String -> (Unit -> [IO, Throw String] Bool) -> [IO, Throw String] Unit
+attempts tries name ready = do
+  done <- ready ()
+  if done then () else if tries == 0 then throw (name <> ": not in time") else do
+    pause 100
+    attempts (tries - 1) name ready
+
+restart: Machine -> [IO, Throw String] Unit
+restart machine = do
+  _ <- podman ["restart", machine.id]
+  ()
+
+-- | Everything that the Machine has printed.
+printed-by: Machine -> [IO, Throw String] String
+printed-by machine = do
+  raw <- output-of "sh" ["-c", "podman logs \"$1\" 2>&1", "sh", machine.id] ""
+  need "the log is text" (string/from-bytes raw)
+
+-- | Wait until the Machine has printed this so many times.
+said: Machine -> (count: Nat) -> String -> [IO, Throw String] Unit
+said machine count text = awaited ("the Machine says: " <> text) (\_ -> do
+  log <- printed-by machine
+  length-nat (string-split-on text log) == count + 1)
+
+new-account: Machine -> [IO, Throw String] String
+new-account machine = console machine ("/opt/podunk/fly/new-account.sh " <> public-name) ""
+
+-- | Say that the account is complete, and wait until its server answers.
+begin: Machine -> (did: String) -> [IO, Throw String] Unit
+begin machine did = do
+  _ <- console machine (string/concat-all ["echo ", did, " >/data/did"]) ""
+  awaited "the server answers" (\_ -> answering machine)
+
+-- | Run an action beside a Machine that has an account and serves it.
+with-account-on: (Machine -> [IO, Throw String] Unit) -> [IO, Throw String] Unit
+with-account-on action = do
+  port <- free-port
+  with-machine port [] (\machine -> do
+    _ <- new-account machine
+    begin machine plc-subject.did
+    action machine)
+
+-- | Send a JSON file on the Machine to one of podunk's procedures.
+call-with: Machine -> (operation: String) -> (file: String) -> [IO, Throw String] Json
+call-with machine operation file = do
+  answer <- console machine (string/concat-all [
+    "sed 's/^/Authorization: Bearer /' /data/podunk/access.token | curl --fail-with-body -sS -H @- --json @", file,
+    " http://127.0.0.1:2583/xrpc/com.atproto.repo.", operation]) ""
+  read-json operation (string/to-bytes answer)
+
+-- | Write a record as the operator. Gives the line that the relay prints for it.
+write: Machine -> Subject -> String -> [IO, Throw String] String
+write machine subject text = do
+  let body = with-fields [("repo", JStr subject.did)] (note "one" text)
+  _ <- console machine "cat >/tmp/body.json" (json/print body)
+  written <- call-with machine "putRecord" "/tmp/body.json"
+  commit <- at ["commit"] written
+  forwarded-as commit
+
+-- | The line that the relay prints for a commit.
+forwarded-as: Json -> [Throw String] String
+forwarded-as commit = do
+  cid <- text-at ["cid"] commit
+  rev <- text-at ["rev"] commit
+  string/concat-all ["commit ", cid, " ", rev]
+
+-- | What the kernel says about a program on the Machine.
+privileges: Machine -> String -> [IO, Throw String] String
+privileges machine program = console machine (string/concat-all [
+  "grep -hE '^(Uid|CapInh|CapPrm|CapEff|CapAmb|NoNewPrivs):' $(grep -lx 'Name:\t", program, "' /proc/[0-9]*/status | head -n 1)"]) ""
+
+-- | A user of its own, no capabilities and no way to gain any.
+unprivileged: String
+unprivileged = string/join [
+  "Uid:\t900\t900\t900\t900", "CapInh:\t0000000000000000", "CapPrm:\t0000000000000000",
+  "CapEff:\t0000000000000000", "CapAmb:\t0000000000000000", "NoNewPrivs:\t1"] "\n"
+
+-- | Whether Caddy answers without asking podunk, which explains its errors.
+turned-away: Machine -> (method: String) -> (path: String) -> [IO, Throw String] Bool
+turned-away machine method path = do
+  response <- send machine.address (Call { method, path, headers = [("Host", public-name)], body = None })
+  http/status response == 404 && bytes/len (http/body response) == 0
+
+exposure: [IO, Throw String] Unit
+exposure = with-account-on (\machine -> do
+  each (\path -> do
+    away <- turned-away machine "GET" path
+    expect (path <> " is public") (not away)) public-paths
+  each (\(method, path) -> do
+    away <- turned-away machine method path
+    expect (path <> " is private") away) private-paths
+  -- Port 2583 (0x0A17) on 127.0.0.1 only, and port 8080 (0x1F90) everywhere.
+  listening <- console machine "awk '$4 == \"0A\" {print $2}' /proc/net/tcp /proc/net/tcp6" ""
+  expect ("only Caddy listens outside: " <> listening) (listening == "0100007F:0A17\n00000000000000000000000000000000:1F90")
+  each (\program -> do
+    found <- privileges machine program
+    expect (string/concat-all [program, " has no privileges: ", found]) (found == unprivileged)) ["start.sh", "server", "caddy"])
+
+-- | The first events that the server replays.
+replayed: Machine -> Nat -> [IO, Throw String] List Bytes
+replayed machine count = do
+  port <- port-of machine.address
+  with-subscriber port "?cursor=0" (payloads count)
+
+payloads: Nat -> Socket -> [IO, Throw String] List Bytes
+payloads count sock = if count == 0 then [] else do
+  frame <- read-frame sock
+  rest <- payloads (count - 1) sock
+  frame.payload : rest
+
+commit-number: List Bytes -> [Throw String] Nat
+commit-number events = need "a commit" (do
+  event <-? last events
+  event-number "#commit" event)
+
+head-of: Machine -> [IO, Throw String] Json
+head-of machine = query machine.address "sync.getLatestCommit" [("did", plc-subject.did)] 200
+
+restarts: [IO, Throw String] Unit
+restarts = with-account-on (\machine -> do
+  _ <- write machine plc-subject "before"
+  before <- head-of machine
+  -- An identity, an account, its empty repository and the commit.
+  events <- replayed machine 4
+  number <- commit-number events
+  let intact name = do
+        awaited ("the server answers after " <> name) (\_ -> answering machine)
+        now <- head-of machine
+        same ("the head after " <> name) now before
+        again <- replayed machine 4
+        expect ("the events are the same after " <> name) (again == events)
+  restart machine
+  intact "a restart"
+  each (\program -> do
+    -- This command can end with the Machine, so its status means nothing.
+    _ <- status-of "podman" ["exec", "--user=root", machine.id, "pkill", "-KILL", "-x", program] ""
+    awaited ("the Machine starts again without " <> program) (\_ -> do
+      count <- podman ["inspect", "--format={{.RestartCount}}", machine.id]
+      count == (if program == "server" then "1" else "2"))
+    intact ("the end of " <> program)) ["server", "caddy"]
+  _ <- write machine plc-subject "after"
+  more <- replayed machine 5
+  next <- commit-number more
+  expect "the next event has a higher number" (next > number))
+
+-- | The operator can always log in, even when podunk can't run.
+held: [IO, Throw String] Unit
+held = do
+  port <- free-port
+  with-machine port [] (\machine -> do
+    said machine 1 "Waiting until"
+    early <- answering machine
+    expect "nothing answers without an account" (not early)
+    _ <- new-account machine
+    begin machine plc-subject.did
+    _ <- console machine "touch /data/hold" ""
+    restart machine
+    said machine 2 "Waiting until"
+    stopped <- answering machine
+    expect "nothing answers while the account is held" (not stopped)
+    _ <- console machine "rm /data/hold && echo Not a host >/data/podunk/service.host" ""
+    said machine 1 "podunk can't use the account (status 4)"
+    count <- podman ["inspect", "--format={{.State.Status}} {{.RestartCount}}", machine.id]
+    expect ("the Machine stays up: " <> count) (count == "running 0")
+    _ <- console machine ("printf %s " <> public-name <> " >/data/podunk/service.host") ""
+    restart machine
+    awaited "the server answers once it is repaired" (\_ -> answering machine))
+
+-- | From an empty volume to a post that a relay's subscriber receives, with the
+-- commands in deploy/fly/README.md.
+rehearsal: [IO, Throw String] Unit
+rehearsal = with-directory (\directory -> with-stub (\answers stub -> with-folder (\home -> do
+  port <- free-port
+  let follower = Launch { program = ".work/test-relay", folder = None, env = [("LOG_ENABLED", "false")],
+        args = ["-name", public-name, "-plc", directory, port, home <> "/relay"] }
+  run "mkdir" [home <> "/relay"]
+  with-running follower (\relay -> do
+    outside <- gather (port-text _) [stub, relay.address]
+    with-machine port outside (\machine -> do
+      signing <- new-account machine
+      did <- register (Subject { did = "", name = public-name, host = Some public-name }) signing home directory
+      let subject = Subject { did, name = public-name, host = Some public-name }
+      _ <- console machine "cat >/data/podunk/bot.json" (settings stub stub stub relay.address)
+      begin machine did
+      agrees subject directory machine.address
+      requested <- status-with "goat" ["relay", "host", "request-crawl", public-name] [("ATP_RELAY_HOST", relay.address)] ""
+      let (accepted, _) = requested
+      expect "the relay accepts the server" (accepted == 0)
+      ready <- read-line relay.server
+      expect "the relay subscribes" (ready == "subscribed")
+      introduced machine subject answers relay.server)))))
+
+-- | The profile, the first posts and a write after a restart all reach the
+-- relay's subscriber.
+introduced: Machine -> Subject -> (answers: String) -> (relay: Child) -> [IO, Throw String] Unit
+introduced machine subject answers relay = do
+  profile <- call-with machine "putRecord" "/opt/podunk/fly/profile.json"
+  validity <- text-at ["validationStatus"] profile
+  expect "the profile is valid" (validity == "valid")
+  commit <- at ["commit"] profile
+  expected <- forwarded-as commit
+  first <- read-lines 1 relay
+  expect ("the relay forwards the profile: " <> string/join first ", ") (first == [expected])
+  days <- due-days
+  merged <- saved-merged
+  answer-with answers (append quiet (about days merged))
+  printed <- console machine "cd /data/podunk && rm bot.stop && runuser -u podunk -- /opt/podunk/bin/bot run \"$(cat /data/did)\" 2583" ""
+  let posts = string-split-on "\n" printed
+  expect ("the bot writes two posts: " <> printed) (map (string-starts-with "putRecord app.bsky.feed.post/" _) posts == [True, True])
+  forwarded <- read-lines 2 relay
+  latest <- query machine.address "sync.getLatestCommit" [("did", subject.did)] 200
+  newest <- forwarded-as latest
+  expect ("the relay forwards the posts: " <> string/join forwarded ", ") (last forwarded == Some newest)
+  clear-asked answers
+  restart machine
+  awaited "the bot runs on its own" (\_ -> do
+    requests <- asked answers
+    any (string-contains "app.bsky.feed.like" _) requests)
+  written <- write machine subject "after a restart"
+  resumed <- read-lines 1 relay
+  expect ("the relay comes back: " <> string/join resumed ", ") (resumed == [written])
+
+port-text: String -> [Throw String] String
+port-text address = do
+  port <- port-of address
+  string/from-u64 port
+
+cases: [IO] List test/Case
+cases = do
+  a <- scenario "what the image for Fly exposes" exposure
+  b <- scenario "the image after a restart" restarts
+  c <- scenario "an account that isn't ready" held
+  d <- scenario "a launch without the live network" rehearsal
+  [a, b, c, d]

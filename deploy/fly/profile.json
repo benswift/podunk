@@ -1,0 +1,14 @@
+{
+  "repo": "podunk-post.fly.dev",
+  "collection": "app.bsky.actor.profile",
+  "rkey": "self",
+  "record": {
+    "$type": "app.bsky.actor.profile",
+    "displayName": "Podunk Post",
+    "description": "News about the Cinch programming language. An unofficial bot that Ben Swift runs on podunk, a personal data server written in Cinch: github.com/benswift/podunk\n\nMade something with Cinch? Tag this account in a post about it.",
+    "labels": {
+      "$type": "com.atproto.label.defs#selfLabels",
+      "values": [{ "val": "bot" }]
+    }
+  }
+}

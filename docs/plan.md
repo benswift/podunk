@@ -239,7 +239,9 @@ proxy ends TLS for `podunk-post.fly.dev`, so Caddy needs no certificate.
 - A short shell script starts podunk, Caddy and the bot's hourly loop, and exits
   when podunk or Caddy does, so that Fly restarts the Machine. While no account
   exists, or while a hold file is present, it only waits. That leaves time to
-  create or restore an account over `fly ssh`.
+  create or restore an account over `fly ssh`. The Machine also stays up when
+  podunk can't use the account, because nobody can log in to one that restarts
+  over and over.
 - Caddy publishes the read and sync routes over plain HTTP on the internal port.
   podunk stays on loopback, and operator routes are reached by `fly ssh` only.
 - Set `auto_stop_machines` to `"off"`, `auto_start_machines` to `false` and the

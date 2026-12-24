@@ -1,0 +1,44 @@
+#!/bin/bash
+# Runs podunk, Caddy and the bot in the Machine, as an unprivileged user. Ends
+# when podunk or Caddy does, so that Fly starts the Machine again.
+set -eu
+umask 077
+ulimit -c 0
+trap 'exit 0' INT TERM
+
+# The operator writes /data/did once the account is complete, and /data/hold to
+# keep podunk stopped.
+held() { [ ! -f /data/did ] || [ -f /data/hold ]; }
+if held; then echo 'Waiting until /data/did exists and /data/hold does not'; fi
+while held; do sleep 2; done
+did=$(cat /data/did)
+cd /data/podunk
+
+podunk() {
+    status=0
+    /opt/podunk/bin/server local "$did" 2583 || status=$?
+    # Podunk can't use the account or its settings. A restart wouldn't help, and
+    # nobody can log in to a Machine that restarts over and over.
+    if [ "$status" -ge 2 ] && [ "$status" -le 4 ]; then
+        echo "podunk can't use the account (status $status). Repair it, then restart the Machine" >&2
+        sleep infinity
+    fi
+}
+
+bot() {
+    until curl -fso /dev/null http://127.0.0.1:2583/xrpc/com.atproto.server.describeServer; do sleep 1; done
+    while :; do
+        timeout 120 /opt/podunk/bin/bot run "$did" 2583 || true
+        sleep 3600
+    done
+}
+
+podunk &
+server=$!
+# Caddy has no certificates to store, but wants a folder for them.
+XDG_DATA_HOME=/tmp /opt/podunk/bin/caddy run --config /opt/podunk/fly/Caddyfile &
+caddy=$!
+bot &
+wait -n "$server" "$caddy" || true
+echo 'podunk or Caddy stopped' >&2
+exit 1

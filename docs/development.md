@@ -287,6 +287,22 @@ a line for each record that it writes or removes, and exits. If one part fails,
 the bot says so on standard error, does the other parts and exits with status 1.
 While a file called bot.stop exists, it does nothing.
 
+## The image for Fly
+
+On Linux x86_64 with rootless Podman 5, `mise run test:fly` builds the image in
+[deploy/fly](../deploy/fly/README.md) and tests it. Run `mise run setup:relay` and
+`mise run setup:appview` first. The build downloads Ubuntu's packages, and the
+tests use no public network.
+
+They check the open ports and routes, the privileges of each program, what
+survives a restart, and an account that podunk can't use. The last one follows
+the launch commands from an empty volume, with Bluesky's PLC directory in memory
+and Indigo's relay, until the relay's subscriber receives the bot's posts.
+
+A published port stands in for Fly's proxy and `podman exec` for `fly ssh`. How
+Fly mounts the volume, restarts a Machine and forwards requests is untested. To
+check fly.toml, run `fly config validate --strict` in deploy/fly.
+
 ## Ubuntu service test
 
 On Linux with rootless Podman, run `mise run test:systemd`. The image

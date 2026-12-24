@@ -153,17 +153,6 @@ secure subject = with-subject subject (\account -> serve-subject subject account
     with-relay ["-ca", edge.certificate] port (root <> "/secure") document (forwarded subject address token)
     hidden subject address token edge))))
 
--- | Endpoints that the edge does not expose.
-private-paths: List (String, String)
-private-paths = [
-  ("GET", "/local/archive.mldsa65"),
-  ("GET", "/.well-known/oauth-authorization-server"),
-  ("POST", "/oauth/token"),
-  ("POST", "/oauth/revoke"),
-  ("POST", "/xrpc/com.atproto.server.deactivateAccount"),
-  ("GET", "/xrpc/com.atproto.server.getSession"),
-  ("POST", "/xrpc/com.atproto.repo.putRecord")]
-
 -- | Deactivation hides the repository from the public, and activation
 -- brings the same archive back.
 hidden: Subject -> String -> String -> Edge -> [IO, Throw String] Unit

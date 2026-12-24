@@ -1,0 +1,12 @@
+# The image that Fly runs. tools/fly-image.sh gathers its files.
+FROM docker.io/library/ubuntu:26.04@sha256:59ece4bf6b7ecc5850550e13c2703fd252715fa4b0108bddb402651f68274c4c
+# The upgrade brings the security updates that came after the pinned image.
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        ca-certificates curl libicu78 libsqlite3-0 openssl \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 900 --user-group --no-create-home --shell /usr/sbin/nologin podunk
+COPY podunk /opt/podunk
+USER podunk
+CMD ["setpriv", "--no-new-privs", "/opt/podunk/fly/start.sh"]

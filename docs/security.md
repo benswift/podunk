@@ -123,6 +123,21 @@ contain [ELF text relocations](../CINCH.md#elf-text-relocations-on-linux-x86_64)
 so the unit leaves out MemoryDenyWriteExecute.
 [Issue 4](https://github.com/benswift/podunk/issues/4) describes the alternative.
 
+## The Fly Machine
+
+The [image for Fly](../deploy/fly/README.md) runs podunk, Caddy and the bot as one
+user that has no capabilities and can't gain any. Only Caddy listens for
+connections from outside. Its public routes are the same as in deploy/Caddyfile,
+except that anyone can subscribe to the events, because Bluesky doesn't publish the
+addresses of its relay. `mise run test:fly` checks all of this.
+
+Someone who takes over Caddy can read the account's keys, because both programs
+have the same user. Nothing filters system calls or outbound traffic.
+
+Fly holds the volume and its snapshots, which contain the account's keys without
+encryption by podunk. The rotation key is never on the Machine, so its owner can
+take the account back.
+
 ## Backup trust
 
 The recovery command requires a trusted head CID and ML-DSA public

@@ -93,6 +93,15 @@ outputs = [".work/pq"]
 depends = ["server-build", "plc-build"]
 run = "sh tools/package.sh"
 
+[tasks.fly-image]
+depends = ["package", "bot-build"]
+run = "sh tools/fly-image.sh"
+
+[tasks."test:fly"]
+depends = ["fly-image", "live-build"]
+run = ".work/live fly"
+timeout = "5m"
+
 [tasks."test:package"]
 depends = ["package", "live-build"]
 run = ".work/live package"

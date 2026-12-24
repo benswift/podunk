@@ -20,13 +20,13 @@ import effect/test (assert)
 import effect/test as test
 import effect/throw (Throw, throw, try-throw)
 import numbers
-import text/scan (string-ends-with, string-strip)
+import text/scan (string-ends-with, string-split-on, string-strip)
 
 export Launch (..), Running (..)
 export scenario, expect, need, each, gather, times
 export status-of, output-of, run, ends-with, status-with
-export with-folder, with-server, with-running, with-child, read-line, read-rest, absolute,
-  server-path
+export with-folder, with-server, with-running, with-child, read-line, read-lines, read-rest,
+  absolute, server-path
 export load-bytes, load-text, store, absent, without-last, with-first-changed, with-last-changed
 
 -- | A program, its arguments, its folder and changes to its environment.
@@ -152,6 +152,15 @@ read-line: Child -> [IO, Throw String] String
 read-line child = do
   line <- read-to-newline child (bytes/new 0)
   string-strip (option/from "" (string/from-bytes line))
+
+-- | The next lines that a program prints, which can arrive together.
+#[diverges]
+read-lines: Nat -> Child -> [IO, Throw String] List String
+read-lines count child = if count == 0 then [] else do
+  text <- read-line child
+  let found = string-split-on "\n" text
+  rest <- read-lines (saturating-sub count (length-nat found)) child
+  append found rest
 
 #[diverges]
 read-to-newline: Child -> Bytes -> [IO] Bytes

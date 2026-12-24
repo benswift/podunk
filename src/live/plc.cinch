@@ -16,7 +16,7 @@ import raw-json (object, strings)
 import text/json as json
 import text/scan (string-starts-with)
 
-export cases
+export cases, with-directory, register, agrees
 
 -- | An account with an entry in a directory, and the key that controls it.
 data Entry = { subject: Subject, folder: String, rotation: String, directory: String }
@@ -40,10 +40,9 @@ new-key file = do
 person: Subject
 person = Subject { did = "", name = "person.test", host = Some "repository.test" }
 
--- | The operation for an account whose keys exist.
-signed-for: Subject -> String -> String -> [IO, Throw String] Json
-signed-for subject folder rotation = do
-  signing <- told folder ["key"]
+-- | Sign the operation for an account whose keys exist.
+signed-for: Subject -> (signing: String) -> (rotation: String) -> [IO, Throw String] Json
+signed-for subject signing rotation = do
   host <- need "a hostname" subject.host
   raw <- output-of ".work/plc" ["sign", subject.name, host, signing, rotation] ""
   read-json "the signed operation" raw
@@ -83,37 +82,46 @@ tampered directory file signed = do
     ("an added member", changed "note" (JStr "unsigned")),
     ("another DID", with-fields [("did", JStr "did:plc:podunktestaccountaaaaaaa")] signed)]
 
--- | Create an account, sign its operation and submit it.
-with-entry: forall a. (Entry -> [IO, Throw String] a) -> [IO, Throw String] a
-with-entry action = with-directory (\directory -> with-subject person (\folder -> do
-  let rotation = folder <> "/../rotation.key"
-  let file = folder <> "/../genesis.json"
+-- | Put an account in the directory, as its owner does at home, and leave
+-- rotation.key and genesis.json there. Gives the DID.
+register: Subject -> (signing: String) -> (home: String) -> (directory: String) -> [IO, Throw String] String
+register subject signing home directory = do
+  let rotation = home <> "/rotation.key"
+  let file = home <> "/genesis.json"
   new-key rotation
-  signed <- signed-for person folder rotation
+  signed <- signed-for subject signing rotation
   did <- text-at ["did"] signed
   save file signed
   printed <- output-of ".work/plc" ["submit", file, directory] ""
   expect "submit prints the DID" (printed == string/to-bytes (did <> "\n"))
-  action (Entry { subject = Subject { ..person, did }, folder, rotation, directory })))
+  did
+
+-- | Create an account and put it in the directory.
+with-entry: forall a. (Entry -> [IO, Throw String] a) -> [IO, Throw String] a
+with-entry action = with-directory (\directory -> with-subject person (\folder -> do
+  let home = folder <> "/.."
+  signing <- told folder ["key"]
+  did <- register person signing home directory
+  action (Entry { subject = Subject { ..person, did }, folder, rotation = home <> "/rotation.key", directory })))
 
 -- | The server and the directory give the same DID document. The directory adds
 -- a JSON-LD context, and either may leave the DID out of an id.
-agrees: Entry -> String -> [IO, Throw String] Unit
-agrees entry address = do
-  ours <- document-of entry.subject address
-  response <- send entry.directory (Call { method = "GET", path = "/" <> entry.subject.did, headers = [], body = None })
+agrees: Subject -> (directory: String) -> (address: String) -> [IO, Throw String] Unit
+agrees subject directory address = do
+  ours <- document-of subject address
+  response <- send directory (Call { method = "GET", path = "/" <> subject.did, headers = [], body = None })
   theirs <- body-json response
   each (\name -> do
     here <- at [name] ours
     there <- at [name] theirs
-    same ("the directory's " <> name) (whole-ids entry there) (whole-ids entry here))
+    same ("the directory's " <> name) (whole-ids subject there) (whole-ids subject here))
     ["id", "alsoKnownAs", "verificationMethod", "service"]
 
 -- | The same JSON with the DID in every id.
-whole-ids: Entry -> Json -> Json
-whole-ids entry json = case json of
-  JArr item rest -> JArr (whole-ids entry item) (whole-ids entry rest)
-  JObj "id" (JStr text) rest | string-starts-with "#" text -> JObj "id" (JStr (entry.subject.did <> text)) rest
+whole-ids: Subject -> Json -> Json
+whole-ids subject json = case json of
+  JArr item rest -> JArr (whole-ids subject item) (whole-ids subject rest)
+  JObj "id" (JStr text) rest | string-starts-with "#" text -> JObj "id" (JStr (subject.did <> text)) rest
   _ -> json
 
 creation: [IO, Throw String] Unit
@@ -121,7 +129,8 @@ creation = do
   with-directory (\directory -> with-subject person (\folder -> do
     let rotation = folder <> "/../rotation.key"
     new-key rotation
-    signed <- signed-for person folder rotation
+    signing <- told folder ["key"]
+    signed <- signed-for person signing rotation
     tampered directory (folder <> "/../genesis.json") signed
     -- The server must not hold the rotation key, so the two keys differ.
     operation <- at ["operation"] signed
@@ -138,7 +147,7 @@ creation = do
     _ <- output-of ".work/plc" ["submit", entry.folder <> "/../genesis.json", entry.directory] ""
     after <- exported entry.directory
     expect "the directory holds one operation" (after == before)
-    serve-subject entry.subject entry.folder (\address -> agrees entry address))
+    serve-subject entry.subject entry.folder (\address -> agrees entry.subject entry.directory address))
 
 -- | Change an entry as docs/development.md describes. goat takes the key from
 -- the environment, so it is in no argument list.
@@ -171,7 +180,7 @@ renamed = with-entry (\entry -> do
   store (entry.folder <> "/account.handle") (string/to-bytes "renamed.test")
   let subject = Subject { ..entry.subject, name = "renamed.test" }
   serve-subject subject entry.folder (\address -> do
-    agrees (Entry { ..entry, subject }) address
+    agrees subject entry.directory address
     port <- port-of address
     frame <- with-subscriber port ("?cursor=" <> first) read-frame
     let next = event-number "#identity" frame.payload
@@ -204,7 +213,7 @@ rekeyed = with-entry (\entry -> with-folder (\root -> do
   serve-subject entry.subject fresh (\address -> do
     key <- signing-key entry.subject address
     expect "the server uses the new key" (key == current && key /= retired)
-    agrees entry address)))
+    agrees entry.subject entry.directory address)))
 
 cases: [IO] List test/Case
 cases = do

@@ -13,9 +13,37 @@ import numbers
 import strings (strip-prefix)
 import text/strconv (parse-uint)
 
-export Edge (..), with-edge, fetch
+export Edge (..), with-edge, fetch, free-port, public-paths, private-paths
 
 data Edge = { port: U64, config: tls/Config, certificate: String }
+
+-- | What anyone can ask for.
+public-paths: List String
+public-paths = [
+  "/.well-known/atproto-did", "/.well-known/did.json",
+  "/xrpc/com.atproto.server.describeServer",
+  "/xrpc/com.atproto.identity.resolveHandle", "/xrpc/com.atproto.identity.resolveDid",
+  "/xrpc/com.atproto.repo.describeRepo", "/xrpc/com.atproto.repo.getRecord", "/xrpc/com.atproto.repo.listRecords",
+  "/xrpc/com.atproto.sync.getLatestCommit", "/xrpc/com.atproto.sync.getRepoStatus", "/xrpc/com.atproto.sync.getRepo",
+  "/xrpc/com.atproto.sync.getRecord", "/xrpc/com.atproto.sync.getBlocks", "/xrpc/com.atproto.sync.getBlob",
+  "/xrpc/com.atproto.sync.listBlobs", "/xrpc/com.atproto.sync.subscribeRepos"]
+
+-- | What only this machine can ask for.
+private-paths: List (String, String)
+private-paths = [
+  ("GET", "/local/archive.mldsa65"),
+  ("GET", "/.well-known/oauth-authorization-server"), ("GET", "/.well-known/oauth-protected-resource"),
+  ("POST", "/oauth/par"), ("GET", "/oauth/authorize"), ("POST", "/oauth/authorize"),
+  ("POST", "/oauth/token"), ("POST", "/oauth/revoke"),
+  ("POST", "/xrpc/com.atproto.server.activateAccount"), ("POST", "/xrpc/com.atproto.server.deactivateAccount"),
+  ("POST", "/xrpc/com.atproto.server.createSession"), ("POST", "/xrpc/com.atproto.server.refreshSession"),
+  ("POST", "/xrpc/com.atproto.server.deleteSession"), ("GET", "/xrpc/com.atproto.server.getSession"),
+  ("POST", "/xrpc/com.atproto.repo.uploadBlob"), ("POST", "/xrpc/com.atproto.repo.createRecord"),
+  ("POST", "/xrpc/com.atproto.repo.putRecord"), ("POST", "/xrpc/com.atproto.repo.deleteRecord"),
+  ("POST", "/xrpc/com.atproto.repo.applyWrites"),
+  ("GET", "/xrpc/app.bsky.feed.getPosts"), ("GET", "/xrpc/app.bsky.feed.getLikes"),
+  ("GET", "/xrpc/app.bsky.graph.getFollowers"), ("GET", "/xrpc/app.bsky.actor.getProfile"),
+  ("POST", "/xrpc/com.atproto.sync.getRepo"), ("POST", "/xrpc/com.atproto.sync.subscribeRepos")]
 
 certificate: String -> [IO, Throw String] (String, String)
 certificate root = do

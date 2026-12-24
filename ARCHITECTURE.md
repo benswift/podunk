@@ -30,7 +30,8 @@ subfolders, and `cinch check` reaches them only through their program.
 
 The programs are server, pq, plc, bot, offline and live. The package includes pq,
 which makes an account's ML-DSA public key and verifies a backup's signature, and
-plc, which creates a did:plc.
+plc, which creates a did:plc. The [image for Fly](deploy/fly/README.md) adds the bot
+and Caddy to the package.
 
 ## A request
 

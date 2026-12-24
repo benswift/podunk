@@ -7,6 +7,7 @@ import effect/test as test
 import effect/throw (Throw)
 import live/accounts as accounts
 import live/bot as bot
+import live/fly as fly
 import live/load as load
 import live/moves as moves
 import live/oauth as oauth
@@ -30,6 +31,7 @@ suite-named name = case name of
   "appview" -> Some package/appview-cases
   "plc" -> Some plc/cases
   "bot" -> Some bot/cases
+  "fly" -> Some fly/cases
   _ -> None
 
 finish: ([IO, Throw String] Unit) -> [IO] Int

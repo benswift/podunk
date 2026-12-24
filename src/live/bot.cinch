@@ -18,7 +18,7 @@ import text/scan (string-contains, string-split-on, string-starts-with)
 import text/time/iso (date-to-string)
 import text/uri as uri
 
-export cases
+export cases, settings, quiet, due-days, about, saved-merged
 
 -- | The bot's account and what surrounds it. `answers` is the stub's folder.
 data Scene = { folder: String, address: String, port: String, answers: String, stub: String }
@@ -47,12 +47,13 @@ hourly scene = do
 
 -- | Write the settings, with one address for the likes and the stub for the rest.
 configure: Scene -> (likes: String) -> [IO, Throw String] Unit
-configure scene likes = settings scene.folder likes scene.stub scene.stub scene.stub
+configure scene likes = store (scene.folder <> "/bot.json") (string/to-bytes (settings likes scene.stub scene.stub scene.stub))
 
-settings: String -> (likes: String) -> (github: String) -> (appview: String) -> (relay: String) -> [IO, Throw String] Unit
-settings folder likes github appview relay = store (folder <> "/bot.json") (string/to-bytes (json/print (object [
+-- | The content of bot.json.
+settings: (likes: String) -> (github: String) -> (appview: String) -> (relay: String) -> String
+settings likes github appview relay = json/print (object [
   ("curator", JStr test-did), ("likes", JStr likes),
-  ("github", JStr github), ("appview", JStr appview), ("relay", JStr relay)])))
+  ("github", JStr github), ("appview", JStr appview), ("relay", JStr relay)])
 
 with-scene: (Scene -> [IO, Throw String] Unit) -> [IO, Throw String] Unit
 with-scene action = with-subject bot (\folder -> serve-subject bot folder (\address -> with-stub (\answers stub -> do
@@ -272,7 +273,7 @@ previewed: [IO, Throw String] Unit
 previewed = with-stub (\answers stub -> with-folder (\folder -> do
   let scene = Scene { folder, address = "", port = "", answers, stub }
   -- The addresses that preview doesn't use are public ones.
-  settings folder "https://pds.example.com" stub "https://public.api.bsky.app" "https://bsky.network"
+  store (folder <> "/bot.json") (string/to-bytes (settings "https://pds.example.com" stub "https://public.api.bsky.app" "https://bsky.network"))
   merged <- saved-merged
   answer-with answers [
     ("GET /search/issues?q=repo%3Aiand675%2Fcinch%20is%3Apr%20is%3Amerged%20merged%3A2026-12-23&sort=created&order=asc&per_page=100", merged),

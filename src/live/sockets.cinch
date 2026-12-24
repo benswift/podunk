@@ -16,7 +16,7 @@ import effect/tls as effect-tls
 import live/harness
 import model
 import numbers
-import text/scan (string-contains, string-split-on)
+import text/scan (string-contains, string-ends-with, string-split-on, string-starts-with)
 
 export since, with-socket, write-socket, read-within, reply-status, drained
 export trusting, dial-tls, write-tls, tls-status, upgrade-request, get-request
@@ -76,20 +76,28 @@ upgrade-from query host extra = get-request (string/concat "/xrpc/com.atproto.sy
   "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n",
   "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n", extra])
 
--- | The answer to the key in `upgrade-request`, which is the example in RFC 6455.
-upgraded: Bytes
-upgraded = string/to-bytes (string/concat-all [
-  "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n",
-  "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n"])
+-- | Whether this answers the key in `upgrade-request`, which is the example in
+-- RFC 6455. A proxy can change the order of the lines.
+upgraded: String -> Bool
+upgraded head = string-starts-with "HTTP/1.1 101 " head
+  && string-contains "\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n" head
 
 -- | Run an action with a subscriber. The query names its cursor, if it has one.
 with-subscriber: forall a. U64 -> (query: String) -> (Socket -> [IO, Throw String] a) -> [IO, Throw String] a
 with-subscriber port query action = with-socket port (\sock -> do
   write-socket sock (upgrade-from query "127.0.0.1" "")
   ignore (net/set-read-timeout sock 10000)
-  answer <- read-exactly sock (bytes/len upgraded)
-  expect "the subscription opens" (answer == upgraded)
+  head <- read-upgrade sock (bytes/new 0)
+  expect "the subscription opens" (upgraded head)
   action sock)
+
+-- | The header of an answer. Reads no further, because an event can follow it.
+#[diverges]
+read-upgrade: Socket -> Bytes -> [IO, Throw String] String
+read-upgrade sock held = do
+  got <- read-exactly sock 1
+  text <- need "the header is text" (string/from-bytes (build/concat [held, got]))
+  if string-ends-with "\r\n\r\n" text then text else read-upgrade sock (string/to-bytes text)
 
 #[diverges]
 read-exactly: Socket -> Nat -> [IO, Throw String] Bytes

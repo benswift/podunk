@@ -1,0 +1,24 @@
+# Fly's proxy ends TLS and speaks plain HTTP to this port.
+{
+	admin off
+	auto_https off
+	persist_config off
+	servers {
+		protocols h1
+		timeouts {
+			read_header 5s
+			read_body 5s
+			idle 30s
+		}
+		max_header_size 16KB
+	}
+}
+
+:8080 {
+	# Bluesky doesn't publish the addresses of its relay, so anyone can subscribe.
+	@relay {
+		method GET
+		path /xrpc/com.atproto.sync.subscribeRepos
+	}
+	import ../routes.caddy
+}
