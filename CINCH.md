@@ -308,9 +308,9 @@ SQLITE_INCLUDE and SQLITE_ARCHIVE for a local unpacked development package.
 - ML-DSA functions take the message before the context. `mldsa-sign-with`
   also takes 32 random bytes. OpenSSL 3.5 verified Cinch signatures and
   Cinch verified OpenSSL's, both with a context string.
-- src/signer.cinch wraps an OpenSSL key in a linear `Lease`, and `using`
-  releases it when its scope ends. Linearity covers the release. Whether the
-  address is still valid depends on the C adapter.
+- src/signer.cinch wraps an OpenSSL key in a linear `Lease` and releases it
+  after signing. The checker rejects a missing release. Whether the address
+  is still valid depends on the C adapter.
 
 ## Calling C
 
