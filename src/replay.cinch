@@ -7,9 +7,10 @@ import data/nat as nat
 import data/string as string
 import event
 import formats (parse-datetime)
+import head
 import identity
-import repository
-import storage
+import repository (VerifiedRepo)
+import storage (unchecked)
 
 export latest, Next (..), next-event
 
@@ -59,32 +60,35 @@ event-kind position = do
     2 -> Some (AccountEvent Active)
     _ -> None
 
--- | A row's number and time, and its payload.
-type Row = (Stamp, Bytes)
+-- | What a table holds under an event number.
+data Row
+  | NoRow
+  | Row Stamp Bytes
 
 -- | Read a row with one of the shim's functions, which copies a 24-byte
--- timestamp and then the payload. The inner None means there is no such row.
-read-row: (I64 -> I64 -> I64 -> [IO] I64) -> Nat -> [IO] Option (Option Row)
+-- timestamp and then the payload. None means that storage failed.
+read-row: (I64 -> I64 -> I64 -> [IO] I64) -> Nat -> [IO] Option Row
 read-row read position = do
   seq <-? nat/checked-to-i64 position
   size <- read seq 0 0
   n <-? nat/checked-from-i64 size
-  if n == 0 then Some None else do
+  if n == 0 then Some NoRow else do
     let raw = bytes/new n
     count <- hold raw (read seq (bytes-data raw) size)
     _ <-? ensure (count == size)
     (written, payload) <-? split-bytes 24 raw
     text <-? string/from-bytes written
     time <-? parse-datetime text
-    Some (Some (Stamp { seq, time }, payload))
+    Some (Row (Stamp { seq, time }) payload)
 
 load-revision: Identity -> Nat -> [IO] Option Revision
 load-revision identity position = do
-  found <-? read-row history-raw position
-  (stamp, packed) <-? found
-  snapshot <-? open-snapshot packed
-  repo <-? verify-repo identity snapshot.archive
-  Some (Revision { stamp, repo })
+  row <-? read-row history-raw position
+  case row of
+    NoRow -> None
+    Row stamp packed -> do
+      head <-? open-head identity (unchecked packed)
+      Some (Revision { stamp, repo = verified head })
 
 -- | None means that the history could not be read or verified.
 next-event: Identity -> (last: Nat) -> [IO] Option (Next last)
@@ -96,11 +100,12 @@ next-event identity last = do
       first <-? earliest
       if last + 1 < first then Some (Pruned (first - 1)) else do
         frame <-? frame-after identity first last
-        Some (Event (last + 1) frame)
+        seq <-? nat/checked-from-i64 frame.seq
+        if seq == last + 1 then Some (Event seq frame.bytes) else None
 
 -- | The message that follows a sequence number. The first retained row has no
 -- predecessor in the history, so it becomes a sync event.
-frame-after: Identity -> Nat -> Nat -> [IO] Option Bytes
+frame-after: Identity -> (first: Nat) -> (last: Nat) -> [IO] Option Frame
 frame-after identity first last = do
   kind <-? event-kind (last + 1)
   case kind of
@@ -108,19 +113,21 @@ frame-after identity first last = do
       after <-? load-revision identity (last + 1)
       Some (account-frame after.stamp identity.did status)
     CommitEvent -> if last < first then sync-at identity (last + 1) else do
-      found <-? read-row commit-event-raw (last + 1)
-      case found of
-        Some (stamp, body) -> stored-frame identity stamp body
-        None -> rebuilt identity last
+      row <-? read-row commit-event-raw (last + 1)
+      case row of
+        NoRow -> rebuilt identity last
+        Row stamp raw -> do
+          event <-? open-event identity raw
+          Some (stored-frame stamp event)
 
-sync-at: Identity -> Nat -> [IO] Option Bytes
+sync-at: Identity -> Nat -> [IO] Option Frame
 sync-at identity position = do
   only <-? load-revision identity position
   sync-frame only.stamp only.repo
 
 -- | An event that an older version did not store, from the snapshots. One too
 -- large for a message, or without new content, becomes a sync event.
-rebuilt: Identity -> Nat -> [IO] Option Bytes
+rebuilt: Identity -> Nat -> [IO] Option Frame
 rebuilt identity last = do
   before <-? load-revision identity last
   after <-? load-revision identity (last + 1)

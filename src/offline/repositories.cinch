@@ -205,7 +205,7 @@ altered name wanted raw = case decode raw of
   _ -> raw
 
 -- | A stored commit event gives the same frame as the two repositories, and
--- one that does not prove itself gives none.
+-- one that does not prove itself is rejected.
 stored-events: [IO] Option (List Check)
 stored-events = do
   owner <-? parse-did "did:web:repository.test"
@@ -221,17 +221,19 @@ stored-events = do
   after <-? verify-repo identity second.archive
   slice <-? commit-slice before after
   let stamp = Stamp { seq = 7, time }
-  let body = stored-event before after slice
-  intact <- stored-frame identity stamp body
-  stranger <- stored-frame (Identity { did = owner, key = first.public }) stamp body
-  shorter <- stored-frame identity stamp (altered "ops" (Some (operations (drop 1 slice.changes))) body)
-  moved <- stored-frame identity stamp (altered "prevData" (Some (Link (repository/data-root after))) body)
-  renamed <- stored-frame identity stamp (altered "rev" (Some (Text "3jzfcijpj2z2a")) body)
-  bare <- stored-frame identity stamp (altered "blocks" None body)
+  event <-? commit-event identity before after slice
+  elsewhere <- commit-event identity after after slice
+  let body = event-bytes event
+  intact <- open-event identity body
+  stranger <- open-event (Identity { did = owner, key = first.public }) body
+  shorter <- open-event identity (altered "ops" (Some (operations (drop 1 slice.changes))) body)
+  moved <- open-event identity (altered "prevData" (Some (Link (repository/data-root after))) body)
+  renamed <- open-event identity (altered "rev" (Some (Text "3jzfcijpj2z2a")) body)
+  bare <- open-event identity (altered "blocks" None body)
   Some [
     assert "two changes" (length-nat slice.changes == 2),
-    assert "the slice proves the step" (proves before after slice),
-    assert "the same frame" (is-some intact && intact == commit-frame stamp before after),
+    assert "a slice for another step" (is-none elsewhere),
+    assert "the same frame" (is-some intact && stored-frame stamp <$> intact == commit-frame stamp before after),
     assert "another key" (is-none stranger),
     assert "a missing operation" (is-none shorter),
     assert "another previous root" (is-none moved),

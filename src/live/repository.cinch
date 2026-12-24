@@ -466,7 +466,7 @@ framed signer before after = do
   damaged <- with-last-changed after.archive
   broken <- verify-repo signer damaged
   expect "a damaged archive fails verification" (is-none broken)
-  frame
+  frame.bytes
 
 transitions: Identity -> List Capture -> [IO, Throw String] (List Json)
 transitions signer captures = case captures of

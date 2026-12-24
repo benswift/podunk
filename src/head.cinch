@@ -1,16 +1,34 @@
 -- The account's stored repository, verified whenever its bytes change.
 import assemble
 import clock
+import event (CheckedEvent, event-bytes)
 import identifiers
 import identity
 import repository (VerifiedRepo, verify-repo)
+import repository as repository
 import signer (local-public)
 import storage
 
-export Head (..), current, Startup (..), startup
+export Head, verified, attestation, open-head, current, store-next
+export Startup (..), startup
 
--- | The verified repository and the stored bytes it came from.
+-- | The verified repository and the stored bytes it came from. Only this
+-- module makes one, so the two always agree.
 data Head = { repo: VerifiedRepo, snapshot: Snapshot }
+
+verified: Head -> VerifiedRepo
+verified head = head.repo
+
+-- | The detached ML-DSA signature of the archive.
+attestation: Head -> Bytes
+attestation head = head.snapshot.attestation
+
+-- | Check the attestation and then the whole repository.
+open-head: Identity -> Stored -> [IO] Option Head
+open-head identity packed = do
+  snapshot <-? open-snapshot packed
+  repo <-? verify-repo identity snapshot.archive
+  Some (Head { repo, snapshot })
 
 -- | The stored head, given the last one that verified. Equal bytes need no
 -- new check.
@@ -19,10 +37,13 @@ current identity held = do
   packed <-? load-stored
   case held of
     Some head | head.snapshot.packed == packed -> held
-    _ -> do
-      snapshot <-? open-snapshot packed
-      repo <-? verify-repo identity snapshot.archive
-      Some (Head { repo, snapshot })
+    _ -> open-head identity packed
+
+-- | Store the next version in place of a head, with its event.
+store-next: Head -> VerifiedRepo -> CheckedEvent -> [IO] Result SaveError Head
+store-next head next event = do
+  snapshot <-? replace-head head.snapshot.packed (repository/archive next) (Some (event-bytes event))
+  Ok (Head { repo = next, snapshot })
 
 data Startup
   | Serve
@@ -47,7 +68,7 @@ create-first: Did -> [IO] Option Unit
 create-first did = do
   rev <-? revision-now
   built <-? local-repo did rev []
-  result <- create-head built.archive
+  result <- create-head built
   case result of
     Ok _ -> Some ()
     -- There is a head already.
@@ -58,6 +79,7 @@ create-first did = do
 attest-stored: Identity -> [IO] Option Unit
 attest-stored identity = do
   stored <-? load-stored
-  _ <-? verify-repo identity stored
-  _ <-? to-option (replace-head stored stored None)
+  let archive = unattested stored
+  _ <-? verify-repo identity archive
+  _ <-? to-option (replace-head stored archive None)
   Some ()

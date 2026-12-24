@@ -38,7 +38,7 @@ import-archive signer expected archive = do
   target <-? result/from-option ImportFailed (verify-repo (Identity { ..signer, key = built.public }) built.archive)
   -- The same record tree proves that every path and record CID survived.
   _ <-? expect (repository/data-root target == repository/data-root source) ImportFailed
-  result <- create-head built.archive
+  result <- create-head built
   case result of
     Ok _ -> Ok ()
     Err Stale -> Err HeadExists

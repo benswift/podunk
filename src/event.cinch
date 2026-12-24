@@ -7,7 +7,6 @@ import check
 import commit
 import data/bytes as bytes
 import data/bytes/build as build
-import data/option as option
 import diff
 import formats
 import identifiers
@@ -17,12 +16,16 @@ import repository (VerifiedRepo)
 import repository as repository
 import undo
 
-export Stamp (..), Slice (..), commit-slice, slice-of, proves, commit-frame, stored-event,
-  stored-frame, sync-frame, account-frame
+export Stamp (..), Frame (..), Slice (..), commit-slice, slice-of
+export CheckedEvent, commit-event, open-event, event-bytes
+export commit-frame, stored-frame, sync-frame, account-frame
 export Notice (..), notice-frame
 
 -- | Where an event sits in the stream.
 data Stamp = { seq: I64, time: Datetime }
+
+-- | An event message and the number inside it.
+data Frame = { seq: I64, bytes: Bytes } deriving (Eq)
 
 -- | The changes in a commit and the CAR that proves them.
 data Slice = { changes: List Change, car: Bytes }
@@ -46,13 +49,14 @@ max-sync-bytes = 10000
 message: String -> List (String, Value) -> Bytes
 message kind body = build/concat [encode (Fields [("op", Integer 1), ("t", Text kind)]), encode (Fields body)]
 
-event: String -> Stamp -> List (String, Value) -> Bytes
+event: String -> Stamp -> List (String, Value) -> Frame
 event kind stamp body =
-  message kind (("seq", Integer stamp.seq) : ("time", Text (render-datetime stamp.time)) : body)
+  let bytes = message kind (("seq", Integer stamp.seq) : ("time", Text (render-datetime stamp.time)) : body)
+  in Frame { seq = stamp.seq, bytes }
 
 -- | The exact slice that live delivery and replay send. Writers check it
 -- before they store a commit.
-commit-slice: VerifiedRepo -> VerifiedRepo -> Option Slice
+commit-slice: (before: VerifiedRepo) -> (after: VerifiedRepo) -> Option Slice
 commit-slice before after = slice-of after (changes (repository/index before) (repository/index after))
 
 -- | The slice for changes that are already known.
@@ -63,14 +67,8 @@ slice-of after items = do
   _ <-? ensure (bytes/len car <= max-commit-bytes)
   Some (Slice { changes = items, car })
 
--- | Whether a slice alone proves the step between two versions.
-proves: VerifiedRepo -> VerifiedRepo -> Slice -> Bool
-proves before after slice = option/from False (do
-  (_, blocks) <-? read-car slice.car
-  Some (inverts (repository/data-root before) (repository/data-root after) slice.changes (block-set blocks)))
-
 -- | What a commit event says apart from its number and time.
-commit-body: VerifiedRepo -> VerifiedRepo -> Slice -> List (String, Value)
+commit-body: (before: VerifiedRepo) -> (after: VerifiedRepo) -> Slice -> List (String, Value)
 commit-body before after slice = [
   ("repo", Text (render-did (repository/owner after))),
   ("rev", Text (render-tid (repository/rev after))),
@@ -84,20 +82,32 @@ commit-body before after slice = [
   ("tooBig", Boolean False)]
 
 -- | The event for a commit, given the repository it replaced.
-commit-frame: Stamp -> VerifiedRepo -> VerifiedRepo -> Option Bytes
+commit-frame: Stamp -> (before: VerifiedRepo) -> (after: VerifiedRepo) -> Option Frame
 commit-frame stamp before after = do
   _ <-? ensure (stamp.seq >= 1 && repository/owner after == repository/owner before && repository/rev after > repository/rev before)
   slice <-? commit-slice before after
   Some (event "#commit" stamp (commit-body before after slice))
 
--- | The bytes that storage keeps so that replay can send the event again.
-stored-event: VerifiedRepo -> VerifiedRepo -> Slice -> Bytes
-stored-event before after slice = encode (Fields (commit-body before after slice))
+-- | A commit event without its number and time. It proves itself: the account
+-- signed the commit, and undoing the operations gives the old root. Only
+-- `open-event` makes one.
+data CheckedEvent
+  | CheckedEvent (List (String, Value))
 
--- | The event from its stored bytes. They have to prove themselves: the
--- account signed the commit, and undoing the operations gives the old root.
-stored-frame: Identity -> Stamp -> Bytes -> [IO] Option Bytes
-stored-frame identity stamp raw = do
+-- | The event for a commit, checked in the way that replay will check it.
+commit-event: Identity -> (before: VerifiedRepo) -> (after: VerifiedRepo) -> Slice -> [IO] Option CheckedEvent
+commit-event identity before after slice = open-event identity (encode (Fields (commit-body before after slice)))
+
+-- | The bytes that storage keeps so that replay can send the event again.
+event-bytes: CheckedEvent -> Bytes
+event-bytes (CheckedEvent body) = encode (Fields body)
+
+stored-frame: Stamp -> CheckedEvent -> Frame
+stored-frame stamp (CheckedEvent body) = event "#commit" stamp body
+
+-- | Check an event's stored bytes.
+open-event: Identity -> Bytes -> [IO] Option CheckedEvent
+open-event identity raw = do
   value <-? decode raw
   body <-? case value of
     Fields body -> Some body
@@ -111,10 +121,10 @@ stored-frame identity stamp raw = do
       changes <-? parse-operations ops
       _ <-? ensure (top == cid && did == render-did identity.did && rev == render-tid commit.rev)
       _ <-? ensure (inverts before commit.root changes blocks)
-      Some (event "#commit" stamp body)
+      Some (CheckedEvent body)
     _ -> None
 
-sync-frame: Stamp -> VerifiedRepo -> Option Bytes
+sync-frame: Stamp -> VerifiedRepo -> Option Frame
 sync-frame stamp source = do
   car <-? repository/record-proof source []
   _ <-? ensure (bytes/len car <= max-sync-bytes)
@@ -123,7 +133,7 @@ sync-frame stamp source = do
     ("rev", Text (render-tid (repository/rev source))),
     ("blocks", Binary car)])
 
-account-frame: Stamp -> Did -> Status -> Bytes
+account-frame: Stamp -> Did -> Status -> Frame
 account-frame stamp did status = event "#account" stamp (("did", Text (render-did did)) : status-fields status)
 
 notice-frame: Notice -> Bytes

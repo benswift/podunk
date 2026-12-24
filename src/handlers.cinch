@@ -86,12 +86,12 @@ account-response server account status route held request =
     reading = with-head identity held
   in case route of
     GetAttestation -> reading (\head ->
-      Ok (http/response-bytes 200 "application/octet-stream" head.snapshot.attestation))
-    GetBlob -> reading (\head -> blob-query head.repo request)
-    DescribeRepo -> reading (\head -> description-query identity head.repo request)
+      Ok (http/response-bytes 200 "application/octet-stream" (attestation head)))
+    GetBlob -> reading (\head -> blob-query (verified head) request)
+    DescribeRepo -> reading (\head -> description-query identity (verified head) request)
     Read query -> reading (\head -> do
       alias <- local-handle
-      repository-query query head.repo alias request)
+      repository-query query (verified head) alias request)
     WriteRecords procedure -> do
       written <- write-response server account procedure held request
       case written of
