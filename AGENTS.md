@@ -6,9 +6,11 @@ Check the current implementation and run the relevant tests before choosing
 the next increment.
 
 - Keep protocol logic in Cinch. Check idioms against `.work/cinch/packages/stdlib`
-  and compile examples with the pinned compiler. Follow
-  `.work/cinch/design/coding-style.md` and the Style section of
-  [CINCH.md](CINCH.md). Use established crypto libraries.
+  and compile examples with the pinned compiler. Use established crypto libraries.
+- Follow upstream's `.work/cinch/design/coding-style.md`. If podunk's code or the
+  Style section of [CINCH.md](CINCH.md) differs from it, change podunk.
+- Keep tools/cinch-revision at the head of upstream's `main`. See
+  [updating Cinch](docs/development.md#update-cinch).
 - Start with the specification and upstream tests. Preserve fixtures and
   assertions. Document discrepancies and keep failures visible.
 - Use `mise exec --` for project commands. Write tests in Cinch, in src/offline

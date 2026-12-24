@@ -9,7 +9,7 @@ Changing the block order also invalidates this signature.
 Use pure [ML-DSA-65](https://csrc.nist.gov/pubs/fips/204/final) with the
 ASCII context `cinch-pds/car-v1` (the original project name, kept so that
 existing signatures verify) and 32 fresh random bytes per signature.
-Cinch's Crypto.MlDsa derives the key from a 32-byte seed. The public key
+Cinch's crypto/ml-dsa derives the key from a 32-byte seed. The public key
 is a raw 1,952-byte FIPS 204 encoding. Pin it independently of the backup.
 
 The SQLite value in `head_v1.archive` contains a 3,309-byte detached

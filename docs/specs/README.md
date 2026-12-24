@@ -12,7 +12,7 @@ NSID valid line 4 has a 283-character authority. The specification caps it at 25
 
 [Data model CID profile](https://atproto.com/specs/data-model#link-and-cid-formats) uses CIDv1, SHA-256 and raw or DAG-CBOR. src/offline/encodings.cinch compares generated binary inputs with CIDs whose SHA-256 comes from OpenSSL. The syntax/cid_* fixtures include general multibase strings and other codecs. The narrower AT link parser cannot establish general syntax conformance.
 
-The data-model-valid and data-model-invalid arrays exercise JSON input validation through Text.Json and the conversion to `Value` in src/model.cinch. The top level must be a map, so a bare link or bytes object is rejected. These cases cover numeric forms, nested lists, typed objects, links, binary fields and blobs. No case covers duplicate keys or extreme number spellings.
+The data-model-valid and data-model-invalid arrays exercise JSON input validation through text/json and the conversion to `Value` in src/model.cinch. The top level must be a map, so a bare link or bytes object is rejected. These cases cover numeric forms, nested lists, typed objects, links, binary fields and blobs. No case covers duplicate keys or extreme number spellings.
 
 The data model makes `=` padding in `$bytes` optional and does not say how strict a decoder should be. src/strings.cinch accepts nonzero spare bits at the end, because the valid Lexicon record fixture holds `123`. It rejects line breaks, as [RFC 4648](https://www.rfc-editor.org/rfc/rfc4648#section-3.3) requires, although the published @atproto/lex-json skips whitespace. src/offline/encodings.cinch checks each spelling.
 

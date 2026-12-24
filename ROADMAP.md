@@ -86,7 +86,7 @@ Stages 10 to 12 have a [detailed plan](docs/plan.md).
 - [x] 9. Bound slow clients, control frames and silent TLS connections. Reject foreign hosts and browser WebSockets.
 - [x] 9. Kill the server during a write and check that acknowledged writes survive.
 - [x] 9. Reuse the verified repository until the stored bytes change.
-- [ ] 10.1. Move to current upstream Cinch and build against it every day.
+- [x] 10.1. Move to current upstream Cinch and build against it every day.
 - [ ] 10.2. Give values types that stop the mistakes found by making them on purpose.
 - [ ] 10.3. Keep event numbers increasing across an import, and announce identity changes.
 - [ ] 10.4. Serve eight subscribers without slowing other requests.

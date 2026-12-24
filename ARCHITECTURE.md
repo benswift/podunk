@@ -14,8 +14,8 @@ subfolders, and `cinch check` reaches them only through their program.
 
 | Group | Modules |
 | --- | --- |
-| Helpers | check, strings, numbers, base58, buffer, json, jwt |
-| Protocol types | syntax, path, content, model, cbor, formats, language, signatures, identity |
+| Helpers | check, strings, numbers, base58, buffer, raw-json, jwt |
+| Protocol types | identifiers, repo-path, content, model, cbor, formats, language, signatures, identity |
 | Repository | mst, tree, blockset, car, restore, commit, diff, repository |
 | Lexicon | catalog (generated), graphemes, lexicon |
 | Account directory | config, clock, signer, attestation, assemble, storage, head, account, blobs, tickets, credentials, session |

@@ -10,11 +10,37 @@ mise run test
 
 `mise run test` builds src/offline.cinch and runs it from the repository root. It prints a line for each case and a summary of the failures. The cases are in src/offline and use `effect/test` from the standard library. All of them run in one process, so a crash ends the run. src/offline/properties.cinch checks properties of generated records, trees and writes, with a fixed seed.
 
-The tests run offline after setup. `mise run conformance` regenerates [the report](../CONFORMANCE.md) and conformance.json, and `mise run test` does so too. To update the CC0 snapshot from a clean vendor tree run `mise exec -- sh tools/update-interop.sh FULL_COMMIT_SHA` and review both diffs. To update Cinch, write the full commit hash to tools/cinch-revision, run `mise run setup` and build the server, because `cinch check` does not report code generation errors. The smoke task exits 2 until a Bluesky browser client runs locally with the two test accounts.
+The tests run offline after setup. `mise run conformance` regenerates [the report](../CONFORMANCE.md) and conformance.json, and `mise run test` does so too. To update the CC0 snapshot from a clean vendor tree run `mise exec -- sh tools/update-interop.sh FULL_COMMIT_SHA` and review both diffs. The smoke task exits 2 until a Bluesky browser client runs locally with the two test accounts.
 
 Two upstream discrepancies are pinned by exact position. One NSID fixture exceeds the specified authority limit, and the report still counts it as FAIL. The incremental TypeScript MST differs from Cinch, Indigo and fresh TypeScript trees after deleting the last key. The report names the first and a test pins the second. Any other failure, or either discrepancy disappearing, fails the run. See [the reproducer](specs/README.md#empty-tree-regression).
 
 `mise run probes` exercises the standard library and SQLite FFI separately from the identifier suite. See [Cinch notes](../CINCH.md) for dependencies.
+
+## Update Cinch
+
+Podunk follows the head of upstream's `main`. The
+[Upstream Cinch](../.github/workflows/upstream.yml) workflow runs every CI step
+against it once a day. When that fails, moving the pin comes before other work.
+
+1. Write the full commit hash to tools/cinch-revision and run `mise run setup`.
+2. Run `mise run check` and fix what it reports. Upstream lists the library
+   names that it changes in .work/cinch/tooling/codemod/renames.json.
+3. Run every suite and `mise run probes`. A program that passes the check can
+   still fail to build or crash.
+4. Compare `mise run measure` with the [earlier results](security.md#resource-use).
+5. Read what changed in .work/cinch/design/coding-style.md, and try the
+   workarounds in [the Cinch notes](../CINCH.md) again. Delete those that are no
+   longer needed.
+
+## Format the source
+
+Run `cinch fmt src probes` with the self-hosted compiler. The seed has no
+formatter. Download a [nightly](https://github.com/iand675/cinch/releases) from
+after 24 December 2026. If there is none, run `tooling/bootstrap.sh build
+--stage 1 --no-pgo` in .work/cinch, which takes more than ten minutes and writes
+build/bootstrap/stage1/cinch. `cinch lint` gives useful hints and many false
+ones. It reads each `&&` and `||` as an `if`, and most of the imports that it
+calls unused are in use.
 
 ## Reference fixtures
 
@@ -132,7 +158,9 @@ fails, retain the generated keys and investigate before retrying.
 ## Continuous integration
 
 [GitHub Actions](../.github/workflows/ci.yml) runs on pushes to main, pull
-requests and manual dispatches. The Ubuntu 26.04 job builds the native
+requests and manual dispatches, and once a day against the
+[latest Cinch](#update-cinch). GitHub stops the daily run if the repository has
+no activity for 60 days. The Ubuntu 26.04 job builds the native
 executables, checks the source, runs the standard library probes and compares
 the local PDS with a disposable TypeScript instance. It then runs the offline
 suite, including every pinned fixture.
