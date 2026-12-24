@@ -32,7 +32,7 @@ add 644 vendor/atproto/LICENSE-MIT.txt ATPROTO-LICENSE
 add 644 vendor/atproto/NOTICE ATPROTO-NOTICE
 add 644 tools/cinch-revision cinch-revision
 add 644 deploy/README.md README.md
-for file in podunk.service Caddyfile ClientCaddyfile; do
+for file in podunk.service Caddyfile routes.caddy ClientCaddyfile; do
     add 644 "deploy/$file" "$file"
 done
 tar -czf "$archive" --owner=root:0 --group=root:0 --sort=name -C "$stage" "$name"

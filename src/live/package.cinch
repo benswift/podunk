@@ -178,12 +178,22 @@ appview = with-short-folder (\root -> do
   control ["-m", "immediate", "stop"]
   try-throw outcome)
 
+-- | Caddy's settings are in two files, and the second is easy to leave out.
+packaged-proxy: [IO, Throw String] Unit
+packaged-proxy = with-folder (\root -> do
+  top <- extract root
+  adapted <- status-with "caddy" ["adapt", "--adapter", "caddyfile", "--config", top <> "/Caddyfile"]
+    [("PDS_HOST", "repository.test"), ("PDS_CERT", "edge.crt"), ("PDS_KEY", "edge.key")] ""
+  let (code, _) = adapted
+  expect "Caddy reads the packaged settings" (code == 0))
+
 cases: [IO] List test/Case
 cases = do
   a <- scenario "the packaged approval script" packaged-consent
   b <- scenario "subscriptions to the packaged server" packaged-stream
   c <- scenario "restoring a backup with the packaged scripts" restored
-  [a, b, c]
+  d <- scenario "the packaged proxy settings" packaged-proxy
+  [a, b, c, d]
 
 appview-cases: [IO] List test/Case
 appview-cases = do

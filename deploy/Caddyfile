@@ -15,10 +15,6 @@
 https://{$PDS_HOST}:{$PDS_TLS_PORT:443} {
 	bind {$PDS_BIND:127.0.0.1}
 	tls {$PDS_CERT} {$PDS_KEY}
-	@public {
-		method GET
-		path /.well-known/atproto-did /.well-known/did.json /xrpc/com.atproto.server.describeServer /xrpc/com.atproto.identity.resolveHandle /xrpc/com.atproto.identity.resolveDid /xrpc/com.atproto.repo.describeRepo /xrpc/com.atproto.repo.getRecord /xrpc/com.atproto.repo.listRecords /xrpc/com.atproto.sync.getLatestCommit /xrpc/com.atproto.sync.getRepoStatus /xrpc/com.atproto.sync.getRepo /xrpc/com.atproto.sync.getRecord /xrpc/com.atproto.sync.getBlocks /xrpc/com.atproto.sync.getBlob /xrpc/com.atproto.sync.listBlobs
-	}
 	# A subscriber that stops reading can hold the PDS for five seconds. Set
 	# PDS_RELAY to your relay's addresses to keep others out.
 	@relay {
@@ -26,35 +22,5 @@ https://{$PDS_HOST}:{$PDS_TLS_PORT:443} {
 		path /xrpc/com.atproto.sync.subscribeRepos
 		remote_ip {$PDS_RELAY:127.0.0.1/32}
 	}
-	handle @relay {
-		reverse_proxy 127.0.0.1:{$PDS_PORT:2583} {
-			header_up -Authorization
-			header_up -Cookie
-			transport http {
-				dial_timeout 2s
-				response_header_timeout 10s
-				keepalive off
-			}
-		}
-	}
-	handle @public {
-		request_body {
-			max_size 1KB
-		}
-		reverse_proxy 127.0.0.1:{$PDS_PORT:2583} {
-			# Slow clients must wait on Caddy. The PDS serves one request at a time.
-			request_buffers 2KB
-			response_buffers 5MB
-			header_up -Authorization
-			header_up -Cookie
-			transport http {
-				dial_timeout 2s
-				response_header_timeout 10s
-				keepalive off
-			}
-		}
-	}
-	handle {
-		respond 404
-	}
+	import routes.caddy
 }

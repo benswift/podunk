@@ -198,7 +198,8 @@ no body. Deactivation revokes sessions and discards previous event
 history. It retains the signed head and files. Back up before moving
 the account.
 
-The included Caddyfile is a read-only test configuration. It defaults
+The included Caddyfile is a read-only test configuration. It imports
+routes.caddy from the same folder, which lists the public routes. It defaults
 to loopback and needs PDS_HOST, PDS_CERT and PDS_KEY. Set PDS_RELAY to the
 space-separated CIDR ranges allowed to subscribe to events (default
 127.0.0.1/32). A subscriber that stops reading can hold the server for five
