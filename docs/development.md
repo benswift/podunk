@@ -52,6 +52,8 @@ command keeps the inputs and recomputes the results. A run without an
 upstream change leaves the files as they are. fixtures/dpop.json has its
 own command, `mise run fixtures:dpop`, and changes on every run because
 its signatures are random. The keys in the fixtures protect nothing.
+fixtures/storage-0.2.0.sql is the schema of that release, so that
+`mise run test:migration` can open a database from it.
 
 ## Loopback HTTP
 
@@ -210,8 +212,9 @@ loopback sockets, temporary databases and disposable keys.
 
 The same test runs against the official TypeScript PDS and Cinch. It
 compares each write response to the corresponding downstream event
-received through Indigo. See [the relay test](specs/README.md#indigo-relay)
-for how the local identity directory works.
+received through Indigo. It also restores an account that the relay
+follows. See [the relay test](specs/README.md#indigo-relay) for how the
+local identity directory works.
 
 ## Two local accounts and the official AppView
 
@@ -329,8 +332,9 @@ and handle. Start the new directory in place of the old one. The DID
 document then serves the new key. `mise run test:migration` checks that
 records keep their CIDs and that the old key no longer verifies new commits.
 
-Event numbering starts again at 1. A relay holding a higher cursor gets
-FutureCursor and must subscribe again without one. For did:plc, the
+The new directory numbers its events from the time of the import, so a relay
+can resume with the cursor it has. It gets an OutdatedCursor notice, then an
+identity event that makes it look up the new key. For did:plc, the
 holder of the PLC rotation key must also update the directory. The server
 holds no PLC rotation key.
 

@@ -1,11 +1,12 @@
--- Two commits through the pinned Indigo relay, directly and through Caddy.
+-- Commits through the pinned Indigo relay: directly, through Caddy and after
+-- the account comes back from a backup.
 import algebra/semigroup ((<>))
 import category/functor ((<$>))
 import data/bytes as bytes
 import data/list (concat)
 import data/string as string
 import effect/http as http
-import effect/process (child-wait, child-write-stdin)
+import effect/process (Child, child-kill, child-wait, child-write-stdin)
 import effect/test as test
 import effect/throw (Throw)
 import live/edge
@@ -20,26 +21,38 @@ import text/scan (string-strip)
 
 export cases
 
--- | Subscribe a relay to a server, write twice and compare what an
--- independent subscriber gets from the relay. The options are the port for
--- the relay to use and, for HTTPS, the certificate to trust.
-forwarded: String -> String -> List String -> Json -> String -> [IO, Throw String] Unit
-forwarded address state options document token = do
+-- | Run an action beside a relay that has subscribed to the server on a port.
+-- The relay keeps its state in a new folder.
+with-relay: List String -> String -> String -> Json -> (Child -> [IO, Throw String] Unit) -> [IO, Throw String] Unit
+with-relay options port state document action = do
   did <- text-at ["id"] document
   expect "the relay knows the account" (did == test-did)
   run "mkdir" [state]
-  let relay = Launch { program = ".work/test-relay", args = concat [take 1 options, [state], drop 1 options], folder = None, env = [("LOG_ENABLED", "false")] }
+  let relay = Launch { program = ".work/test-relay", args = append options [port, state], folder = None, env = [("LOG_ENABLED", "false")] }
   with-child relay (\child -> do
-    sent <- child-write-stdin child (string/to-bytes (json/print document <> "\n"))
-    _ <- need "the relay reads the DID document" (to-option sent)
+    tell child document
     ready <- read-line child
     expect "the relay subscribes" (ready == "subscribed")
-    first <- commit address token "first"
-    second <- commit address token "second"
-    printed <- read-rest child
-    expect "the relay forwards both commits" (string-strip printed == string/concat-all [first, "\n", second])
+    action child
     ended <- child-wait child
     expect "the relay succeeds" (to-option ended == Some 0))
+
+tell: Child -> Json -> [IO, Throw String] Unit
+tell child line = do
+  sent <- child-write-stdin child (string/to-bytes (json/print line <> "\n"))
+  _ <- need "the relay reads its input" (to-option sent)
+  ()
+
+lines: List String -> String
+lines texts = string/join texts "\n"
+
+-- | Write twice and compare what an independent subscriber gets from the relay.
+forwarded: String -> String -> Child -> [IO, Throw String] Unit
+forwarded address token child = do
+  first <- commit address token "first"
+  second <- commit address token "second"
+  printed <- read-rest child
+  expect "the relay forwards both commits" (string-strip printed == lines [first, second])
 
 commit: String -> String -> String -> [IO, Throw String] String
 commit address token text = do
@@ -74,14 +87,53 @@ official = with-folder (\root -> do
     document <- reference-document session
     token <- text-at ["token"] session
     port <- port-text address
-    forwarded address (root <> "/reference") [port] document token))
+    with-relay [] port (root <> "/reference") document (forwarded address token)))
 
 direct: [IO, Throw String] Unit
 direct = with-account (\account -> serve account (\address -> do
   document <- did-document address
   token <- token-of account
   port <- port-text address
-  forwarded address (account <> "/relay") [port] document token))
+  with-relay [] port (account <> "/relay") document (forwarded address token)))
+
+-- | The account comes back on another server, from a backup without the last
+-- commit and with a new signing key. The relay clears the identity it holds,
+-- takes the restored revision and forwards the next commit.
+restored: [IO, Throw String] Unit
+restored = with-account (\old -> with-folder (\root -> do
+  let new = root <> "/new"
+  let backup = root <> "/backup.car"
+  new-account new
+  program <- server-path
+  launch <- launch-local old ["local", test-did]
+  with-running launch (\running -> do
+    document <- did-document running.address
+    port <- port-text running.address
+    with-relay ["-returns"] port (root <> "/relay") document (\child -> do
+      token <- token-of old
+      first <- commit running.address token "first"
+      key <- signing-key running.address
+      latest <- export-to backup running.address
+      cid <- text-at ["cid"] latest
+      lost <- commit running.address token "lost"
+      seen <- read-line child
+      expect "the relay forwards both commits" (seen == lines [first, lost])
+      ignore (child-kill running.server 9)
+      ends-with 0 new program ["import", test-did, key, cid, backup]
+      serve new (after-restore new child)))))
+
+after-restore: String -> Child -> String -> [IO, Throw String] Unit
+after-restore account child address = do
+  document <- did-document address
+  port <- port-text address
+  latest <- query address "sync.getLatestCommit" owner 200
+  rev <- text-at ["rev"] latest
+  tell child (object [("port", JStr port), ("document", document)])
+  token <- token-of account
+  next <- commit address token "next"
+  printed <- read-rest child
+  expect ("the relay follows the restored account: " <> printed)
+    (string-strip printed == lines ["identity", "account true", "sync " <> rev, next])
 
 secure: [IO, Throw String] Unit
 secure = with-account (\account -> serve account (\address -> with-folder (\root ->
@@ -95,7 +147,7 @@ secure = with-account (\account -> serve account (\address -> with-folder (\root
       ()) private-paths
     token <- token-of account
     port <- need "a port" (nat-to-string <$> checked-u64-to-nat edge.port)
-    forwarded address (root <> "/secure") [port, edge.certificate] document token
+    with-relay ["-ca", edge.certificate] port (root <> "/secure") document (forwarded address token)
     hidden address token edge))))
 
 -- | Endpoints that the edge does not expose.
@@ -146,4 +198,5 @@ cases = do
   a <- scenario "a relay for the official PDS" official
   b <- scenario "a relay for Podunk" direct
   c <- scenario "a relay over HTTPS, and what the edge exposes" secure
-  [a, b, c]
+  d <- scenario "a relay that follows a restored account" restored
+  [a, b, c, d]

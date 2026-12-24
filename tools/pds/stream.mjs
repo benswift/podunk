@@ -8,7 +8,10 @@ import { readCarWithRoot } from '@atproto/car'
 import { getSigningDidKey } from '@atproto/common-web'
 import { MemoryBlockstore, Repo, verifyDiffCar, verifyRepoCar } from '@atproto/repo'
 
-const [base, dir, phase] = process.argv.slice(2)
+// The first number is that of the earliest event the server still holds.
+const [base, dir, phase, earliest, seen] = process.argv.slice(2)
+const first = Number(earliest)
+assert.ok(Number.isSafeInteger(first))
 const service = new URL(base)
 assert.equal(service.hostname, '127.0.0.1')
 const did = 'did:web:repository.test'
@@ -51,6 +54,28 @@ async function connect(cursor) {
   }
 }
 
+async function outdated(live) {
+  const { header, body } = await live.read()
+  assert.deepEqual(header, { op: 1, t: '#info' })
+  assert.equal(body.name, 'OutdatedCursor')
+}
+
+// An account that is new to this server announces itself with three events.
+async function opening(live) {
+  const identity = await live.read()
+  assert.deepEqual(identity.header, { op: 1, t: '#identity' })
+  assert.deepEqual(identity.body, { did, seq: first, time: identity.body.time })
+  assert.ok(Number.isFinite(Date.parse(identity.body.time)))
+  const account = await live.read()
+  assert.deepEqual(account.header, { op: 1, t: '#account' })
+  assert.deepEqual(account.body, { did, active: true, seq: first + 1, time: account.body.time })
+  const sync = await live.read()
+  assert.deepEqual(sync.header, { op: 1, t: '#sync' })
+  assert.equal(sync.body.seq, first + 2)
+  assert.equal((await readCarWithRoot(sync.body.blocks)).blocks.size, 1)
+  return sync.body
+}
+
 async function write(text) {
   const response = await fetch(base + '/xrpc/com.atproto.repo.putRecord', {
     method: 'POST', signal: controller.signal,
@@ -85,24 +110,25 @@ if (phase === 'deactivate' || phase === 'activate') {
     await transition(false, 401, 'invalid')
     await transition(false, 400, token, '{"deleteAfter":"bad"}')
     await transition(false, 200, token, '{"deleteAfter":"2030-01-01T00:00:00Z"}')
-    await account(3, false)
+    // The opening events and one write come before the change.
+    await account(first + 4, false)
     await transition(false)
     assert.deepEqual(await status(), inactive)
   } else {
     assert.deepEqual(await status(), inactive)
-    await account(3, false)
+    await account(first, false)
     await transition(true, 401, 'invalid')
     await transition(true)
-    await account(4, true)
+    await account(first + 1, true)
     const sync = await live.read()
     assert.equal(sync.header.t, '#sync')
-    assert.equal(sync.body.seq, 5)
+    assert.equal(sync.body.seq, first + 2)
     await transition(true)
     assert.equal((await status()).active, true)
     await write('after activation')
     const next = await live.read()
     assert.equal(next.header.t, '#commit')
-    assert.equal(next.body.seq, 6)
+    assert.equal(next.body.seq, first + 3)
   }
   await live.close()
   clearTimeout(timeout)
@@ -110,16 +136,11 @@ if (phase === 'deactivate' || phase === 'activate') {
 }
 
 if (phase === 'expired') {
-  const first = Number(process.argv[5])
   // A cursor of 0 asks for the oldest event. Any other cursor from before
   // the window has missed something.
   for (const cursor of [0, first - 1, first - 2]) {
     const replay = await connect(cursor)
-    if (cursor === first - 2) {
-      const info = await replay.read()
-      assert.deepEqual(info.header, { op: 1, t: '#info' })
-      assert.equal(info.body.name, 'OutdatedCursor')
-    }
+    if (cursor === first - 2) await outdated(replay)
     for (let offset = 0; offset < 64; offset++) {
       const { header, body } = await replay.read()
       assert.equal(header.t, offset === 0 ? '#sync' : '#commit')
@@ -127,6 +148,41 @@ if (phase === 'expired') {
     }
     await replay.close()
   }
+  clearTimeout(timeout)
+  process.exit(0)
+}
+
+// A subscriber that followed the account elsewhere comes back with its cursor.
+if (phase === 'imported') {
+  const cursor = Number(seen)
+  assert.ok(cursor < first)
+  const live = await connect(cursor)
+  await outdated(live)
+  const latest = await fetch(base + '/xrpc/com.atproto.sync.getLatestCommit?did=' + did)
+  assert.equal((await opening(live)).rev, (await latest.json()).rev)
+  await write('after the import')
+  const { header, body } = await live.read()
+  assert.equal(header.t, '#commit')
+  assert.equal(body.seq, first + 3)
+  await live.close()
+  clearTimeout(timeout)
+  process.exit(0)
+}
+
+// Podunk 0.2.0 numbered events from 1 and sent no identity event.
+if (phase === 'older') {
+  assert.equal(first, 1)
+  const live = await connect(0)
+  for (const [index, kind] of ['#sync', '#commit', '#commit'].entries()) {
+    const { header, body } = await live.read()
+    assert.equal(header.t, kind)
+    assert.equal(body.seq, 1 + index)
+  }
+  await write('after the upgrade')
+  const { header, body } = await live.read()
+  assert.equal(header.t, '#commit')
+  assert.equal(body.seq, 4)
+  await live.close()
   clearTimeout(timeout)
   process.exit(0)
 }
@@ -166,7 +222,7 @@ if (phase === 'limits') {
   const made = await batch([...largest, ...writes.slice(largest.length, 200)], 200)
   const { header, body } = await live.read()
   assert.equal(header.t, '#commit')
-  assert.equal(body.seq, 2)
+  assert.equal(body.seq, first + 3)
   assert.equal(body.tooBig, false)
   assert.equal(body.ops.length, 200)
   assert.ok(body.blocks.length <= 2000000)
@@ -180,7 +236,9 @@ if (phase === 'limits') {
 for (const query of ['cursor=-1', 'cursor=1&cursor=2', 'cursor=bad', 'cursor=9007199254740992']) {
   await rejectUpgrade(endpoint + '?' + query, 400)
 }
-const live = await connect(phase === 'first' ? undefined : 1)
+// Numbers start at the present time in microseconds.
+assert.ok(Math.abs(Date.now() * 1000 - first) < 60e6)
+const live = await connect(phase === 'first' ? undefined : first + 2)
 if (phase === 'resume') {
   const replay = await live.read()
   assert.deepEqual(replay.raw, readFileSync(checkpoint))
@@ -193,7 +251,7 @@ assert.equal((await pong)[0].toString(), 'check')
 const made = await write(phase)
 const { raw, header, body } = await live.read()
 assert.deepEqual(header, { op: 1, t: '#commit' })
-assert.equal(body.seq, phase === 'first' ? 2 : 3)
+assert.equal(body.seq, first + (phase === 'first' ? 3 : 4))
 assert.equal(body.repo, did)
 assert.equal(body.commit.toString(), made.commit.cid)
 assert.equal(body.prevData.toString(), repo.commit.data.toString())
@@ -204,14 +262,11 @@ if (phase === 'first') writeFileSync(checkpoint, raw)
 await live.close()
 if (phase === 'resume') {
   const genesis = await connect(0)
-  const sync = await genesis.read()
-  assert.deepEqual(sync.header, { op: 1, t: '#sync' })
-  assert.equal(sync.body.seq, 1)
-  assert.equal((await readCarWithRoot(sync.body.blocks)).blocks.size, 1)
-  assert.equal((await genesis.read()).body.seq, 2)
-  assert.equal((await genesis.read()).body.seq, 3)
+  await opening(genesis)
+  assert.equal((await genesis.read()).body.seq, first + 3)
+  assert.equal((await genesis.read()).body.seq, first + 4)
   await genesis.close()
-  const future = await connect(999)
+  const future = await connect(first + 5)
   const error = await future.read()
   assert.deepEqual(error.header, { op: -1 })
   assert.equal(error.body.error, 'FutureCursor')

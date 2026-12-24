@@ -72,6 +72,30 @@ copy directly can revive previously revoked credentials. The signed
 head authenticates repository contents only. Protect the rest of the
 backup, including account status, event history and configuration.
 
+### Restore an account that a relay follows
+
+`recover.sh` returns the account to the revision and event numbers in the
+backup. A relay ignores a revision that it has already passed, and stops
+following a server whose event numbers go back. Use `recover.sh` for an
+account that no relay follows. Otherwise import the repository into a new
+account directory. The import signs a new commit with a new key and sends
+events with higher numbers than before.
+
+The import needs the complete CAR from `com.atproto.sync.getRepo`, the `cid`
+from `com.atproto.sync.getLatestCommit`, the linked images named by their
+CIDs, and the account's signing key as a `did:key`. The key is `did:key:`
+followed by the `publicKeyMultibase` value in the DID document. Save all four
+while the server runs. Then, from the extracted package:
+
+```sh
+bin/init-local.sh "$restored" repository.test
+cp "$images"/* "$restored/blobs/"
+(cd "$restored" && "$server" import "$did" "$source_key" "$cid" "$archive")
+```
+
+`$server` and `$archive` are absolute paths. For a did:plc account, put the new
+key in the PLC directory before you start the server.
+
 To verify an exported CAR against its detached signature downloaded from
 `/local/archive.mldsa65`, use `bin/pq verify PINNED_PUBLIC_KEY CAR SIGNATURE`.
 Download both files at the same revision. This checks integrity, not freshness.
@@ -86,7 +110,7 @@ has no public DID registration or recovery service.
 The database keeps up to 64 snapshots including deleted records (up to 256 MiB).
 The server handles one request at a time and verifies the whole repository
 for each. On the development host a read took about 0.1 s per 1,000 small
-records and a write about 0.3 s. Event numbering restarts after an import.
+records and a write about 0.3 s.
 
 ## Optional local AppView
 

@@ -18,7 +18,7 @@ import undo
 
 export Stamp (..), Frame (..), Slice (..), commit-slice, slice-of
 export CheckedEvent, commit-event, open-event, event-bytes
-export commit-frame, stored-frame, sync-frame, account-frame
+export commit-frame, stored-frame, sync-frame, account-frame, identity-frame
 export Notice (..), notice-frame
 
 -- | Where an event sits in the stream.
@@ -135,6 +135,10 @@ sync-frame stamp source = do
 
 account-frame: Stamp -> Did -> Status -> Frame
 account-frame stamp did status = event "#account" stamp (("did", Text (render-did did)) : status-fields status)
+
+-- | Tells consumers to look the identity up again, so it repeats no handle.
+identity-frame: Stamp -> Did -> Frame
+identity-frame stamp did = event "#identity" stamp [("did", Text (render-did did))]
 
 notice-frame: Notice -> Bytes
 notice-frame notice = case notice of

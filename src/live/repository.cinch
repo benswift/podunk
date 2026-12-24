@@ -44,9 +44,6 @@ describe = "/xrpc/com.atproto.server.describeServer"
 collection: String
 collection = "app.example.record"
 
-owner: List (String, String)
-owner = [("did", test-did)]
-
 -- | The parameters that name a record in the test collection.
 record-at: String -> String -> List (String, String)
 record-at did key = [("repo", did), ("collection", collection), ("rkey", key)]
@@ -300,17 +297,16 @@ unverified check = do
   expect "a damaged backup fails verification" (code == 1)
 
 -- | The history holds each captured archive, and its last row is the head.
--- Genesis and the three writes in `workflow` come before the captures.
+-- Three opening events and the three writes in `workflow` come before the
+-- captures.
 recorded: Database -> List Capture -> [IO, Throw String] Unit
 recorded db captures = do
-  seqs <- sql db "SELECT seq FROM history_v1 ORDER BY seq"
-  expect ("the history is complete: " <> seqs) (seqs == numbered (length-nat captures + 3))
+  let rows = nat-to-string (length-nat captures + 5)
+  numbers <- sql db "SELECT count(*), max(seq) - min(seq) + 1 FROM history_v1"
+  expect ("the history is complete: " <> numbers) (numbers == string/concat-all [rows, "|", rows])
   each (kept db) captures
   current <- sql db "SELECT (SELECT archive FROM history_v1 ORDER BY seq DESC LIMIT 1) = (SELECT archive FROM head_v1)"
   expect "the last row is the head" (current == "1")
-
-numbered: Nat -> String
-numbered count = string/join (map nat-to-string (iterate count (_ + 1) 1)) "\n"
 
 kept: Database -> Capture -> [IO, Throw String] Unit
 kept db item = do
@@ -576,8 +572,7 @@ pruned address account token = with-database account (\db -> do
   expect "the last 64 times remain" (stamps == "1")
   events <- sql db (string/concat-all ["SELECT ", range, " FROM commit_event_v1"])
   expect "each write stores its event" (events == "1")
-  oldest <- sql db "SELECT min(seq) FROM history_v1"
-  node ["tools/pds/stream.mjs", address, account, "expired", oldest])
+  stream address account "expired" [])
 
 writes: [IO, Throw String] Unit
 writes = with-account (\account -> do
@@ -627,7 +622,7 @@ subscriptions server init = with-folder (\root -> do
   program <- absolute server
   let phase account name = with-server
         (Launch { program, args = ["local", test-did], folder = Some account, env = [] })
-        (\address -> node ["tools/pds/stream.mjs", address, account, name])
+        (\address -> stream address account name [])
   let limited = root <> "/limits"
   run "sh" [init, limited, "repository.test"]
   phase limited "limits"

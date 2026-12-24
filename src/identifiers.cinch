@@ -15,7 +15,7 @@ import text/json/types (FromJSON, ToJSON, string-value)
 import text/scan (string-downcase-ascii)
 
 export RecordKey, parse-key, render-key, key-char
-export Tid, ClockId, parse-tid, render-tid, tid-key, tid-at, tid-after, tid-beside
+export Tid, ClockId, parse-tid, render-tid, tid-key, tid-at, tid-after, tid-beside, tid-micros
 export Did, parse-did, render-did
 export ServiceDid, parse-service, render-service
 export Handle, parse-handle, render-handle

@@ -115,6 +115,12 @@ directory maps the advertised service to a local HTTP proxy. The proxy
 signals when the upstream WebSocket upgrade succeeds so the first write
 cannot race subscription setup.
 
+In one scenario Podunk is killed after the relay has forwarded two commits.
+The account comes back on another server, from an export that lacks the
+second commit and with a new signing key. The relay reconnects with its old
+cursor. It caches identities, so it can check the new commits only after
+the identity event.
+
 The relay performs strict commit validation and checks the account host.
 An admin subscription starts the test. Public DNS, certificate validation,
 PLC registration and requestCrawl discovery are outside its scope.

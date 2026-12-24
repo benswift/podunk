@@ -2,7 +2,9 @@
 #include <stdint.h>
 #include <string.h>
 
-int64_t pds_store(uintptr_t, int64_t, uintptr_t, int64_t, uintptr_t, int64_t);
+int64_t pds_create(uintptr_t, int64_t, int64_t);
+int64_t pds_replace(uintptr_t, int64_t, uintptr_t, int64_t, uintptr_t, int64_t);
+int64_t pds_event_kind(int64_t);
 int64_t pds_bound(int64_t);
 int64_t pds_commit_event(int64_t, uintptr_t, int64_t);
 int64_t pds_read(uintptr_t, int64_t);
@@ -14,10 +16,17 @@ int64_t pds_ticket(int64_t, uintptr_t, int64_t, uintptr_t, int64_t, int64_t, int
 int main(void) {
     uintptr_t initial = (uintptr_t)"one", next = (uintptr_t)"two", event = (uintptr_t)"event";
     char buf[3];
-    assert(pds_store(0, 0, initial, 3, 0, 0) == 1);
-    assert(pds_store(0, 0, next, 3, 0, 0) == 0);
-    assert(pds_store(initial, 3, next, 3, event, 5) == 1);
-    assert(pds_store(initial, 3, initial, 3, event, 5) == 0);
+    // A new history has an identity event, an account event and the head.
+    int64_t first = 1766000000000000;
+    assert(pds_replace(initial, 3, next, 3, event, 5) == 0);
+    assert(pds_create(initial, 3, first) == 1);
+    assert(pds_create(next, 3, first + 10) == 0);
+    assert(pds_bound(0) == first && pds_bound(1) == first + 2);
+    assert(pds_event_kind(first) == 3 && pds_event_kind(first + 1) == 2);
+    assert(pds_event_kind(first + 2) == 0);
+    assert(pds_replace(initial, 3, next, 3, event, 5) == 1);
+    assert(pds_replace(initial, 3, initial, 3, event, 5) == 0);
+    assert(pds_bound(1) == first + 3);
     assert(pds_read(0, 0) == 3);
     assert(pds_read((uintptr_t)buf, 2) < 0);
     assert(pds_read((uintptr_t)buf, 3) == 3);

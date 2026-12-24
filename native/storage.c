@@ -29,6 +29,8 @@ static sqlite3 *open_store(void) {
                          "CREATE TABLE IF NOT EXISTS commit_event_v1("
                          "seq INTEGER PRIMARY KEY REFERENCES history_v1(seq) ON DELETE CASCADE,"
                          "body BLOB NOT NULL);"
+                         "CREATE TABLE IF NOT EXISTS identity_event_v1("
+                         "seq INTEGER PRIMARY KEY REFERENCES history_v1(seq) ON DELETE CASCADE);"
                          "CREATE TABLE IF NOT EXISTS session_v1("
                          "access BLOB PRIMARY KEY,refresh BLOB UNIQUE NOT NULL,"
                          "access_exp INTEGER NOT NULL,refresh_exp INTEGER NOT NULL) WITHOUT ROWID;"
@@ -62,22 +64,57 @@ static sqlite3 *open_store(void) {
     return NULL;
 }
 
+// Store the first head, unless there is one. The history begins with an
+// identity event and an account event. The history_create trigger adds the
+// head after them. SQLite counts on from the number the caller chose.
+int64_t pds_create(uintptr_t data, int64_t length, int64_t first) {
+    if (length <= 0 || length > 4194304 || first <= 0) return -1;
+    sqlite3 *db = open_store();
+    if (!db) return -1;
+    sqlite3_stmt *stmt = NULL;
+    int64_t status = -1;
+    if (sqlite3_exec(db, "BEGIN IMMEDIATE", NULL, NULL, NULL) != SQLITE_OK ||
+        sqlite3_prepare_v2(db, "INSERT INTO history_v1(seq,archive)"
+                               " SELECT ?1+step,?2 FROM (SELECT 0 AS step UNION ALL SELECT 1)"
+                               " WHERE NOT EXISTS(SELECT 1 FROM head_v1)",
+                           -1, &stmt, NULL) != SQLITE_OK ||
+        sqlite3_bind_int64(stmt, 1, first) != SQLITE_OK ||
+        sqlite3_bind_blob(stmt, 2, (void *)data, length, SQLITE_STATIC) != SQLITE_OK ||
+        sqlite3_step(stmt) != SQLITE_DONE)
+        goto done;
+    int added = sqlite3_changes(db);
+    int rc = sqlite3_finalize(stmt);
+    stmt = NULL;
+    if (rc != SQLITE_OK) goto done;
+    if (!added)
+        status = 0;
+    else if (sqlite3_exec(db, "INSERT INTO identity_event_v1 SELECT MIN(seq) FROM history_v1;"
+                              "INSERT INTO account_event_v1 SELECT MAX(seq),1 FROM history_v1;"
+                              "INSERT INTO head_v1 SELECT 1,archive FROM history_v1 LIMIT 1;"
+                              "COMMIT", NULL, NULL, NULL) == SQLITE_OK)
+        status = 1;
+done:
+    sqlite3_finalize(stmt);
+    if (!sqlite3_get_autocommit(db)) sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
+    sqlite3_close(db);
+    return status;
+}
+
 // The conditional statement and the event it publishes share a transaction.
 // The caller supplies the exact bytes it verified, preventing lost updates.
-int64_t pds_store(uintptr_t previous, int64_t size, uintptr_t data, int64_t length,
-                  uintptr_t event, int64_t event_size) {
-    if (length <= 0 || length > 4194304 || size < 0 || size > 4194304 ||
+int64_t pds_replace(uintptr_t previous, int64_t size, uintptr_t data, int64_t length,
+                    uintptr_t event, int64_t event_size) {
+    if (length <= 0 || length > 4194304 || size <= 0 || size > 4194304 ||
         event_size < 0 || event_size > 4194304) return -1;
     sqlite3 *db = open_store();
     if (!db) return -1;
     sqlite3_stmt *stmt = NULL;
-    const char *sql = size ? "UPDATE head_v1 SET archive=?1 WHERE id=1 AND archive=?2 AND (SELECT active FROM account_v1)=1"
-                           : "INSERT OR IGNORE INTO head_v1 VALUES(1,?1)";
     int64_t status = -1;
     if (sqlite3_exec(db, "BEGIN IMMEDIATE", NULL, NULL, NULL) != SQLITE_OK ||
-        sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK ||
+        sqlite3_prepare_v2(db, "UPDATE head_v1 SET archive=?1 WHERE id=1 AND archive=?2"
+                               " AND (SELECT active FROM account_v1)=1", -1, &stmt, NULL) != SQLITE_OK ||
         sqlite3_bind_blob(stmt, 1, (void *)data, length, SQLITE_STATIC) != SQLITE_OK ||
-        (size && sqlite3_bind_blob(stmt, 2, (void *)previous, size, SQLITE_STATIC) != SQLITE_OK) ||
+        sqlite3_bind_blob(stmt, 2, (void *)previous, size, SQLITE_STATIC) != SQLITE_OK ||
         sqlite3_step(stmt) != SQLITE_DONE)
         goto done;
     int changed = sqlite3_changes(db);
@@ -243,15 +280,17 @@ int64_t pds_active(int64_t op) {
     return result;
 }
 
+// Zero stands for a commit, which has no row of its own here.
 int64_t pds_event_kind(int64_t seq) {
     sqlite3 *db = open_store();
     if (!db) return -1;
     sqlite3_stmt *stmt = NULL;
     int64_t result = -1;
-    if (sqlite3_prepare_v2(db, "SELECT active FROM account_event_v1 WHERE seq=?1",
+    if (sqlite3_prepare_v2(db, "SELECT active+1 FROM account_event_v1 WHERE seq=?1"
+                              " UNION ALL SELECT 3 FROM identity_event_v1 WHERE seq=?1",
                           -1, &stmt, NULL) == SQLITE_OK && sqlite3_bind_int64(stmt, 1, seq) == SQLITE_OK) {
         int rc = sqlite3_step(stmt);
-        if (rc == SQLITE_ROW) result = sqlite3_column_int(stmt, 0) + 1;
+        if (rc == SQLITE_ROW) result = sqlite3_column_int(stmt, 0);
         if (rc == SQLITE_DONE) result = 0;
     }
     sqlite3_finalize(stmt);

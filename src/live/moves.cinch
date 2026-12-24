@@ -1,4 +1,5 @@
--- Moving an account: from the official PDS, and to a new signing key.
+-- Moving an account: from the official PDS, to a new signing key and from an
+-- older version of Podunk.
 import algebra/semigroup ((<>))
 import data/string as string
 import effect/test as test
@@ -63,29 +64,12 @@ migration = with-folder (\root -> do
     importing 0 good
     importing 6 good
     rows <- sql db "SELECT (SELECT count(*) FROM history_v1), (SELECT count(*) FROM history_time_v1)"
-    expect "one snapshot with its time" (rows == "1|1"))
+    expect "three events with their times" (rows == "3|3"))
   launch <- launch-local account ["local", did]
   with-server launch (\address -> client address root "destination")
   importing 6 good
   with-server launch (\address -> client address root "restart")
   importing 6 good)
-
-owner: List (String, String)
-owner = [("did", test-did)]
-
-signing-key: String -> [IO, Throw String] String
-signing-key address = do
-  document <- did-document address
-  methods <- at ["verificationMethod"] document
-  method <- need "a verification method" (first-item methods)
-  key <- text-at ["publicKeyMultibase"] method
-  "did:key:" <> key
-
-export-to: String -> String -> [IO, Throw String] Json
-export-to file address = do
-  archive <- query-as car-type address "sync.getRepo" owner 200
-  store file archive
-  query address "sync.getLatestCommit" owner 200
 
 record-one: List (String, String)
 record-one = [("repo", test-did), ("collection", "app.example.record"), ("rkey", "one")]
@@ -111,6 +95,7 @@ rotation = with-folder (\root -> do
     (made, key, head))
   let (made, before, head) = exported
   cid <- text-at ["cid"] head
+  seen <- with-database old (\db -> sql db "SELECT max(seq) FROM history_v1")
   ends-with 0 new program ["import", test-did, before, cid, first]
   rotated <- serve new (\address -> do
     key <- signing-key address
@@ -127,6 +112,7 @@ rotation = with-folder (\root -> do
     expect "the revision increases" (later > rev)
     -- The retired operator token must not work on the new account.
     _ <- post address "deleteRecord" retired (note "one" "kept") 401
+    stream address new "imported" [seen]
     _ <- post address "putRecord" current (with-fields [("record", with-fields [("n", JNum 1)] (text-record "kept"))] (note "one" "kept")) 200
     latest <- export-to second address
     (key, latest))
@@ -135,8 +121,31 @@ rotation = with-folder (\root -> do
   ends-with 4 fresh program ["import", test-did, before, last, second]
   ends-with 0 fresh program ["import", test-did, after, last, second])
 
+-- | Rebuild the history of an account with the tables and triggers of 0.2.0.
+-- The account then keeps its numbers.
+upgrade: [IO, Throw String] Unit
+upgrade = with-account (\account -> do
+  token <- token-of account
+  serve account (\address -> do
+    _ <- post address "putRecord" token (note "one" "first") 200
+    _ <- post address "putRecord" token (note "one" "second") 200
+    ())
+  run "mv" [account <> "/repo.sqlite", account <> "/new.sqlite"]
+  tables <- load-text "fixtures/storage-0.2.0.sql"
+  with-database account (\db -> do
+    _ <- sql db tables
+    _ <- sql db (string/concat-all [
+      "ATTACH '", account, "/new.sqlite' AS new;",
+      "INSERT INTO head_v1 SELECT 1, archive FROM new.history_v1 ORDER BY seq LIMIT 1;",
+      "UPDATE head_v1 SET archive = (SELECT archive FROM new.history_v1 ORDER BY seq LIMIT 1 OFFSET 3);",
+      "UPDATE head_v1 SET archive = (SELECT archive FROM new.head_v1);",
+      "INSERT INTO commit_event_v1 SELECT row_number() OVER (ORDER BY seq) + 1, body FROM new.commit_event_v1"])
+    ())
+  serve account (\address -> stream address account "older" []))
+
 cases: [IO] List test/Case
 cases = do
   moved <- scenario "import from the official PDS" migration
   rotated <- scenario "a new signing key for a did:web account" rotation
-  [moved, rotated]
+  upgraded <- scenario "a database from 0.2.0" upgrade
+  [moved, rotated, upgraded]

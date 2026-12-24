@@ -22,9 +22,17 @@ key or bearer token.
 
 SQLite triggers append the packed snapshot to `history_v1(seq, archive)`
 on initial creation and each change of head. The sequence uses an
-autoincrementing integer. Trimming to the latest 64 revisions runs within
+autoincrementing integer. Trimming to the latest 64 events runs within
 the same statement as the update. A failed history insert rolls back the
 head. Existing accounts start their history at the next changed snapshot.
+
+A new account starts with three rows that hold the same snapshot: an
+identity event, an account event and the head. `identity_event_v1(seq)` and
+`account_event_v1(seq, active)` mark the first two. The first row's number is
+the microsecond of the first revision. An import makes a new database and a
+later revision, so an account that comes back from a backup continues past
+every number it has used. A relay stops following a server whose numbers go
+back. A database from 0.2.0 or earlier keeps its numbers, which start at 1.
 
 This retains up to 256 MiB of historical payloads, including deleted
 records. Treat the database and backups as private. A history entry is

@@ -34,9 +34,6 @@ slow-request address = do
   waited <- since start
   expect "a slow request ends after five seconds" (waited > 4000 && waited < 7000)
 
-stream: String -> String -> String -> [IO, Throw String] Unit
-stream address account phase = node ["tools/pds/stream.mjs", address, account, phase]
-
 -- | A client signs out after a 401, so a storage failure must not give one.
 unreadable-sessions: String -> String -> String -> [IO, Throw String] Unit
 unreadable-sessions address account access = do
@@ -72,10 +69,10 @@ deactivated account login admin address = do
     _ <- sql db "CREATE TRIGGER fail_event BEFORE INSERT ON account_event_v1 BEGIN SELECT RAISE(ABORT,'rollback'); END"
     _ <- procedure address "deactivateAccount" admin empty 500
     kept <- sql db counts
-    expect ("a failed deactivation changes nothing: " <> kept) (kept == "1|1|2")
+    expect ("a failed deactivation changes nothing: " <> kept) (kept == "1|1|4")
     _ <- sql db "DROP TRIGGER fail_event"
     ())
-  stream address account "deactivate"
+  stream address account "deactivate" []
   hidden <- query address "sync.getRepo" [("did", test-did)] 400
   named "RepoDeactivated" hidden
   refused <- post address "deleteRecord" admin empty 400
@@ -85,7 +82,7 @@ deactivated account login admin address = do
 reactivated: String -> Json -> (String, String) -> String -> [IO, Throw String] Unit
 reactivated account login (access, refresh) address = do
   _ <- procedure address "createSession" "" login 400
-  stream address account "activate"
+  stream address account "activate" []
   _ <- procedure address "refreshSession" refresh empty 401
   _ <- post address "deleteRecord" access empty 401
   _ <- procedure address "createSession" "" login 200

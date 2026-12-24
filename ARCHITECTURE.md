@@ -183,16 +183,22 @@ record block once. It holds at most 200 changes and a CAR of 2,000,000 bytes,
 and a write past either limit is an invalid request. Replay repeats the check
 from the write before it sends a stored event. A row without a stored event comes from an older version of the
 server, and replay builds the event from two snapshots. It sends a sync event
-for the earliest revision it has and for a reactivated account.
+for the earliest revision it has and for a new or reactivated account.
 
-SQLite numbers each head, stamps it with a UTC time and keeps the last 64. A
-subscriber without a cursor receives later revisions. With a cursor it
+A new account announces itself with an identity event, an account event and
+a sync event. The identity event makes a relay read the DID document again.
+The number of the first event is the microsecond of the account's first
+revision, and each later event adds one. An import starts a new history from
+a later revision, so its numbers are higher than any that a relay has seen.
+
+SQLite stamps each event with a UTC time and keeps the last 64. A
+subscriber without a cursor receives later events. With a cursor it
 resumes at the next number. A cursor from the future gets a FutureCursor
 error and a close. A cursor older than the history gets an OutdatedCursor
-notice, then a sync event with the earliest commit that remains. A cursor
-of 0 gets the same events without the notice. The server
+notice, then every event that remains. A cursor of 0 gets the same events
+without the notice. The server
 checks both signatures of a stored archive before it sends anything from it.
-A failed check of an archive or a stored event ends the subscription. It sends no identity events.
+A failed check of an archive or a stored event ends the subscription.
 
 The server has one subscriber at a time, and a second one gets HTTP 503. It
 answers one waiting request between events, so a slow request can delay

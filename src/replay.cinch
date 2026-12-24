@@ -23,6 +23,7 @@ foreign import ccall "pds_commit_event" commit-event-raw: I64 -> I64 -> I64 -> [
 data EventKind
   | CommitEvent
   | AccountEvent Status
+  | IdentityEvent
 
 data Revision = { stamp: Stamp, repo: VerifiedRepo }
 
@@ -58,6 +59,7 @@ event-kind position = do
     0 -> Some CommitEvent
     1 -> Some (AccountEvent Deactivated)
     2 -> Some (AccountEvent Active)
+    3 -> Some IdentityEvent
     _ -> None
 
 -- | What a table holds under an event number.
@@ -112,6 +114,9 @@ frame-after identity first last = do
     AccountEvent status -> do
       after <-? load-revision identity (last + 1)
       Some (account-frame after.stamp identity.did status)
+    IdentityEvent -> do
+      after <-? load-revision identity (last + 1)
+      Some (identity-frame after.stamp identity.did)
     CommitEvent -> if last < first then sync-at identity (last + 1) else do
       row <-? read-row commit-event-raw (last + 1)
       case row of

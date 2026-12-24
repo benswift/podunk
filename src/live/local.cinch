@@ -1,15 +1,22 @@
 -- Disposable accounts, and Podunk's server running on one.
+import algebra/semigroup ((<>))
 import data/list (concat)
 import data/string as string
 import effect/throw (Throw)
+import live/database
 import live/harness
+import live/web
 import raw-json (object)
 
-export test-did, new-account, with-account, serve, launch-local, node, token-of, login-body, target,
-  note, text-record
+export test-did, owner, new-account, with-account, serve, launch-local, node, stream, token-of,
+  login-body, target, note, text-record, signing-key, export-to
 
 test-did: String
 test-did = "did:web:repository.test"
+
+-- | The parameter that names the account in a query.
+owner: List (String, String)
+owner = [("did", test-did)]
 
 new-account: String -> [IO, Throw String] Unit
 new-account folder = run "sh" ["tools/init-local.sh", folder, "repository.test"]
@@ -36,6 +43,13 @@ serve account action = do
 node: List String -> [IO, Throw String] Unit
 node args = run "node" args
 
+-- | Run a phase of the subscription test. It starts from the number of the
+-- earliest event that the account still holds.
+stream: String -> String -> String -> List String -> [IO, Throw String] Unit
+stream address account phase rest = do
+  earliest <- with-database account (\db -> sql db "SELECT min(seq) FROM history_v1")
+  node (append ["tools/pds/stream.mjs", address, account, phase, earliest] rest)
+
 token-of: String -> [IO, Throw String] String
 token-of account = load-text (string/concat account "/access.token")
 
@@ -55,3 +69,19 @@ text-record text = object [("$type", JStr "app.example.record"), ("text", JStr t
 -- | The body that writes a record.
 note: String -> String -> Json
 note key text = object (concat [target key, [("record", text-record text)]])
+
+-- | The did:key in the DID document that a server publishes.
+signing-key: String -> [IO, Throw String] String
+signing-key address = do
+  document <- did-document address
+  methods <- at ["verificationMethod"] document
+  method <- need "a verification method" (first-item methods)
+  key <- text-at ["publicKeyMultibase"] method
+  "did:key:" <> key
+
+-- | Save the repository in a file. Gives its latest commit.
+export-to: String -> String -> [IO, Throw String] Json
+export-to file address = do
+  archive <- query-as car-type address "sync.getRepo" owner 200
+  store file archive
+  query address "sync.getLatestCommit" owner 200

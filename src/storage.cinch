@@ -8,6 +8,8 @@ import data/bytes as bytes
 import data/bytes/build as build
 import data/nat as nat
 import data/option as option
+import data/result as result
+import identifiers (tid-micros)
 
 export Stored, unchecked, unattested, load-stored
 export Snapshot (..), load-snapshot, open-snapshot
@@ -35,37 +37,40 @@ data SaveError
   | Stale
   | SaveFailed
 
-foreign import ccall "pds_store" store-raw: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
+foreign import ccall "pds_create" create-raw: I64 -> I64 -> I64 -> [IO] I64
+foreign import ccall "pds_replace" replace-raw: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
 foreign import ccall "pds_read" read-raw: I64 -> I64 -> [IO] I64
 foreign import ccall "pds_clear_grants" clear-grants-raw: I64 -> I64 -> [IO] I64
 
--- | Attest an archive and store it in place of the given bytes, or as the
--- first head if there are none. The event goes with it.
-save: Option Stored -> (archive: Bytes) -> (event: Option Bytes) -> [IO] Result SaveError Snapshot
-save previous archive event = case attest archive of
+-- | Attest an archive and store it with one of the shim's functions.
+save: Bytes -> (Bytes -> [IO] I64) -> [IO] Result SaveError Snapshot
+save archive write = case attest archive of
   None -> Err SaveFailed
   Some sig -> do
-    -- An empty buffer tells the C code that there should be no head.
-    let expected = maybe (bytes/new 0) (\(Stored raw) -> raw) previous
-    let body = option/from (bytes/new 0) event
     let next = build/concat [sig, archive]
-    status <- hold expected (hold next (hold body (store-raw
-      (bytes-data expected) (bytes/len-i64 expected)
-      (bytes-data next) (bytes/len-i64 next)
-      (bytes-data body) (bytes/len-i64 body))))
+    status <- hold next (write next)
     case status of
       1 -> Ok (Snapshot { packed = Stored next, archive, attestation = sig })
       0 -> Err Stale
       _ -> Err SaveFailed
 
--- | Store the first head. `Stale` means the account already has one.
+-- | Store the first head. `Stale` means the account already has one. Its
+-- events are numbered from the microsecond of its revision. An import makes a
+-- later revision, so the account continues past every number it has used.
 create-head: Assembled -> [IO] Result SaveError Snapshot
-create-head built = save None built.archive None
+create-head built = do
+  first <-? result/from-option SaveFailed (nat/checked-to-i64 (tid-micros built.rev))
+  save built.archive (\next -> create-raw (bytes-data next) (bytes/len-i64 next) first)
 
 -- | Replace a head if its stored bytes are still those the caller verified,
 -- and keep the commit event if there is one.
 replace-head: Stored -> (archive: Bytes) -> (event: Option Bytes) -> [IO] Result SaveError Snapshot
-replace-head previous archive event = save (Some previous) archive event
+replace-head (Stored previous) archive event = do
+  let body = option/from (bytes/new 0) event
+  save archive (\next -> hold previous (hold body (replace-raw
+    (bytes-data previous) (bytes/len-i64 previous)
+    (bytes-data next) (bytes/len-i64 next)
+    (bytes-data body) (bytes/len-i64 body))))
 
 -- | The stored bytes, before any check.
 load-stored: [IO] Option Stored

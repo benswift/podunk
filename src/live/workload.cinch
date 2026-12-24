@@ -116,7 +116,7 @@ measure count size = with-folder (\root -> do
     (drop 1 all, peak))
   let (pairs, peak) = timed
   rows <- with-database account (\db -> sql db "SELECT count(*) FROM history_v1")
-  expect "one snapshot for the import and each write" (rows == "7")
+  expect "three events for the import and one for each write" (rows == "9")
   final <- file-size database
   read <- median (map (\(taken, _) -> taken) pairs)
   write <- median (map (\(_, taken) -> taken) pairs)

@@ -14,8 +14,8 @@ import tree
 
 export Assembled (..), local-repo, once-repo, next-repo
 
--- | A signed archive and the public key that verifies it.
-data Assembled = { public: PublicKey, archive: Bytes }
+-- | A signed archive, its revision and the public key that verifies it.
+data Assembled = { public: PublicKey, rev: Tid, archive: Bytes }
 
 assemble: (Bytes -> [IO] Option Signed) -> Did -> Tid -> List (RepoPath, Value) -> [IO] Option Assembled
 assemble sign owner rev records = do
@@ -25,7 +25,7 @@ assemble sign owner rev records = do
   signed <-? sign (signed-bytes commit)
   let payloads = map snd blocks
   let archive = write-car (seal-commit commit signed.sig) (root : append nodes payloads)
-  Some (Assembled { public = signed.public, archive })
+  Some (Assembled { public = signed.public, rev, archive })
 
 -- | Build a repository signed by the account key.
 local-repo: Did -> Tid -> List (RepoPath, Value) -> [IO] Option Assembled

@@ -115,7 +115,7 @@ relay has seen.
 - Start a new database at the present time in microseconds since 1970, then add
   one for each event. The number fits in 53 bits, so JavaScript clients read it
   exactly. Import creates a new database, so a restored account moves forward.
-- Send `#identity` when an account is created or imported.
+- Send `#identity`, then `#account`, when an account is created or imported.
 - Restore a followed account with `import`. Say in deploy/README.md that
   `recover` suits an account that no relay follows.
 
