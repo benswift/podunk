@@ -8,7 +8,7 @@ mise run check
 mise run test
 ```
 
-`mise run test` builds src/offline.cinch and runs it from the repository root. It prints a line for each case and a summary of the failures. The cases are in src/offline and use `effect/test` from the standard library. All of them run in one process, so a crash ends the run.
+`mise run test` builds src/offline.cinch and runs it from the repository root. It prints a line for each case and a summary of the failures. The cases are in src/offline and use `effect/test` from the standard library. All of them run in one process, so a crash ends the run. src/offline/properties.cinch checks properties of generated records, trees and writes, with a fixed seed.
 
 The tests run offline after setup. `mise run conformance` regenerates [the report](../CONFORMANCE.md) and conformance.json, and `mise run test` does so too. To update the CC0 snapshot from a clean vendor tree run `mise exec -- sh tools/update-interop.sh FULL_COMMIT_SHA` and review both diffs. To update Cinch, write the full commit hash to tools/cinch-revision, run `mise run setup` and build the server, because `cinch check` does not report code generation errors. The smoke task exits 2 until a Bluesky browser client runs locally with the two test accounts.
 

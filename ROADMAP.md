@@ -5,6 +5,8 @@
 - [ ] 0. Probe concurrency, resource management, cross-compilation and ARM Linux/macOS.
 - [x] 1. Pin fixtures, inventory six categories and distinguish assertion failures from runner errors.
 - [x] 1. Run the offline tests, the conformance report and the server tests from two Cinch programs.
+- [x] 1. Test generated records, trees and writes against properties and a model.
+- [x] 1. Replay the write histories from diamondback and compare every tree root.
 - [ ] 1. Extend differential tests and add WebSocket and account workflows.
 - [x] 2. Validate and render record keys and TIDs.
 - [x] 2. Parse and render DIDs, handles and AT identifiers.
@@ -35,6 +37,7 @@
 - [x] 6. Apply atomic record batches and paginate collection listings in both directions.
 - [x] 6. Run all 63 upstream Lexicon cases through the native validator.
 - [x] 6. Enforce the four bundled record schemas in single and batch writes.
+- [x] 6. Match the official PDS for writes that change nothing, batch results, account handles and image size.
 - [ ] 6. Generate Lexicon bindings and track XRPC endpoint compatibility.
 - [x] 7. Compare record CRUD, preconditions and record CIDs across both local servers.
 - [x] 7. Test a provisioned local handle and generated app password using the official client.
@@ -78,6 +81,7 @@
 - [ ] 9. Investigate the [possible upstream bugs](https://github.com/benswift/podunk/issues?q=is%3Aissue%20label%3A%22possible%20upstream%20bug%22) and report the ones that aren't our mistake.
 - [ ] 9. Move the compiler pin once the [SHA-512 build failure](CINCH.md#sha-512-on-later-revisions) is fixed upstream.
 - [x] 9. Bound slow clients, control frames and silent TLS connections. Reject foreign hosts and browser WebSockets.
+- [x] 9. Kill the server during a write and check that acknowledged writes survive.
 - [ ] 9. Serve requests concurrently or cache the verified repository. Support several subscribers.
 - [ ] 9. Add blob quotas and keep event numbering across an import.
 

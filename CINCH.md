@@ -45,6 +45,8 @@ as `data/char`.
 | a pure check inside a small effectful function | `record-ok` in src/lexicon.cinch |
 | early exit with one error type | `write-records` in src/writes.cinch |
 | results from C turned into constructors | `save` in src/storage.cinch |
+| a type that ties a result to an argument | `Next` in src/replay.cinch |
+| a position that lets a parser recurse | `read-frame` in src/car.cinch |
 | recursion that the termination checker accepts | `visit` in src/restore.cinch |
 | one table from requests to a type | `parse-route` in src/routes.cinch |
 
@@ -84,6 +86,11 @@ as `data/char`.
 
 ## Types and evidence
 
+- A refined result does not always fit where the plain type is wanted, as in
+  `Option { b: Bytes | … }` for `Option Bytes`. Bind the value with `<-?` and
+  wrap it again.
+- Binding a tuple with `<-?` loses its refinements for the termination checker.
+  Use `case`, as `read-sections` in src/car.cinch does.
 - Subtraction on `Nat` needs a fact that the result is not negative. An `if`
   or a guard supplies one. `ensure` does not, because it returns an ordinary
   `Option`.
@@ -243,7 +250,14 @@ seed has no formatter.
 failed check of each. A case is a pure function, so src/live runs its scenario
 first and reports the result as a case. Its checks throw with `effect/throw`,
 and `try-result` catches the message after the servers have stopped. A crash
-ends the whole run. `process-spawn` has no read timeout, so the mise tasks set
+ends the whole run.
+
+`effect/test/property` generates and shrinks inputs for pure properties. For an
+effectful one, `trials` in src/offline/properties.cinch draws values with
+`gen-run-live`, without shrinking. `#[compile_fail(type)]` marks a declaration
+that must not type check, as `forged` in src/offline/spellings.cinch does.
+
+`process-spawn` has no read timeout, so the mise tasks set
 one.
 
 ## Standard library
