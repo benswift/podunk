@@ -1,6 +1,7 @@
 -- The server's command line and its listening socket.
 import catalog
-import config (read-file)
+import check
+import config (read-file, settings-ok)
 import content
 import crypto/tls (TlsConfig, tls-load-x509-key-pair, tls-config-server-default, tls-config-with-curves, tls-config-with-certificate, CurveX25519MlKem768)
 import data/list
@@ -127,6 +128,8 @@ parse-listen-port text = map-err (const BadArguments) (parse-uint text 10 16)
 run-local: Transport -> String -> U64 -> [IO] Result Failure Unit
 run-local transport did port = do
   owner <-? parse-owner did
+  usable <- settings-ok
+  _ <-? expect usable InvalidData
   (identity, first) <-? option-to-result InvalidData (startup Serve owner)
   schemas <-? option-to-result InvalidData (parse (string-to-bytes catalog-text))
   catalog <-? option-to-result InvalidData (parse-catalog schemas)

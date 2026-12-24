@@ -1,7 +1,7 @@
 -- OAuth clients: who they are, what they can ask for and which ones this
 -- server accepts.
 import check
-import config (setting)
+import config (oauth-client)
 import data/bytes
 import data/json
 import data/list
@@ -61,13 +61,10 @@ max-metadata-bytes = 16384
 -- forwarded to it.
 is-registered: String -> String -> Permissions -> [IO] Bool
 is-registered client callback scope = is-some (do
-  host <-? setting "oauth.host"
-  _ <-? parse-handle host
-  port-text <-? setting "oauth.port"
-  port <-? parse-port port-text
-  let base = string-concat "https://" host
+  known <-? oauth-client
+  let base = string-concat "https://" (render-handle known.host)
   _ <-? ensure (client == string-concat base "/oauth-client-metadata.json" && callback == string-concat base "/callback")
-  response <-? loopback-get port "/oauth-client-metadata.json" None
+  response <-? loopback-get known.port "/oauth-client-metadata.json" None
   _ <-? ensure (resp-status response == 200 && bytes-len (resp-body response) <= max-metadata-bytes)
   _ <-? ensure (case resp-header-values response "Content-Type" of
     [value] -> is-json value

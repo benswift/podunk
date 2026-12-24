@@ -92,7 +92,8 @@ records and a write about 0.3 s. Event numbering restarts after an import.
 
 For a test AppView listening on 127.0.0.1, put its DID in `appview.did`
 and its decimal TCP port in `appview.port` in the account directory.
-Use no trailing newline. Restarting is unnecessary. Authenticated clients
+Use no trailing newline. Restarting is unnecessary, but the server will
+not start with an unusable value or with only one of the two files. Authenticated clients
 can request getProfile, getPosts, getLikes and getFollowers. The proxy
 uses plaintext loopback and a three-second deadline.
 The package includes no AppView or identity directory.

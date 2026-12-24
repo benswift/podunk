@@ -311,6 +311,9 @@ SQLITE_INCLUDE and SQLITE_ARCHIVE for a local unpacked development package.
 - `text/uri` parses relative references too, so check for a scheme.
 - `text/html-template` finds its errors at run time. The consent page uses
   `html-escape` on each value instead.
+- `text/json` cannot run at compile time. The evaluator stops at
+  `bytesLoadU128`, so a `meta rule` cannot check the bundled Lexicons with
+  src/lexicon.cinch. The server parses them at startup instead.
 - Strings count bytes. Lexicon `maxGraphemes` needs Unicode grapheme
   boundaries, which native/graphemes.c takes from ICU. The results depend on
   the installed ICU version.

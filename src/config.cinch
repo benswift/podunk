@@ -1,24 +1,86 @@
 -- Settings and secrets, one to a file. The working directory is the
 -- operator's private account directory.
+import check
 import data/option
 import data/path (path-from-string)
 import data/result
 import data/string
 import effect/fs (fs-read)
+import loopback (Port, parse-port)
 import syntax
 
-export read-file, setting, local-handle
+export read-file, local-handle, AppView (..), appview, OAuthClient (..), oauth-client, settings-ok
 
 read-file: String -> [IO] Option Bytes
 read-file name = result-to-option (fs-read (path-from-string name))
 
--- | A text file holding a single value.
-setting: String -> [IO] Option String
-setting name = do
-  raw <-? read-file name
-  string-from-bytes raw
+-- | What a settings file holds. Absent files turn a feature off.
+data Setting a
+  | Unset
+  | Malformed
+  | Set a
 
+setting: forall a. (String -> Option a) -> String -> [IO] Setting a
+setting read name = case read-file name of
+  None -> Unset
+  Some raw -> maybe Malformed (\value -> Set value) (do
+    text <-? string-from-bytes raw
+    read text)
+
+-- | Two settings that only make sense together.
+both: forall a b c. (a -> b -> c) -> Setting a -> Setting b -> Setting c
+both join first second = case (first, second) of
+  (Set a, Set b) -> Set (join a b)
+  (Unset, Unset) -> Unset
+  _ -> Malformed
+
+value-of: forall a. Setting a -> Option a
+value-of found = case found of
+  Set value -> Some value
+  _ -> None
+
+usable: forall a. Setting a -> Bool
+usable found = case found of
+  Malformed -> False
+  _ -> True
+
+handle-setting: [IO] Setting Handle
+handle-setting = setting parse-handle "account.handle"
+
+-- | The handle that this account goes by.
 local-handle: [IO] Option Handle
-local-handle = do
-  name <-? setting "account.handle"
-  parse-handle name
+local-handle = value-of handle-setting
+
+-- | The AppView on this host that answers forwarded queries.
+data AppView = { did: Did, port: Port }
+
+appview-setting: [IO] Setting AppView
+appview-setting = do
+  did <- setting parse-did "appview.did"
+  port <- setting parse-port "appview.port"
+  both (\did port -> AppView { did, port }) did port
+
+appview: [IO] Option AppView
+appview = value-of appview-setting
+
+-- | The one HTTPS client that can ask for access, and the port of the proxy
+-- that fetches its metadata.
+data OAuthClient = { host: Handle, port: Port }
+
+client-setting: [IO] Setting OAuthClient
+client-setting = do
+  host <- setting parse-handle "oauth.host"
+  port <- setting parse-port "oauth.port"
+  both (\host port -> OAuthClient { host, port }) host port
+
+oauth-client: [IO] Option OAuthClient
+oauth-client = value-of client-setting
+
+-- | Whether every setting is absent or usable. The server checks this before
+-- it starts, so that a typing error cannot turn a feature off unnoticed.
+settings-ok: [IO] Bool
+settings-ok = do
+  name <- handle-setting
+  view <- appview-setting
+  client <- client-setting
+  usable name && usable view && usable client

@@ -257,6 +257,14 @@ write in a request against the grant, and OAuth writes always keep the Lexicon
 checks on. `putRecord` needs both `create` and `update`, because the repository
 decides which one it is. No scope allows uploads.
 
+## Settings
+
+src/config.cinch reads each settings file into a type. An absent file turns a
+feature off. The server exits with status 4 at startup if a file holds
+something it cannot use, or if only one of a pair is present. It reads the
+files again on each use, so a change needs no restart. A file that is broken
+later turns its feature off.
+
 ## Recovery
 
 `server recover DID CID PIN` runs while the service is stopped. It checks the

@@ -610,7 +610,8 @@ client: [IO, Throw String] Unit
 client = with-account (\account -> each (\phase ->
   serve account (\address -> node ["tools/pds/client.mjs", address, account, phase])) ["create", "resume"])
 
--- | Discovery works on the port an operator chose.
+-- | Discovery works on the port an operator chose. A settings file that
+-- cannot be used stops the server.
 discovery: [IO, Throw String] Unit
 discovery = with-account (\account -> do
   address <- serve account (\address -> address)
@@ -618,7 +619,13 @@ discovery = with-account (\account -> do
   launch <- launch-local account ["local", test-did, port]
   with-server launch (\again -> do
     expect "the server uses the port it was given" (again == address)
-    node ["tools/pds/identity.mjs", again]))
+    node ["tools/pds/identity.mjs", again])
+  program <- server-path
+  each (\(name, text) -> do
+    let file = string-concat-all [account, "/", name]
+    store file (string-to-bytes text)
+    ends-with 4 account program ["local", test-did]
+    run "rm" [file]) [("appview.port", "4000"), ("oauth.host", "client.test\n"), ("account.handle", "not a handle")])
 
 -- | Subscribe to the server at a path, with accounts from an init script.
 subscriptions: String -> String -> [IO, Throw String] Unit
