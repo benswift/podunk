@@ -1,5 +1,7 @@
 # Roadmap
 
+Stages 10 to 12 have a [detailed plan](docs/plan.md).
+
 - [x] 0. Build and run native Cinch on Linux x86_64 with mise.
 - [x] 0. Run JSON, in-memory HTTP and SQLite rollback probes.
 - [ ] 0. Probe concurrency, resource management, cross-compilation and ARM Linux/macOS.
@@ -85,17 +87,19 @@
 - [x] 9. Bound slow clients, control frames and silent TLS connections. Reject foreign hosts and browser WebSockets.
 - [x] 9. Kill the server during a write and check that acknowledged writes survive.
 - [x] 9. Reuse the verified repository until the stored bytes change.
-- [ ] 9. Serve requests concurrently and support several subscribers.
-- [ ] 9. Add blob quotas and keep event numbering across an import.
-- [ ] 10. Package the server for one always-on Fly Machine with a volume, and rehearse a restore from encrypted backups kept elsewhere.
-- [ ] 10. Give the server a public mode that answers only read and sync endpoints and reserves its subscriber slot for a relay.
-- [ ] 10. Create a did:plc with a recovery key held off the server, and ask a relay to crawl the server.
-- [ ] 10. Run an unofficial Cinch news bot, written in Cinch, from a new account on the public network for a month.
-- [ ] 10. Serve public traffic without Caddy. Compare both under slow clients, malformed requests and many connections first.
-- [ ] 11. Generate Cinch types, parsers and XRPC route signatures from Lexicon files.
-- [ ] 11. Host several accounts, with a separate writer, key and storage limit for each.
-- [ ] 11. Create accounts with invite codes, and let an operator suspend and remove them.
-- [ ] 12. Explore the areas [diamondback](https://github.com/haileyok/diamondback) covers, including its storage engine, continuous backups and proofs, and record how Cinch and Rattle differ in each.
+- [ ] 10.1. Serve several subscribers, on worker threads if the compiler allows it.
+- [ ] 10.2. Keep event numbers increasing across an import or a restore.
+- [ ] 10.3. Serve under a configured public hostname.
+- [ ] 10.4. Package the server for one always-on Fly Machine with a volume.
+- [ ] 10.5. Take encrypted backups off the Machine and rehearse a restore.
+- [ ] 10.6. Create a did:plc with a recovery key held off the server, and ask a relay to crawl the server.
+- [ ] 10.7. Write an unofficial Cinch news bot in Cinch.
+- [ ] 10.8. Run the bot's account on the public network for a month.
+- [ ] 10.9. Serve public traffic without Caddy, once podunk does at least as well under load.
+- [ ] 11.1. Generate Cinch types, parsers and XRPC route signatures from Lexicon files.
+- [ ] 11.2. Store records and blocks separately, with a storage limit and a blob lifecycle.
+- [ ] 11.3. Host several accounts, with invite codes and operator controls.
+- [ ] 12. Explore each area that [diamondback](https://github.com/haileyok/diamondback) covers and record how Cinch and Rattle differ.
 
 ## Release criteria
 
