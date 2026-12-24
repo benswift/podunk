@@ -5,7 +5,7 @@ import buffer
 import car
 import category/functor ((<$>))
 import category/traversable (traverse)
-import cbor (encode, decode)
+import cbor (decode, encode)
 import check
 import content
 import data/bytes as bytes
@@ -18,16 +18,16 @@ import effect/test (Check, assert)
 import effect/test as test
 import event
 import formats (parse-datetime)
+import identifiers
 import identity
-import raw-json (field, items, object, text-field)
 import model
 import numbers
 import offline/inputs
+import raw-json (field, items, object, text-field)
 import repo-path
 import repository (VerifiedRepo, verify-repo)
 import repository as repository
 import signatures
-import identifiers
 import text/binary (binary-read-uvarint)
 
 export repository-cases, signature-verdict
@@ -110,7 +110,7 @@ import-case other example = do
   unrelated <- extended "unrelated block" False example foreign-block
   test/Case (string/concat-all ["signed repository, ", example.algorithm, ", ", nat-to-string (length-nat cids), " records"]) (\_ -> concat [
     map expected (concat [[accepted, owner, key], repeated, structure, unrelated]),
-    [ assert "every section was tried" (length-nat parts == length-nat blocks && length-nat nodes >= 2 &&
+    [assert "every section was tried" (length-nat parts == length-nat blocks && length-nat nodes >= 2 &&
         length-nat foreign-block == 1 && length-nat records == length-nat cids),
       holds "contents" ((\source -> same-json (summarise source) example.summary) <$> accepted.found)]])
 

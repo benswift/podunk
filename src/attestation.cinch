@@ -2,7 +2,10 @@
 -- this server and separate from the signature in the commit.
 import check
 import config (read-file)
-import crypto/ml-dsa (MlDsa65, mldsa-key-from-seed, mldsa-public-key, mldsa-public-key-bytes, mldsa-public-key-of, mldsa-sign-with, mldsa-signature-size, mldsa-verify)
+import crypto/ml-dsa (
+  MlDsa65, mldsa-key-from-seed, mldsa-public-key, mldsa-public-key-bytes, mldsa-public-key-of,
+  mldsa-sign-with, mldsa-signature-size, mldsa-verify
+)
 import data/string as string
 import effect/random as random
 

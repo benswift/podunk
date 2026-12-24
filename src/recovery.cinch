@@ -1,5 +1,5 @@
 -- Offline checks of a restored account, before it serves requests again.
-import attestation (public-bytes, authentic)
+import attestation (authentic, public-bytes)
 import blobs
 import check
 import config (read-file)
@@ -7,12 +7,12 @@ import content
 import data/path as path
 import data/result as result
 import effect/fs as fs
+import identifiers
 import identity
 import repository (verify-repo)
 import repository as repository
 import signer (local-public)
 import storage
-import identifiers
 
 export RecoveryError (..), recover-account
 

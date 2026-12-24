@@ -1,16 +1,16 @@
 -- Write requests: how they are read and what they do to a list of records.
 import category/functor ((<$>))
 import category/traversable (traverse)
-import cbor (encode, decode)
+import cbor (decode, encode)
 import check
 import content
 import data/result as result
 import diff (Edit)
-import raw-json (field, items, optional, text, text-field)
+import identifiers
 import lexicon
 import model
+import raw-json (field, items, optional, text, text-field)
 import repo-path
-import identifiers
 
 export Procedure (..), Request (..), Changes (..), parse-request
 export Write (..), write-path, Expectation, holds

@@ -4,8 +4,8 @@ import check
 import data/path as path
 import data/string as string
 import effect/fs as fs
-import loopback (Port, parse-port)
 import identifiers
+import loopback (Port, parse-port)
 
 export read-file, local-handle, AppView (..), appview, OAuthClient (..), oauth-client, settings-ok
 

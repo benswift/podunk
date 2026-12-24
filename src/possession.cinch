@@ -8,7 +8,7 @@ import effect/random as random
 import grants
 import raw-json (object)
 import reply
-import text/http (req-method, req-path, resp-with-header, WireRequest, WireResponse)
+import text/http (WireRequest, WireResponse, req-method, req-path, resp-with-header)
 import tickets
 
 export bound-key, challenge

@@ -8,7 +8,8 @@ import data/string as string
 import strings (strip-prefix)
 
 export Curve (..), parse-algorithm, curve-code
-export Point, PublicKey, public-key, key-curve, key-point, parse-did-key, parse-public-key, render-multikey
+export Point, PublicKey, public-key, key-curve, key-point, parse-did-key, parse-public-key,
+  render-multikey
 export Compact, Signature, compact-signature, parse-signature, signature-bytes
 export Verdict (..), verify
 

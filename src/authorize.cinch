@@ -10,13 +10,13 @@ import dpop (Thumbprint)
 import effect/random as random
 import forms
 import grants
+import identifiers
 import raw-json (object)
 import reply
 import scopes
 import strings (strip-prefix)
-import identifiers
 import text/html as html
-import text/http (req-host, req-query, WireRequest, WireResponse)
+import text/http (WireRequest, WireResponse, req-host, req-query)
 import text/http as http
 import text/url as url
 import tickets

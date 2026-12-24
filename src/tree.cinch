@@ -4,18 +4,18 @@ import blockset
 import buffer
 import category/foldable (maximum)
 import category/functor ((<$>))
-import cbor (encode, decode, max-entries)
+import cbor (decode, encode, max-entries)
 import check
 import content
 import data/bytes as bytes
 import data/nat as nat
 import data/option as option
 import data/string as string
+import identifiers (key-char)
 import model
 import mst
 import repo-path
 import strings (cut)
-import identifiers (key-char)
 
 export TreeKey, tree-key, record-key, render-tree-key
 export Tree, Lookup (..), plant, open-tree, root, nodes, entries, lookup-key, insert, remove, prove

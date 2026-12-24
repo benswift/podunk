@@ -10,19 +10,19 @@ import config (local-handle)
 import content
 import data/bytes as bytes
 import data/result as result
-import event (slice-of, proves, stored-event)
+import event (proves, slice-of, stored-event)
 import head
+import identifiers
 import identity
-import raw-json (array, object, parse)
 import lexicon (Catalog)
 import listing (commit-json)
 import model
-import repository (VerifiedRepo, Draft, draft-changes, draft-records)
+import raw-json (array, object, parse)
+import repository (Draft, VerifiedRepo, draft-changes, draft-records)
 import repository as repository
-import scopes (Permissions, Action, allows, allows-some)
+import scopes (Action, Permissions, allows, allows-some)
 import scopes as scopes
 import storage
-import identifiers
 
 export Authority (..), may-call, write-records
 

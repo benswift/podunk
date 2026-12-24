@@ -9,16 +9,16 @@ import content
 import data/option as option
 import data/result as result
 import data/string as string
+import identifiers
 import identity
-import raw-json (object)
 import listing
 import model (Fields, Text, to-json)
-import repo-path
+import raw-json (object)
 import reply
+import repo-path
 import repository (VerifiedRepo)
 import repository as repository
-import identifiers
-import text/http (req-query, req-query-param, WireRequest, WireResponse)
+import text/http (WireRequest, WireResponse, req-query, req-query-param)
 import text/http as http
 import text/url as url
 

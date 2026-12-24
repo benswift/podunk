@@ -1,6 +1,6 @@
 -- CAR v1 archives.
 import buffer
-import cbor (encode, decode)
+import cbor (decode, encode)
 import check
 import content
 import data/bytes as bytes

@@ -4,7 +4,7 @@ import algebra/semigroup ((<>))
 import data/list (concat)
 import data/path as path
 import data/string as string
-import effect/file (stat-mode, fs-stat)
+import effect/file (fs-stat, stat-mode)
 import effect/file-utils (rm-r)
 import effect/fs as fs
 import effect/http as http

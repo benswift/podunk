@@ -5,11 +5,11 @@ import crypto/p256 as p256
 import data/bytes as bytes
 import data/bytes/build as build
 import data/string as string
-import raw-json (object, field, from-text, integer, text-field, parse)
 import jwt (url-hash)
+import raw-json (field, from-text, integer, object, parse, text-field)
 import strings (cut, decode-base64url)
 import text/json as json
-import text/json/types (ToJSON, FromJSON, string-value)
+import text/json/types (FromJSON, ToJSON, string-value)
 
 export Thumbprint, render-thumbprint, Expected (..), Proof (..), proof-nonce, verify-proof
 

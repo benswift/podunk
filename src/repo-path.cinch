@@ -2,8 +2,8 @@
 import category/functor ((<$>))
 import check
 import data/string as string
-import strings (cut, strip-prefix)
 import identifiers
+import strings (cut, strip-prefix)
 
 export RepoPath (..), repo-path, parse-path, render-path
 export AtUri (..), parse-uri, render-uri

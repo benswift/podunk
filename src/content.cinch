@@ -7,7 +7,7 @@ import data/hash (Hash, hash)
 import data/string as string
 import strings (strip-prefix)
 import text/base32 as base32
-import text/scan (string-upcase-ascii, string-downcase-ascii)
+import text/scan (string-downcase-ascii, string-upcase-ascii)
 
 export Codec (..), Cid, cid-codec, cid-bytes, parse-cid, render-cid, parse-binary-cid, identify
 export Block, seal, block-cid, block-bytes

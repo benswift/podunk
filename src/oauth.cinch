@@ -9,12 +9,12 @@ import data/string as string
 import dpop (Thumbprint)
 import forms
 import grants
-import raw-json (object, strings)
+import identifiers
 import possession
+import raw-json (object, strings)
 import reply
 import scopes (Permissions)
-import identifiers
-import text/http (req-method, WireRequest, WireResponse)
+import text/http (WireRequest, WireResponse, req-method)
 import text/url as url
 import tokens
 

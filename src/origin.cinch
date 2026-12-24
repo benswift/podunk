@@ -1,8 +1,8 @@
 -- Which hosts and browsers the server trusts.
 import config (local-handle)
-import strings (cut)
 import identifiers
-import text/http (req-header-values, req-host, WireRequest)
+import strings (cut)
+import text/http (WireRequest, req-header-values, req-host)
 import text/scan (string-downcase-ascii)
 
 export trusted-host, browser-request

@@ -2,9 +2,9 @@
 import check
 import clients
 import dpop (Thumbprint)
-import scopes (Permissions)
 import identifiers
-import text/json/types (ToJSON, FromJSON)
+import scopes (Permissions)
+import text/json/types (FromJSON, ToJSON)
 import tickets
 
 export Context (..), Failure (..), Role (..)

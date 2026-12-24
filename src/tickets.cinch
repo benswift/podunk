@@ -5,7 +5,7 @@ import data/bytes as bytes
 import data/nat as nat
 import data/result as result
 import data/string as string
-import text/json/types (ToJSON, FromJSON, encode-string, either-decode-string)
+import text/json/types (FromJSON, ToJSON, either-decode-string, encode-string)
 
 export Table (..), TicketError (..), issue, peek, consume, consume-pair
 

@@ -2,7 +2,7 @@
 import account
 import blockset
 import car (read-car)
-import cbor (encode, decode)
+import cbor (decode, encode)
 import check
 import commit
 import data/bytes as bytes
@@ -10,14 +10,15 @@ import data/bytes/build as build
 import data/option as option
 import diff
 import formats
+import identifiers
 import identity
 import model
 import repository (VerifiedRepo)
 import repository as repository
-import identifiers
 import undo
 
-export Stamp (..), Slice (..), commit-slice, slice-of, proves, commit-frame, stored-event, stored-frame, sync-frame, account-frame
+export Stamp (..), Slice (..), commit-slice, slice-of, proves, commit-frame, stored-event,
+  stored-frame, sync-frame, account-frame
 export Notice (..), notice-frame
 
 -- | Where an event sits in the stream.

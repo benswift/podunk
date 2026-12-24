@@ -12,7 +12,7 @@ import net/http/web-socket/frame as frame
 import numbers
 import reply (single-header)
 import text/base64 as base64
-import text/http (req-body, req-header, req-method, req-proto, req-query, WireRequest)
+import text/http (WireRequest, req-body, req-header, req-method, req-proto, req-query)
 import text/scan (string-downcase-ascii, string-split-on, string-strip)
 import text/url as url
 

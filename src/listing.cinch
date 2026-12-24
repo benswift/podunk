@@ -3,14 +3,14 @@ import blobs
 import category/functor ((<$>))
 import check
 import content
-import raw-json (object, array, strings)
+import identifiers
 import model (to-json)
 import numbers
+import raw-json (array, object, strings)
 import repo-path
-import repository (VerifiedRepo, Record)
+import repository (Record, VerifiedRepo)
 import repository as repository
 import strings (distinct)
-import identifiers
 
 export commit-json, record-json, parse-limit, Order (..), list-records, list-blobs, describe-repo
 

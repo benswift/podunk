@@ -10,9 +10,9 @@ import effect/net as net
 import event
 import head (Head)
 import identity (Identity)
-import origin (trusted-host, browser-request)
+import origin (browser-request, trusted-host)
 import replay
-import text/http (req-path, WireRequest, WireResponse)
+import text/http (WireRequest, WireResponse, req-path)
 import text/http as http
 import wire
 

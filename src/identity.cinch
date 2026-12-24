@@ -1,8 +1,8 @@
 -- An account's identity and its did:web document.
 import data/string as string
-import raw-json (object, array, strings)
-import signatures
 import identifiers
+import raw-json (array, object, strings)
+import signatures
 
 export Identity (..), parse-identity, web-document
 

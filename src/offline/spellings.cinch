@@ -5,12 +5,12 @@ import data/string as string
 import effect/test (Check, assert)
 import effect/test as test
 import formats
-import raw-json (items, text-field)
+import identifiers
 import language
 import offline/inputs
+import raw-json (items, text-field)
 import repo-path
 import scopes
-import identifiers
 
 export reader, spelling-cases
 

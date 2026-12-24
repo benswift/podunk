@@ -11,9 +11,9 @@ import data/string as string
 import diff (Index, changes, operations)
 import effect/test (Check, assert)
 import effect/test as test
-import raw-json (array, field, items, text-field, texts)
 import model
 import offline/inputs
+import raw-json (array, field, items, text-field, texts)
 import repo-path
 import restore
 import tree hiding (entries)

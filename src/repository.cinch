@@ -4,7 +4,7 @@ import blockset
 import car
 import category/functor ((<$>))
 import category/traversable (traverse)
-import cbor (encode, decode)
+import cbor (decode, encode)
 import check
 import commit
 import content
@@ -12,12 +12,12 @@ import data/bytes/build as build
 import data/hash-map as hash-map
 import data/list (concat)
 import diff
+import identifiers
 import identity
 import model
 import repo-path
 import restore
 import signatures
-import identifiers
 import tree
 
 export VerifiedRepo, Record (..), verify-repo, signed-commit

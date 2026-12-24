@@ -1,14 +1,14 @@
 -- Every endpoint that the server answers. `stream` takes subscriptions to
 -- com.atproto.sync.subscribeRepos before they get here.
 import account
-import appview (ViewMethod, GetPosts, GetLikes, GetFollowers, GetProfile)
+import appview (GetFollowers, GetLikes, GetPosts, GetProfile, ViewMethod)
 import batch
 import credentials
 import oauth
 import queries
 import reply
 import session
-import text/http (req-method, req-path, WireRequest, WireResponse)
+import text/http (WireRequest, WireResponse, req-method, req-path)
 
 export Route (..), parse-route, budget, stays-open
 

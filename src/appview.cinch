@@ -4,13 +4,13 @@ import clock
 import config
 import data/string as string
 import effect/random as random
-import raw-json (object)
+import identifiers
 import jwt
 import loopback (loopback-get)
+import raw-json (object)
 import signatures (signature-bytes)
 import signer (sign-local)
-import identifiers
-import text/http (resp-body, resp-status, WireResponse)
+import text/http (WireResponse, resp-body, resp-status)
 import text/http as http
 
 export ViewMethod (..), view-query

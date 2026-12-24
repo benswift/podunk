@@ -4,7 +4,7 @@ import category/traversable (traverse)
 import data/string as string
 import text/json (parse-json)
 import text/json/types (Parser, Value, parser-fail, parser-pure, with-text)
-import text/parse (Parsed, Failed)
+import text/parse (Failed, Parsed)
 
 export object, array, strings
 export parse, text, integer, boolean, items, texts, members, members-with

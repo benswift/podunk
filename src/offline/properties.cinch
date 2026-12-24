@@ -3,7 +3,7 @@ import batch hiding (holds)
 import blockset
 import car
 import category/functor ((<$>))
-import cbor (encode, decode)
+import cbor (decode, encode)
 import content
 import data/bytes as bytes
 import data/bytes/build as build
@@ -13,15 +13,18 @@ import data/string as string
 import diff
 import effect/test (assert)
 import effect/test as test
-import effect/test/property (Gen, PropSeed, gen-element, gen-i64, gen-list, gen-map, gen-nat, gen-one-of, gen-pair, gen-range, gen-run-live, prop-check, prop-seed)
-import raw-json (object)
+import effect/test/property (
+  Gen, PropSeed, gen-element, gen-i64, gen-list, gen-map, gen-nat, gen-one-of, gen-pair, gen-range,
+  gen-run-live, prop-check, prop-seed
+)
+import identifiers (render-key)
 import lexicon
 import model
 import mst (key-height)
 import offline/inputs
+import raw-json (object)
 import repo-path
 import restore
-import identifiers (render-key)
 import tree hiding (entries)
 import undo
 

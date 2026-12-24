@@ -14,15 +14,15 @@ import effect/net as net
 import effect/process as process
 import handlers
 import head
+import identifiers
 import identity
-import raw-json (parse)
 import lexicon (parse-catalog)
 import migration
+import raw-json (parse)
 import recovery
 import repository (verify-repo)
-import stream (Service, serve-local, http-limits)
+import stream (Service, http-limits, serve-local)
 import strings (strip-prefix)
-import identifiers
 import text/strconv (parse-uint)
 
 -- | Why a command stopped.

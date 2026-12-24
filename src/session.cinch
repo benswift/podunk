@@ -4,7 +4,7 @@ import buffer (hold)
 import category/functor ((<$>))
 import check
 import clock
-import config (read-file, local-handle)
+import config (local-handle, read-file)
 import credentials
 import crypto/hmac as hmac
 import data/bytes as bytes
@@ -13,9 +13,9 @@ import data/nat as nat
 import data/result as result
 import data/string as string
 import effect/random as random
-import raw-json (object, text-field, parse)
-import jwt
 import identifiers
+import jwt
+import raw-json (object, parse, text-field)
 
 export Parties (..), SessionAction (..), SessionError (..)
 export session-request, check-live

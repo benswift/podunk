@@ -6,7 +6,7 @@ import data/bytes/build as build
 import data/string as string
 import effect/net (Socket)
 import effect/net as net
-import text/http (req-with-header, req-with-host, WireResponse)
+import text/http (WireResponse, req-with-header, req-with-host)
 import text/http as http
 import text/strconv (parse-uint)
 

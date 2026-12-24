@@ -9,11 +9,13 @@ import data/option as option
 import data/string as string
 import formats
 import graphemes
-import raw-json (boolean, field, integer, items, members, members-with, optional, text, text-field, texts)
+import identifiers
 import language
+import raw-json (
+  boolean, field, integer, items, members, members-with, optional, text, text-field, texts
+)
 import repo-path
 import strings (cut, decode-base64)
-import identifiers
 
 export Document, parse-document
 export Catalog, parse-catalog, describes, record-ok

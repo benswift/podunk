@@ -4,7 +4,7 @@ import clients
 import data/bytes as bytes
 import data/string as string
 import reply (single-header)
-import text/http (req-body, WireRequest)
+import text/http (WireRequest, req-body)
 import text/url as url
 
 export parse-form, param, client-param, is-unreserved

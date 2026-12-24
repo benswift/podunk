@@ -10,7 +10,7 @@ import data/option as option
 import data/string as string
 import raw-json (from-text)
 import strings (cut, split, strip-prefix)
-import text/json/types (ToJSON, FromJSON, string-value)
+import text/json/types (FromJSON, ToJSON, string-value)
 import text/scan (string-downcase-ascii)
 
 export RecordKey, parse-key, render-key, key-char

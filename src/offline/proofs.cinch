@@ -13,8 +13,8 @@ import effect/process (command)
 import effect/process as process
 import effect/test (Check, assert)
 import effect/test as test
-import raw-json (field, integer, text-field)
 import offline/inputs
+import raw-json (field, integer, text-field)
 import text/scan (string-strip)
 
 export proof-cases

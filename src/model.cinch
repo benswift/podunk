@@ -2,8 +2,8 @@
 import category/functor ((<$>))
 import content
 import data/int as int
-import raw-json (object, array)
-import strings (encode-base64, decode-base64)
+import raw-json (array, object)
+import strings (decode-base64, encode-base64)
 
 export Value (..), fields, member, record-from-json, to-json
 export Blob (..), as-blob, blob-value

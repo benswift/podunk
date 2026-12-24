@@ -10,19 +10,19 @@ import data/bytes as bytes
 import data/result as result
 import formats (parse-datetime)
 import head
+import identifiers
 import identity
-import raw-json (object, parse)
 import lexicon (Catalog)
 import model
 import oauth
 import origin (trusted-host)
 import queries
+import raw-json (object, parse)
 import reply
 import repository (VerifiedRepo)
 import routes
 import session
-import identifiers
-import text/http (req-body, req-header, req-raw-query, resp-with-header, WireRequest, WireResponse)
+import text/http (WireRequest, WireResponse, req-body, req-header, req-raw-query, resp-with-header)
 import text/http as http
 import writes
 

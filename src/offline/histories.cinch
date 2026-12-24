@@ -11,9 +11,9 @@ import data/option as option
 import data/string as string
 import effect/test (Check, assert)
 import effect/test as test
-import raw-json (field, items, parse, text, text-field)
 import model
 import offline/inputs
+import raw-json (field, items, parse, text, text-field)
 import strings (split)
 import tree hiding (entries)
 

@@ -1,7 +1,7 @@
 -- Wall-clock time in the units the protocol uses, and deadlines.
 import effect/clock (monotonic-ns, wall-ns)
-import numbers
 import identifiers
+import numbers
 
 export now-seconds, revision-now, revision-after, Deadline, deadline-in
 

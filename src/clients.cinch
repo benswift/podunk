@@ -4,15 +4,15 @@ import check
 import config (oauth-client)
 import data/bytes as bytes
 import data/string as string
-import raw-json (field, from-text, text-field, texts, parse)
+import identifiers
 import loopback (loopback-get, parse-port)
 import model (record-from-json)
+import raw-json (field, from-text, parse, text-field, texts)
 import reply (is-json)
 import scopes
 import strings (cut, strip-prefix)
-import identifiers
 import text/http (resp-body, resp-header-values, resp-status)
-import text/json/types (ToJSON, FromJSON, string-value)
+import text/json/types (FromJSON, ToJSON, string-value)
 
 export Client, parse-client, render-client
 export is-accepted

@@ -3,13 +3,13 @@ import car
 import cbor (encode)
 import commit
 import content
+import identifiers
 import identity
 import model
 import repo-path
-import repository (VerifiedRepo, Draft, draft-commit, accept)
+import repository (Draft, VerifiedRepo, accept, draft-commit)
 import signatures
 import signer
-import identifiers
 import tree
 
 export Assembled (..), local-repo, once-repo, next-repo

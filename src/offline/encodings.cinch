@@ -2,7 +2,7 @@
 import buffer
 import car
 import category/functor ((<$>))
-import cbor (encode, decode)
+import cbor (decode, encode)
 import content
 import data/bytes as bytes
 import data/bytes/build as build
@@ -12,9 +12,9 @@ import data/string as string
 import effect/test (Check, assert, assert-eq)
 import effect/test as test
 import effect/test/property (gen-int, gen-list, gen-u64, prop-check)
-import raw-json (field, members, object, text-field)
 import model
 import offline/inputs
+import raw-json (field, members, object, text-field)
 import restore
 import text/base32 as base32
 import text/hex as hex

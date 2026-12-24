@@ -5,10 +5,10 @@ import category/traversable (traverse)
 import check
 import data/option as option
 import data/string as string
+import identifiers
 import raw-json (from-text)
 import strings (cut, distinct, split)
-import identifiers
-import text/json/types (ToJSON, FromJSON, string-value)
+import text/json/types (FromJSON, ToJSON, string-value)
 
 export Action (..), Permissions, parse-permissions, render-permissions, identity-only
 export allows, allows-some, within, describe

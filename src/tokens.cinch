@@ -8,12 +8,12 @@ import dpop (Thumbprint)
 import effect/random as random
 import forms
 import grants
-import raw-json (object)
+import identifiers
 import jwt (url-hash)
 import possession
+import raw-json (object)
 import reply
 import scopes
-import identifiers
 import text/http (WireRequest, WireResponse)
 import text/url as url
 import tickets

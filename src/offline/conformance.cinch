@@ -1,7 +1,7 @@
 -- The report on the official interop fixtures, in CONFORMANCE.md and
 -- conformance.json.
 import category/functor ((<$>))
-import cbor (encode, decode)
+import cbor (decode, encode)
 import config (read-file)
 import content
 import data/list (concat)
@@ -10,7 +10,6 @@ import data/path as path
 import data/result as result
 import data/string as string
 import effect/fs as fs
-import raw-json (field, integer, items, object, parse, text-field, texts)
 import lexicon
 import model
 import mst
@@ -18,11 +17,14 @@ import offline/inputs
 import offline/repositories (signature-verdict)
 import offline/spellings (reader)
 import offline/trees (proof-verdict)
+import raw-json (field, integer, items, object, parse, text-field, texts)
 import repo-path
 import signatures
 import strings (cut, decode-base64)
 import text/json as json
-import text/scan (string-contains, string-ends-with, string-split-on, string-starts-with, string-strip)
+import text/scan (
+  string-contains, string-ends-with, string-split-on, string-starts-with, string-strip
+)
 
 export write-conformance
 

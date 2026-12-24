@@ -2,10 +2,11 @@
 import data/list (concat)
 import data/string as string
 import effect/throw (Throw)
-import raw-json (object)
 import live/harness
+import raw-json (object)
 
-export test-did, new-account, with-account, serve, launch-local, node, token-of, login-body, target, note, text-record
+export test-did, new-account, with-account, serve, launch-local, node, token-of, login-body, target,
+  note, text-record
 
 test-did: String
 test-did = "did:web:repository.test"

@@ -11,7 +11,10 @@ import data/string as string
 import effect/file (fs-canonicalize)
 import effect/file-utils (rm-r, temp-dir)
 import effect/fs as fs
-import effect/process (Child, Stderr, Stdout, child-close, child-close-stdin, child-kill, child-read, child-wait, command-with-env)
+import effect/process (
+  Child, Stderr, Stdout, child-close, child-close-stdin, child-kill, child-read, child-wait,
+  command-with-env
+)
 import effect/process as process
 import effect/test (assert)
 import effect/test as test
@@ -22,7 +25,8 @@ import text/scan (string-ends-with, string-strip)
 export Launch (..), Running (..)
 export scenario, expect, need, each, times
 export status-of, output-of, run, ends-with, status-with
-export with-folder, with-server, with-running, with-child, read-line, read-rest, absolute, server-path
+export with-folder, with-server, with-running, with-child, read-line, read-rest, absolute,
+  server-path
 export load-bytes, load-text, store, absent, without-last, with-first-changed, with-last-changed
 
 -- | A program, its arguments, its folder and changes to its environment.
