@@ -13,8 +13,16 @@ guide](docs/development.md) covers offline migration, a read-only Caddy
 endpoint and loopback OAuth. The operator can approve identity access or allow
 a pinned client to create posts.
 
-There is no published release. Run the server on an isolated network with
-a disposable account. See the [security review and limits](docs/security.md).
+## Current status
+
+Podunk is an experiment and has no published release. The main account,
+repository and sync workflows pass against the official client, an Indigo relay
+and the official AppView in isolated tests. The server handles one request at a
+time, and nobody outside the project has reviewed it. Run it on an isolated
+network with a disposable account.
+
+The [roadmap](ROADMAP.md) lists what is done and what comes next. See also the
+[security review and limits](docs/security.md).
 
 ## Local test account
 
