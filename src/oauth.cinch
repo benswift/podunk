@@ -3,21 +3,19 @@
 import authorize
 import clock
 import config (local-handle)
-import data/json
-import data/list
-import data/option
-import data/result
-import data/string
+import data/option as option
+import data/result as result
+import data/string as string
 import dpop (Thumbprint)
 import forms
 import grants
-import json (object, strings)
+import raw-json (object, strings)
 import possession
 import reply
 import scopes (Permissions)
-import syntax
-import text/http
-import text/url (UrlValues)
+import identifiers
+import text/http (req-method, WireRequest, WireResponse)
+import text/url as url
 import tokens
 
 export Endpoint (..), oauth-request, granted
@@ -32,7 +30,7 @@ data Endpoint
   -- | The one session method that takes an OAuth token.
   | Profile
 
-oauth-request: String -> Did -> Endpoint -> HttpWireRequest -> [IO] HttpWireResponse
+oauth-request: String -> Did -> Endpoint -> WireRequest -> [IO] WireResponse
 oauth-request origin owner endpoint request = case now-seconds of
   None -> unavailable
   Some now ->
@@ -41,17 +39,17 @@ oauth-request origin owner endpoint request = case now-seconds of
       Ok response -> response
       Err failure -> failure-response context failure
 
-handle-endpoint: Context -> Endpoint -> HttpWireRequest -> [IO] Result Failure HttpWireResponse
+handle-endpoint: Context -> Endpoint -> WireRequest -> [IO] Result Failure WireResponse
 handle-endpoint context endpoint request = case (req-method request, endpoint) of
   ("GET", ServerMetadata) -> Ok (private-reply 200 (server-metadata context.origin))
   ("GET", ResourceMetadata) -> Ok (private-reply 200 (resource-metadata context.origin))
   ("GET", Authorize) -> show context request
   ("GET", Profile) -> do
     _ <-? granted-permissions context request
-    name <-? option-to-result Unavailable local-handle
+    name <-? result/from-option Unavailable local-handle
     Ok (private-reply 200 (object [("did", JStr (render-did context.owner)), ("handle", JStr (render-handle name))]))
   ("POST", Authorize) -> do
-    form <-? option-to-result InvalidRequest (parse-form request)
+    form <-? result/from-option InvalidRequest (parse-form request)
     decide context request form
   ("POST", PushRequest) -> do
     (key, form) <-? signed-form context request
@@ -65,29 +63,29 @@ handle-endpoint context endpoint request = case (req-method request, endpoint) o
   _ -> Err InvalidRequest
 
 -- | A form, with the key that the client proved it holds.
-signed-form: Context -> HttpWireRequest -> [IO] Result Failure (Thumbprint, UrlValues)
+signed-form: Context -> WireRequest -> [IO] Result Failure (Thumbprint, url/Values)
 signed-form context request = do
-  form <-? option-to-result InvalidRequest (parse-form request)
+  form <-? result/from-option InvalidRequest (parse-form request)
   key <-? bound-key context AuthorizationServer request None
   Ok (key, form)
 
 -- | What a request's access token allows.
-granted: String -> Did -> HttpWireRequest -> [IO] Result HttpWireResponse Permissions
+granted: String -> Did -> WireRequest -> [IO] Result WireResponse Permissions
 granted origin owner request = do
-  now <-? option-to-result unavailable now-seconds
+  now <-? result/from-option unavailable now-seconds
   let context = Context { origin, owner, now }
   found <- granted-permissions context request
   case found of
     Ok permissions -> Ok permissions
     Err failure -> Err (failure-response context failure)
 
-unavailable: HttpWireResponse
+unavailable: WireResponse
 unavailable = private-reply 503 (object [])
 
-refusal: Nat -> String -> HttpWireResponse
+refusal: Nat -> String -> WireResponse
 refusal code name = private-reply code (object [("error", JStr name)])
 
-failure-response: Context -> Failure -> [IO] HttpWireResponse
+failure-response: Context -> Failure -> [IO] WireResponse
 failure-response context failure = case failure of
   InvalidRequest -> refusal 400 "invalid_request"
   InvalidRequestUri -> refusal 400 "invalid_request_uri"
@@ -96,18 +94,18 @@ failure-response context failure = case failure of
   InvalidToken -> refusal 401 "InvalidToken"
   InsufficientScope -> refusal 403 "insufficient_scope"
   NotApproved -> private-reply 401 (object [])
-  ProofNeeded role -> from-option unavailable (challenge context role)
+  ProofNeeded role -> option/from unavailable (challenge context role)
   Unavailable -> unavailable
 
 server-metadata: String -> Json
 server-metadata origin = object [
   ("issuer", JStr origin),
   ("authorization_response_iss_parameter_supported", JBool True),
-  ("authorization_endpoint", JStr (string-concat origin "/oauth/authorize")),
-  ("token_endpoint", JStr (string-concat origin "/oauth/token")),
-  ("revocation_endpoint", JStr (string-concat origin "/oauth/revoke")),
+  ("authorization_endpoint", JStr (string/concat origin "/oauth/authorize")),
+  ("token_endpoint", JStr (string/concat origin "/oauth/token")),
+  ("revocation_endpoint", JStr (string/concat origin "/oauth/revoke")),
   ("require_pushed_authorization_requests", JBool True),
-  ("pushed_authorization_request_endpoint", JStr (string-concat origin "/oauth/par")),
+  ("pushed_authorization_request_endpoint", JStr (string/concat origin "/oauth/par")),
   ("dpop_signing_alg_values_supported", strings ["ES256"]),
   ("dpop_bound_access_tokens", JBool True),
   ("client_id_metadata_document_supported", JBool True),

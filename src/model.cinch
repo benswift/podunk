@@ -1,12 +1,8 @@
 -- The AT Protocol data model and its JSON spelling.
 import category/functor ((<$>))
 import content
-import json (object, array)
-import data/json
-import data/list
-import data/machine
-import data/option
-import data/string
+import data/int as int
+import raw-json (object, array)
 import strings (encode-base64, decode-base64)
 
 export Value (..), fields, member, record-from-json, to-json
@@ -64,7 +60,7 @@ from-json json = case json of
   JNull -> Some Null
   JBool flag -> Some (Boolean flag)
   JStr text -> Some (Text text)
-  JNum n -> Integer <$> checked-int-to-i64 n
+  JNum n -> Integer <$> int/checked-to-i64 n
   JFloat f -> do
     n <-? checked-f64-to-i64 f
     if feq-f64 f (i64-to-f64 n) then Some (Integer n) else None
@@ -108,7 +104,7 @@ to-json: Value -> Json
 to-json value = case value of
   Null -> JNull
   Boolean flag -> JBool flag
-  Integer n -> JNum (int-from-i64 n)
+  Integer n -> JNum (int/from-i64 n)
   Text text -> JStr text
   Binary bytes -> object [("$bytes", JStr (encode-base64 bytes))]
   Link cid -> object [("$link", JStr (render-cid cid))]

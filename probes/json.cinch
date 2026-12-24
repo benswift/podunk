@@ -1,15 +1,13 @@
-import text/json (parse-json, canonical-json)
-import text/parse (ParseOutcome, Parsed, Failed)
-import data/string
-import data/bytes
-import data/list
-import data/result
-import effect/process
+import data/string as string
+import effect/process as process
+import text/json (parse-json)
+import text/json as json
+import text/parse (Outcome, Parsed, Failed)
 
 #[diverges]
 main: [IO] Int
-main = case process-args of
-  Ok (Cons text Nil) -> case parse-json "probe" (string-to-bytes text) of
+main = case process/args of
+  Ok (Cons text Nil) -> case parse-json "probe" (string/to-bytes text) of
     Failed _ -> 1
-    Parsed value _ -> do { ioWrite (string-to-bytes (canonical-json value)); 0 }
+    Parsed value _ -> do { ioWrite (string/to-bytes (json/canonical value)); 0 }
   other -> 2

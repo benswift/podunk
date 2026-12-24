@@ -1,21 +1,16 @@
 -- Write requests: how they are read and what they do to a list of records.
 import category/functor ((<$>))
-import category/traversable
+import category/traversable (traverse)
 import cbor (encode, decode)
 import check
 import content
-import data/json
-import data/list
-import data/option
-import data/result
-import data/string
+import data/result as result
 import diff (Edit)
-import json (field, items, optional, text, text-field)
+import raw-json (field, items, optional, text, text-field)
 import lexicon
 import model
-import path
-import relation/eq
-import syntax
+import repo-path
+import identifiers
 
 export Procedure (..), Request (..), Changes (..), parse-request
 export Write (..), write-path, Expectation, holds
@@ -155,7 +150,7 @@ parse-target item = do
 parse-writes: Tid -> Json -> Option (List Write)
 parse-writes rev json = do
   listed <-? items json
-  _ <-? ensure (list-length listed <= max-writes)
+  _ <-? ensure (length-nat listed <= max-writes)
   writes <-? traverse (\(position, item) -> parse-write rev position item) (indexed listed)
   _ <-? ensure (all-different (map write-path writes))
   Some writes
@@ -180,7 +175,7 @@ validate catalog validation path record = case validation of
   Skip -> Ok ()
   KnownOnly | not (describes path.collection catalog) -> Ok ()
   _ -> do
-    fits <-? option-to-result WriteUnavailable (record-ok catalog path record)
+    fits <-? result/from-option WriteUnavailable (record-ok catalog path record)
     expect fits InvalidWrite
 
 -- | What a response says about the Lexicon checks on a record it wrote.
@@ -196,7 +191,7 @@ accept catalog validation path record = do
   _ <-? validate catalog validation path record
   -- Keep what a reader will decode. The decoder limits length and nesting,
   -- and a record past them could be signed but never read back.
-  option-to-result InvalidWrite (do
+  result/from-option InvalidWrite (do
     value <-? record-from-json record
     decode (encode value))
 

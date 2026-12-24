@@ -1,8 +1,5 @@
 -- The account status and the request budgets, both kept in SQLite.
 import check
-import data/list
-import data/option
-import data/string
 import model
 
 export Status (..), account-status, set-status, status-fields

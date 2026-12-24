@@ -1,20 +1,19 @@
 -- The accept loop, which serves one event subscriber between requests.
 import check
 import clock (Deadline, deadline-in)
-import data/bytes
-import data/bytes/build (bytes-concat)
-import data/list
-import data/option
-import data/result
-import data/string
-import effect/http/server
-import effect/net
+import data/bytes as bytes
+import data/bytes/build as build
+import data/string as string
+import effect/http/server as server
+import effect/net (Listener, Socket, listener-handle)
+import effect/net as net
 import event
 import head (Head)
 import identity (Identity)
 import origin (trusted-host, browser-request)
 import replay
-import text/http
+import text/http (req-path, WireRequest, WireResponse)
+import text/http as http
 import wire
 
 export Service (..), serve-local, http-limits
@@ -22,7 +21,7 @@ export Service (..), serve-local, http-limits
 -- | A listening socket and what answers on it.
 data Service = {
   listener: Listener,
-  respond: Option Head -> HttpWireRequest -> [IO] (HttpWireResponse, Option Head),
+  respond: Option Head -> WireRequest -> [IO] (WireResponse, Option Head),
   identity: Identity}
 
 max-header-bytes: Nat
@@ -36,8 +35,8 @@ max-request-bytes: Nat
 max-request-bytes = max-header-bytes + max-body-bytes + 65536
 
 -- | One request to a connection, without keep-alive.
-http-limits: HttpServerConfig
-http-limits = HttpServerConfig max-header-bytes max-body-bytes False 1
+http-limits: server/Config
+http-limits = server/Config max-header-bytes max-body-bytes False 1
 
 foreign import ccall "pds_accept" accept-raw: I64 -> I64 -> [IO] I64
 
@@ -66,11 +65,11 @@ data Subscription = { handshake: Bytes, start: Start }
 
 refuse: forall a. Socket -> String -> [IO] Option a
 refuse sock status = do
-  _ <- ignore (net-write sock (string-to-bytes (string-concat-all [
+  _ <- ignore (net/write sock (string/to-bytes (string/concat-all [
     "HTTP/1.1 ", status, "\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"])))
   None
 
-subscribe: Socket -> Slot -> HttpWireRequest -> [IO] Option Subscription
+subscribe: Socket -> Slot -> WireRequest -> [IO] Option Subscription
 subscribe sock slot request = do
   trusted <- trusted-host request
   let allowed = trusted && not (browser-request request)
@@ -91,35 +90,35 @@ dispatch service sock slot held incoming =
     _ <- ignore (send-response sock incoming.raw response)
     (None, next)
 
-send-response: Socket -> Bytes -> HttpWireResponse -> [IO] Option Unit
+send-response: Socket -> Bytes -> WireResponse -> [IO] Option Unit
 send-response sock raw response = do
-  (wire, _) <-? result-to-option (http-serve-bytes http-limits raw (http-handler-pure (\_ -> response)))
-  _ <-? result-to-option (net-write sock wire)
+  (wire, _) <-? to-option (server/serve-bytes http-limits raw (server/handler-pure (\_ -> response)))
+  _ <-? to-option (net/write sock wire)
   Some ()
 
 -- | A complete request and the bytes it came from.
-data Incoming = { raw: Bytes, request: HttpWireRequest }
+data Incoming = { raw: Bytes, request: WireRequest }
 
 -- | Read one request, or reject it and give None.
 #[diverges]
 receive: Socket -> Deadline -> Bytes -> [IO] Option Incoming
 receive sock deadline pending = do
-  chunk <-? result-to-option (net-read-deadline sock 16384 deadline)
-  _ <-? ensure (bytes-len chunk > 0)
-  let raw = bytes-concat [pending, chunk]
-  if bytes-len raw > max-request-bytes then refuse sock "413 Content Too Large"
-    else case http-parse-request-limit max-header-bytes max-body-bytes raw of
-      Err HttpProtoIncomplete -> receive sock deadline raw
+  chunk <-? to-option (net/read-deadline sock 16384 deadline)
+  _ <-? ensure (bytes/len chunk > 0)
+  let raw = build/concat [pending, chunk]
+  if bytes/len raw > max-request-bytes then refuse sock "413 Content Too Large"
+    else case http/parse-request-limit max-header-bytes max-body-bytes raw of
+      Err http/ProtoIncomplete -> receive sock deadline raw
       Err _ -> refuse sock "400 Bad Request"
       Ok (request, _) -> Some (Incoming { raw, request })
 
 -- | Receive one request within five seconds.
 incoming: Socket -> [IO] Option Incoming
 incoming sock = do
-  _ <-? result-to-option (net-set-read-timeout sock 5000)
-  _ <-? result-to-option (net-set-write-timeout sock 5000)
+  _ <-? to-option (net/set-read-timeout sock 5000)
+  _ <-? to-option (net/set-write-timeout sock 5000)
   deadline <- deadline-in 5000
-  receive sock deadline (bytes-new 0)
+  receive sock deadline (bytes/new 0)
 
 -- | Handle one request.
 request-once: Service -> Socket -> Slot -> Option Head -> [IO] (Option Subscription, Option Head)
@@ -136,7 +135,7 @@ serve-pending service held = case accept service.listener Poll of
   Idle -> Some held
   Client sock -> do
     (_, next) <- request-once service sock Taken held
-    _ <- ignore (net-close sock)
+    _ <- ignore (net/close sock)
     Some next
 
 -- | Send what follows `last`, or look for a control frame if nothing does.
@@ -183,8 +182,8 @@ stream-events service sock held subscription = do
 open-stream: Socket -> Subscription -> [IO] Option Nat
 open-stream sock subscription = do
   high <-? latest
-  _ <-? result-to-option (net-write sock subscription.handshake)
-  _ <-? result-to-option (net-set-read-timeout sock 50)
+  _ <-? to-option (net/write sock subscription.handshake)
+  _ <-? to-option (net/set-read-timeout sock 50)
   Some (case subscription.start of
     Live -> high
     After seq -> seq)
@@ -199,7 +198,7 @@ serve-local service held = case accept service.listener Block of
     last <- case opened of
       Some subscription -> stream-events service sock next subscription
       None -> next
-    _ <- ignore (net-close sock)
+    _ <- ignore (net/close sock)
     serve-local service last
   Idle -> ()
   AcceptFailed -> ()

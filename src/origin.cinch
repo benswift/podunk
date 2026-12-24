@@ -1,18 +1,15 @@
 -- Which hosts and browsers the server trusts.
 import config (local-handle)
-import data/list
-import data/option
-import function/combinators (fst)
 import strings (cut)
-import syntax
-import text/http
+import identifiers
+import text/http (req-header-values, req-host, WireRequest)
 import text/scan (string-downcase-ascii)
 
 export trusted-host, browser-request
 
 -- | A page on another site can point its own hostname at 127.0.0.1. Only
 -- loopback names and the configured handle identify this server.
-trusted-host: HttpWireRequest -> [IO] Bool
+trusted-host: WireRequest -> [IO] Bool
 trusted-host request =
   let
     authority = req-host request
@@ -22,5 +19,5 @@ trusted-host request =
     None -> False
 
 -- | Browsers always send Origin on a WebSocket upgrade. Relays do not.
-browser-request: HttpWireRequest -> Bool
+browser-request: WireRequest -> Bool
 browser-request request = not (is-empty (req-header-values request "Origin"))

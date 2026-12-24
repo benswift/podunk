@@ -1,23 +1,19 @@
 -- Lexicon schemas (https://atproto.com/specs/lexicon). A catalogue is parsed
 -- once, and records are then checked against its types.
 import category/functor ((<$>))
-import category/traversable
+import category/traversable (traverse)
 import check
-import data/bytes
-import data/json
-import data/list
-import data/nat
-import data/option
-import data/string
+import data/bytes as bytes
+import data/list (concat)
+import data/option as option
+import data/string as string
 import formats
-import function/combinators (const, fst, snd)
 import graphemes
-import json (boolean, field, integer, items, members, members-with, optional, text, text-field, texts)
+import raw-json (boolean, field, integer, items, members, members-with, optional, text, text-field, texts)
 import language
-import path
-import relation/eq
+import repo-path
 import strings (cut, decode-base64)
-import syntax
+import identifiers
 
 export Document, parse-document
 export Catalog, parse-catalog, describes, record-ok
@@ -151,7 +147,7 @@ parse-schema home depth json = if depth == 0 then None else do
       listed <-? field "properties" json
       properties <-? members-with (const (parse-schema home (depth - 1))) listed
       Some (Object (ObjectRules {
-        required = from-option [] required, nullable = from-option [] nullable, properties }))
+        required = option/from [] required, nullable = option/from [] nullable, properties }))
     "array" -> do
       range <-? parse-range "minLength" "maxLength" json
       inner <-? field "items" json
@@ -164,7 +160,7 @@ parse-schema home depth json = if depth == 0 then None else do
       names <-? texts listed
       variants <-? traverse (parse-reference home) names
       closed <-? optional "closed" boolean json
-      Some (Union (UnionRules { variants, closed = from-option False closed }))
+      Some (Union (UnionRules { variants, closed = option/from False closed }))
     _ -> None
 
 parse-text: Json -> Option TextRules
@@ -205,7 +201,7 @@ parse-reference home name = case cut "#" name of
 
 parse-absolute-reference: String -> Option Reference
 parse-absolute-reference name = do
-  let (base, part) = from-option (name, "main") (cut "#" name)
+  let (base, part) = option/from (name, "main") (cut "#" name)
   document <-? parse-nsid base
   Some (Reference { document, part })
 
@@ -224,7 +220,7 @@ parse-choices read json = do
     Some values -> Some <$> traverse read values
   Some (case constant of
     None -> choices
-    Some value -> Some (filter (_ == value) (from-option [value] choices)))
+    Some value -> Some (filter (_ == value) (option/from [value] choices)))
 
 -- Checking
 
@@ -273,7 +269,7 @@ in-range: Range -> Int -> Bool
 in-range range n = maybe True (_ <= n) range.least && maybe True (_ >= n) range.most
 
 within: Range -> Nat -> Bool
-within range n = in-range range (nat-to-int n)
+within range n = in-range range (to-int n)
 
 limited: Range -> Bool
 limited range = is-some range.least || is-some range.most
@@ -292,18 +288,18 @@ check catalog depth schema value = if depth == 0 then None else case (schema, va
   (Boolean choices, JBool flag) -> settled (chosen choices flag)
   (Integer range choices, JNum n) -> settled (in-range range n && chosen choices n)
   (Text rules, JStr text) -> do
-    _ <-? ensure (within rules.length (string-byte-length text) && rules.format text && chosen rules.choices text)
+    _ <-? ensure (within rules.length (string/byte-length text) && rules.format text && chosen rules.choices text)
     Some (if limited rules.graphemes then [Count { text, limits = rules.graphemes }] else [])
   (Binary range, JObj "$bytes" (JStr text) JObjEnd) -> do
     bytes <-? decode-base64 text
-    settled (within range (bytes-len bytes))
+    settled (within range (bytes/len bytes))
   (Link, JObj "$link" (JStr text) JObjEnd) -> settled (accepts parse-candidate text)
   (Blob rules, _) -> settled (blob-ok rules value)
   (Unknown, _) -> settled (plain-object value)
   (Object rules, _) -> check-object catalog (depth - 1) rules value
   (Array range inner, _) -> do
     values <-? items value
-    _ <-? ensure (within range (list-length values))
+    _ <-? ensure (within range (length-nat values))
     concat <$> traverse (check catalog (depth - 1) inner) values
   (Ref name, _) -> check-reference catalog (depth - 1) name value
   (Union rules, _) -> do
@@ -342,7 +338,7 @@ blob-ok rules value = case (field "mimeType" value, field "size" value, field "r
 mime-ok: String -> List String -> Bool
 mime-ok mime patterns =
   let family = maybe mime fst (cut "/" mime)
-  in any (\pattern -> elem pattern patterns) [mime, string-concat family "/*", "*/*"]
+  in any (\pattern -> elem pattern patterns) [mime, string/concat family "/*", "*/*"]
 
 -- | An object that is not one of the data model's wrappers.
 plain-object: Json -> Bool

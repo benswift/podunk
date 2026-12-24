@@ -1,13 +1,11 @@
 -- The changes between two versions of a repository.
 import category/functor ((<$>))
-import category/traversable
+import category/traversable (traverse)
 import content
-import data/hash-map
-import data/list
-import data/option
-import data/string
+import data/hash-map (HashMap)
+import data/hash-map as hash-map
 import model
-import path
+import repo-path
 
 export Index, Change (..), Edit, changes, changed-path, operations, parse-operations
 
@@ -29,7 +27,7 @@ changed-path change = case change of
   Deleted path _ -> path
 
 by-path: Index -> HashMap String Cid
-by-path index = hash-map-from-pairs (map (\(path, cid) -> (render-path path, cid)) index)
+by-path index = hash-map/from-pairs (map (\(path, cid) -> (render-path path, cid)) index)
 
 -- | Every path that differs between two indexes, once each. An update
 -- carries the previous CID, then the new one.
@@ -38,12 +36,12 @@ changes before after =
   let
     old = by-path before
     new = by-path after
-    written = \(path, cid) -> case hash-map-lookup-str (render-path path) old of
+    written = \(path, cid) -> case hash-map/lookup-str (render-path path) old of
       None -> Some (Created path cid)
       Some previous -> if previous == cid then None else Some (Updated path previous cid)
     removed = \(path, cid) ->
-      if is-some (hash-map-lookup-str (render-path path) new) then None else Some (Deleted path cid)
-  in append-list (filter-map written after) (filter-map removed before)
+      if is-some (hash-map/lookup-str (render-path path) new) then None else Some (Deleted path cid)
+  in append (filter-map written after) (filter-map removed before)
 
 operation: Change -> Value
 operation change =

@@ -3,19 +3,18 @@ import attestation
 import buffer
 import check
 import config (read-file)
-import data/bytes
-import data/json
-import data/list
-import data/nat
-import data/option
-import data/path (path-from-string)
-import data/string
+import data/bytes as bytes
+import data/nat as nat
+import data/option as option
+import data/path as path
+import data/string as string
 import dpop
-import effect/process
-import effect/test
-import json (field, integer, text-field)
+import effect/process (command)
+import effect/process as process
+import effect/test (Check, assert)
+import effect/test as test
+import raw-json (field, integer, text-field)
 import offline/inputs
-import relation/eq
 import text/scan (string-strip)
 
 export proof-cases
@@ -29,41 +28,41 @@ possession-check fixture item = do
   thumbprint <-? text-field "thumbprint" fixture
   jwt <-? text-field "jwt" item
   valid <-? bool-field "valid" item
-  let expected = Expected { method = "POST", url, nonce, now = if 0 <= now then nat-from-int now else 0, access = text-field "access" item }
+  let expected = Expected { method = "POST", url, nonce, now = if 0 <= now then nat/from-int now else 0, access = text-field "access" item }
   let found = case verify-proof expected jwt of
         Some verified -> Some (render-thumbprint verified.key)
         None -> None
   Some (assert "verdict" (found == (if valid then Some thumbprint else None)))
 
-possession: [IO] List TestCase
+possession: [IO] List test/Case
 possession = suite "dpop" (\json -> do
   cases <-? list-field "cases" json
-  Some (map (\item -> TestCase (string-concat "DPoP proof, " (from-option "unnamed" (text-field "name" item)))
-    (\_ -> [from-option (assert "fixture shape" False) (possession-check json item)])) cases))
+  Some (map (\item -> test/Case (string/concat "DPoP proof, " (option/from "unnamed" (text-field "name" item)))
+    (\_ -> [option/from (assert "fixture shape" False) (possession-check json item)])) cases))
 
 -- | The output of a program that must succeed.
 succeed: String -> List String -> [IO] Option Bytes
-succeed program args = case process-run (command (path-from-string program) args) "" of
+succeed program args = case process/run (command (path/from-string program) args) "" of
   Ok (0, output) -> Some output
   _ -> None
 
 openssl-signature: String -> String -> [IO] Option (Bytes, Bytes)
 openssl-signature directory context = do
-  let key = string-concat directory "/private.pem"
-  let sig = string-concat directory "/signature"
+  let key = string/concat directory "/private.pem"
+  let sig = string/concat directory "/signature"
   _ <-? succeed "openssl" ["genpkey", "-algorithm", "ML-DSA-65", "-out", key]
   encoded <-? succeed "openssl" ["pkey", "-in", key, "-pubout", "-outform", "DER"]
   -- The last field of the DER encoding is the 1,952-byte public key.
-  (_, public) <-? split-bytes (saturating-sub (bytes-len encoded) 1952) encoded
+  (_, public) <-? split-bytes (saturating-sub (bytes/len encoded) 1952) encoded
   _ <-? succeed "openssl" ["pkeyutl", "-sign", "-inkey", key, "-rawin", "-in", "LICENSE",
-    "-pkeyopt", string-concat "context-string:" context, "-out", sig]
+    "-pkeyopt", string/concat "context-string:" context, "-out", sig]
   made <-? read-file sig
   Some (public, made)
 
 attested: String -> [IO] Option Bool
 attested context = do
   output <-? succeed "mktemp" ["-d"]
-  name <-? string-from-bytes output
+  name <-? string/from-bytes output
   let directory = string-strip name
   made <- openssl-signature directory context
   _ <-? succeed "rm" ["-r", directory]
@@ -71,16 +70,16 @@ attested context = do
   message <-? read-file "LICENSE"
   Some (authentic public message sig)
 
-attestations: [IO] TestCase
+attestations: [IO] test/Case
 attestations = do
   ours <- attested "cinch-pds/car-v1"
   other <- attested "other"
-  TestCase "ML-DSA signatures from OpenSSL" (\_ -> [
+  test/Case "ML-DSA signatures from OpenSSL" (\_ -> [
     assert "own context" (ours == Some True),
     assert "another context" (other == Some False)])
 
-proof-cases: [IO] List TestCase
+proof-cases: [IO] List test/Case
 proof-cases = do
   proofs <- possession
   attestation <- attestations
-  append-list proofs [attestation]
+  append proofs [attestation]

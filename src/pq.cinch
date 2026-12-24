@@ -1,11 +1,10 @@
 -- Command-line driver for the detached ML-DSA signature.
 import attestation
 import config (read-file)
-import data/list
-import effect/process
+import effect/process as process
 
 main: [IO] Int
-main = case process-args of
+main = case process/args of
   Ok ["public"] -> case (do
     seed <-? read-file "mldsa.seed"
     public-bytes seed) of

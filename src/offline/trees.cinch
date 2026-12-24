@@ -2,25 +2,20 @@
 -- with the TypeScript and Indigo implementations.
 import car
 import category/functor ((<$>))
-import category/traversable
+import category/traversable (traverse)
 import check
 import content
-import data/json
-import data/list
-import data/nat
-import data/option
-import data/ordering
-import data/string
+import data/list (concat)
+import data/option as option
+import data/string as string
 import diff (Index, changes, operations)
-import effect/test
-import function/combinators (fst)
-import json (array, field, items, text-field, texts)
+import effect/test (Check, assert)
+import effect/test as test
+import raw-json (array, field, items, text-field, texts)
 import model
 import offline/inputs
-import path
-import relation/eq
+import repo-path
 import restore
-import text/show (nat-to-string)
 import tree hiding (entries)
 
 export tree-cases, proof-verdict
@@ -118,22 +113,22 @@ history-checks json = do
   indigo <-? texts-field "indigo" json
   fresh <-? texts-field "fresh" json
   incremental <-? texts-field "incremental" json
-  let actual = from-option [] (roots [] edits)
+  let actual = option/from [] (roots [] edits)
   let kept = \predicate -> filter predicate edits
   Some [
-    assert "one root for each edit" (list-length actual == list-length edits),
+    assert "one root for each edit" (length-nat actual == length-nat edits),
     assert "Indigo" (actual == indigo),
     assert "fresh TypeScript trees" (actual == fresh),
     -- Edit 59 empties the tree. The bug in docs/specs/README.md then affects
     -- every root until edit 79 completes the full tree.
     assert "the @atproto/repo discrepancy covers edits 60 to 78 only"
-      (list-length incremental == list-length actual && differences 0 actual incremental == range 60 19),
+      (length-nat incremental == length-nat actual && differences 0 actual incremental == range 60 19),
     assert "a full tree has one root" (nth 19 actual == nth 79 actual),
     assert "an empty tree has one root" (nth 59 actual == nth 99 actual),
     assert "removal retraces insertion" (take 19 (drop 60 actual) == reverse (take 19 (drop 80 actual))),
     assert "update of a missing path" (is-none (roots [] (take 1 (kept is-replace)))),
     assert "removal of a missing path" (is-none (roots [] (take 1 (kept is-remove)))),
-    assert "insertion of a present path" (is-none (roots [] (append-list (take 1 edits) (take 1 edits)))),
+    assert "insertion of a present path" (is-none (roots [] (append (take 1 edits) (take 1 edits)))),
     assert "a malformed path" (is-none (parse-edit (array [JStr "delete", JStr "bad"])))]
 
 is-replace: Edit -> Bool
@@ -164,8 +159,8 @@ proof-verdict commit blocks = do
   new-root <-? text-field "rootAfterCommit" commit
   let index = \names -> traverse (\name -> (\key -> (key, cid)) <$> tree-key name) names
   old <-? index before
-  new <-? index (append-list (filter (not-elem _ dels) before) adds)
-  edited <-? traverse tree-key (append-list adds dels)
+  new <-? index (append (filter (not-elem _ dels) before) adds)
+  edited <-? traverse tree-key (append adds dels)
   (root, children) <-? covering-proof new edited
   Some (root-text old == Some old-root && render-cid (block-cid root) == new-root &&
     sorted-cids (root : children) == blocks)
@@ -175,15 +170,15 @@ sparse-checks item = do
   blocks <-? texts-field "blocks" item
   Some [holds "covering proof" (proof-verdict item blocks)]
 
-proof-keys: TestCase
-proof-keys = TestCase "a covering proof needs valid keys" (\_ -> [
+proof-keys: test/Case
+proof-keys = test/Case "a covering proof needs valid keys" (\_ -> [
   assert "no keys" (is-none (covering-proof [] [])),
-  assert "1,024 bytes" (is-some (tree-key (string-concat "a.b.c/" (string-repeat 1018 "a")))),
-  assert "1,025 bytes" (is-none (tree-key (string-concat "a.b.c/" (string-repeat 1019 "a")))),
+  assert "1,024 bytes" (is-some (tree-key (string/concat "a.b.c/" (string/repeat 1018 "a")))),
+  assert "1,025 bytes" (is-none (tree-key (string/concat "a.b.c/" (string/repeat 1019 "a")))),
   assert "no slash" (is-none (tree-key "missing-slash"))])
 
 by-path: Json -> Json -> Ordering
-by-path a b = compare-text (from-option "" (text-field "path" a)) (from-option "" (text-field "path" b))
+by-path a b = compare-text (option/from "" (text-field "path" a)) (option/from "" (text-field "path" b))
 
 diff-checks: Json -> Option (List Check)
 diff-checks item = do
@@ -195,12 +190,12 @@ diff-checks item = do
   found <-? items (to-json (operations (changes old new)))
   Some [assert "operations and previous CIDs" (same-json (array (sort-by by-path found)) expected)]
 
-bad-indexes: TestCase
-bad-indexes = TestCase "a repository index needs paths and CIDs" (\_ -> [
+bad-indexes: test/Case
+bad-indexes = test/Case "a repository index needs paths and CIDs" (\_ -> [
   assert "path" (is-none (parse-path "bad")),
   assert "CID" (is-none (parse-cid "bad"))])
 
-tree-cases: [IO] List TestCase
+tree-cases: [IO] List test/Case
 tree-cases = do
   trees <- suite "trees" (\json -> cases-for "tree" tree-checks <$> items json)
   history <- suite "history" (\json -> Some (cases-for "edit history" history-checks [json]))

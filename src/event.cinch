@@ -5,20 +5,16 @@ import car (read-car)
 import cbor (encode, decode)
 import check
 import commit
-import data/bytes
-import data/bytes/build (bytes-concat)
-import data/list
-import data/option
-import data/string
+import data/bytes as bytes
+import data/bytes/build as build
+import data/option as option
 import diff
 import formats
 import identity
 import model
-import relation/eq
-import relation/ord
 import repository (VerifiedRepo)
-import repository as repo
-import syntax
+import repository as repository
+import identifiers
 import undo
 
 export Stamp (..), Slice (..), commit-slice, slice-of, proves, commit-frame, stored-event, stored-frame, sync-frame, account-frame
@@ -47,7 +43,7 @@ max-sync-bytes = 10000
 
 -- | Two concatenated CBOR values: a header naming the message, then a body.
 message: String -> List (String, Value) -> Bytes
-message kind body = bytes-concat [encode (Fields [("op", Integer 1), ("t", Text kind)]), encode (Fields body)]
+message kind body = build/concat [encode (Fields [("op", Integer 1), ("t", Text kind)]), encode (Fields body)]
 
 event: String -> Stamp -> List (String, Value) -> Bytes
 event kind stamp body =
@@ -56,30 +52,30 @@ event kind stamp body =
 -- | The exact slice that live delivery and replay send. Writers check it
 -- before they store a commit.
 commit-slice: VerifiedRepo -> VerifiedRepo -> Option Slice
-commit-slice before after = slice-of after (changes (repo/index before) (repo/index after))
+commit-slice before after = slice-of after (changes (repository/index before) (repository/index after))
 
 -- | The slice for changes that are already known.
 slice-of: VerifiedRepo -> List Change -> Option Slice
 slice-of after items = do
-  _ <-? ensure (list-length items <= max-changes)
-  car <-? repo/record-proof after (map changed-path items)
-  _ <-? ensure (bytes-len car <= max-commit-bytes)
+  _ <-? ensure (length-nat items <= max-changes)
+  car <-? repository/record-proof after (map changed-path items)
+  _ <-? ensure (bytes/len car <= max-commit-bytes)
   Some (Slice { changes = items, car })
 
 -- | Whether a slice alone proves the step between two versions.
 proves: VerifiedRepo -> VerifiedRepo -> Slice -> Bool
-proves before after slice = from-option False (do
+proves before after slice = option/from False (do
   (_, blocks) <-? read-car slice.car
-  Some (inverts (repo/data-root before) (repo/data-root after) slice.changes (block-set blocks)))
+  Some (inverts (repository/data-root before) (repository/data-root after) slice.changes (block-set blocks)))
 
 -- | What a commit event says apart from its number and time.
 commit-body: VerifiedRepo -> VerifiedRepo -> Slice -> List (String, Value)
 commit-body before after slice = [
-  ("repo", Text (render-did (repo/owner after))),
-  ("rev", Text (render-tid (repo/rev after))),
-  ("since", Text (render-tid (repo/rev before))),
-  ("commit", Link (repo/head-cid after)),
-  ("prevData", Link (repo/data-root before)),
+  ("repo", Text (render-did (repository/owner after))),
+  ("rev", Text (render-tid (repository/rev after))),
+  ("since", Text (render-tid (repository/rev before))),
+  ("commit", Link (repository/head-cid after)),
+  ("prevData", Link (repository/data-root before)),
   ("ops", operations slice.changes),
   ("blocks", Binary slice.car),
   ("blobs", Items []),
@@ -89,7 +85,7 @@ commit-body before after slice = [
 -- | The event for a commit, given the repository it replaced.
 commit-frame: Stamp -> VerifiedRepo -> VerifiedRepo -> Option Bytes
 commit-frame stamp before after = do
-  _ <-? ensure (stamp.seq >= 1 && repo/owner after == repo/owner before && repo/rev after > repo/rev before)
+  _ <-? ensure (stamp.seq >= 1 && repository/owner after == repository/owner before && repository/rev after > repository/rev before)
   slice <-? commit-slice before after
   Some (event "#commit" stamp (commit-body before after slice))
 
@@ -110,7 +106,7 @@ stored-frame identity stamp raw = do
       (top, listed) <-? read-car car
       let blocks = block-set listed
       block <-? find-block top blocks
-      commit <-? repo/signed-commit identity block
+      commit <-? repository/signed-commit identity block
       changes <-? parse-operations ops
       _ <-? ensure (top == cid && did == render-did identity.did && rev == render-tid commit.rev)
       _ <-? ensure (inverts before commit.root changes blocks)
@@ -119,11 +115,11 @@ stored-frame identity stamp raw = do
 
 sync-frame: Stamp -> VerifiedRepo -> Option Bytes
 sync-frame stamp source = do
-  car <-? repo/record-proof source []
-  _ <-? ensure (bytes-len car <= max-sync-bytes)
+  car <-? repository/record-proof source []
+  _ <-? ensure (bytes/len car <= max-sync-bytes)
   Some (event "#sync" stamp [
-    ("did", Text (render-did (repo/owner source))),
-    ("rev", Text (render-tid (repo/rev source))),
+    ("did", Text (render-did (repository/owner source))),
+    ("rev", Text (render-tid (repository/rev source))),
     ("blocks", Binary car)])
 
 account-frame: Stamp -> Did -> Status -> Bytes
@@ -131,5 +127,5 @@ account-frame stamp did status = event "#account" stamp (("did", Text (render-di
 
 notice-frame: Notice -> Bytes
 notice-frame notice = case notice of
-  FutureCursor -> bytes-concat [encode (Fields [("op", Integer -1)]), encode (Fields [("error", Text "FutureCursor")])]
+  FutureCursor -> build/concat [encode (Fields [("op", Integer -1)]), encode (Fields [("error", Text "FutureCursor")])]
   OutdatedCursor -> message "#info" [("name", Text "OutdatedCursor")]

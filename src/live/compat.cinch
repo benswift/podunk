@@ -1,22 +1,16 @@
 -- Details of the protocol that clients rely on, as the official PDS has them.
-import data/bytes
-import data/bytes/build (bytes-concat)
-import data/json
-import data/list
-import data/machine
-import data/nat
-import data/option
-import data/string
-import effect/http
-import effect/throw
-import json (array, field, items, object)
+import data/bytes as bytes
+import data/bytes/build as build
+import data/list (concat)
+import data/string as string
+import effect/http as http
+import effect/throw (Throw, throw)
+import raw-json (array, field, items, object)
 import live/harness
 import live/local
 import live/web
 import mst (key-height)
-import relation/eq
 import text/scan (string-starts-with)
-import text/show (nat-to-string)
 
 export compatibility
 
@@ -33,7 +27,7 @@ commits-nothing address name action = do
 
 step: String -> List (String, Json) -> Json
 step action added = object (concat [
-  [("$type", JStr (string-concat "com.atproto.repo.applyWrites#" action)), ("collection", JStr "app.example.record")],
+  [("$type", JStr (string/concat "com.atproto.repo.applyWrites#" action)), ("collection", JStr "app.example.record")],
   added])
 
 batch-of: List Json -> Json
@@ -82,8 +76,8 @@ result-is action key result = do
   kind <- text-at ["$type"] result
   uri <- text-at ["uri"] result
   _ <- text-at ["cid"] result
-  expect (string-concat "the result of the " action) (kind == string-concat-all ["com.atproto.repo.applyWrites#", action, "Result"]
-    && uri == string-concat-all ["at://", test-did, "/app.example.record/", key])
+  expect (string/concat "the result of the " action) (kind == string/concat-all ["com.atproto.repo.applyWrites#", action, "Result"]
+    && uri == string/concat-all ["at://", test-did, "/app.example.record/", key])
 
 -- | A client can name the account by its handle, in any case.
 by-name: String -> String -> Json -> [IO, Throw String] Unit
@@ -102,31 +96,31 @@ by-name address token login = do
 
 -- | A JPEG header and enough zeros to pass the older limit of 1 MB.
 photo: Bytes
-photo = bytes-concat [bytes-from-list [255, 216, 255], bytes-new 1500000]
+photo = build/concat [bytes/from-list [255, 216, 255], bytes/new 1500000]
 
 -- | Upload an image without saying what it is, then read it back.
 large-image: String -> String -> [IO, Throw String] Unit
 large-image address token = do
   sent <- send address (Call { method = "POST", path = "/xrpc/com.atproto.repo.uploadBlob",
     headers = ("Content-Type", "*/*") : bearer token, body = Some photo })
-  expect "a large image is accepted" (http-status sent == 200)
+  expect "a large image is accepted" (http/status sent == 200)
   answer <- body-json sent
   blob <- at ["blob"] answer
   cid <- text-at ["ref", "$link"] blob
   _ <- post address "putRecord" token (with-fields [("record", with-fields [("image", blob)] (text-record "photo"))] (note "photo" "")) 200
-  let path = string-concat-all ["/xrpc/com.atproto.sync.getBlob?did=", test-did, "&cid=", cid]
+  let path = string/concat-all ["/xrpc/com.atproto.sync.getBlob?did=", test-did, "&cid=", cid]
   got <- send address (Call { method = "GET", path, headers = [], body = None })
-  expect "the image comes back" (http-status got == 200 && http-body got == photo)
-  expect "a browser never renders it" (http-header got "Content-Security-Policy" == Some "default-src 'none'; sandbox"
-    && maybe False (string-starts-with "attachment;") (http-header got "Content-Disposition"))
+  expect "the image comes back" (http/status got == 200 && http/body got == photo)
+  expect "a browser never renders it" (http/header got "Content-Security-Policy" == Some "default-src 'none'; sandbox"
+    && maybe False (string-starts-with "attachment;") (http/header got "Content-Disposition"))
 
 -- | JSON is JSON however the client spells its media type.
 media-types: String -> String -> [IO, Throw String] Unit
 media-types address token = each (\media -> do
   sent <- send address (Call { method = "POST", path = "/xrpc/com.atproto.repo.deleteRecord",
     headers = ("Content-Type", media) : bearer token,
-    body = Some (string-to-bytes (string-concat-all ["{\"repo\":\"", test-did, "\",\"collection\":\"app.example.record\",\"rkey\":\"absent\"}"])) })
-  expect (string-concat "accepts " media) (http-status sent == 200))
+    body = Some (string/to-bytes (string/concat-all ["{\"repo\":\"", test-did, "\",\"collection\":\"app.example.record\",\"rkey\":\"absent\"}"])) })
+  expect (string/concat "accepts " media) (http/status sent == 200))
   ["application/json", "application/json;charset=utf-8", "Application/JSON; charset=UTF-8"]
 
 -- | Record keys that all belong in the lowest node of the tree.
@@ -134,7 +128,7 @@ media-types address token = each (\media -> do
 low-keys: Nat -> Nat -> List String
 low-keys count n = if count == 0 then [] else
   let key = nat-to-string n
-  in if key-height (string-to-bytes (string-concat "app.example.record/" key)) == 0
+  in if key-height (string/to-bytes (string/concat "app.example.record/" key)) == 0
     then key : low-keys (count - 1) (n + 1)
     else low-keys count (n + 1)
 
@@ -172,7 +166,7 @@ compatibility = do
       by-name address token login
       large-image address token
       media-types address token
-      let long = string-repeat 200000 "a"
+      let long = string/repeat 200000 "a"
       _ <- post address "putRecord" token (note "long" long) 200
       ()))
   full-node

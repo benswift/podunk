@@ -1,5 +1,5 @@
 -- The two calculations that shape a Merkle search tree.
-import data/bytes
+import data/bytes as bytes
 
 export key-height, common-prefix
 
@@ -9,7 +9,7 @@ key-height key = pairs (sha256-bytes key) 0
 
 pairs: Bytes -> Nat -> Nat
 pairs digest pos =
-  if pos < bytes-len digest then case bytes-get digest pos of
+  if pos < bytes/len digest then case bytes/get digest pos of
     0 -> 4 + pairs digest (pos + 1)
     byte | byte < 4 -> 3
     byte | byte < 16 -> 2
@@ -18,11 +18,11 @@ pairs digest pos =
   else 0
 
 -- | The bound on the result lets callers slice `right` without a check.
-common-prefix: Bytes -> (right: Bytes) -> { n: Nat | n <= bytes-len right }
+common-prefix: Bytes -> (right: Bytes) -> { n: Nat | n <= bytes/len right }
 common-prefix left right = prefix-from left right 0
 
-prefix-from: (pos <= bytes-len right) => Bytes -> (right: Bytes) -> (pos: Nat) -> { n: Nat | n <= bytes-len right }
+prefix-from: (pos <= bytes/len right) => Bytes -> (right: Bytes) -> (pos: Nat) -> { n: Nat | n <= bytes/len right }
 prefix-from left right pos =
-  if pos < bytes-len left && pos < bytes-len right then
-    if bytes-get left pos == bytes-get right pos then prefix-from left right (pos + 1) else pos
+  if pos < bytes/len left && pos < bytes/len right then
+    if bytes/get left pos == bytes/get right pos then prefix-from left right (pos + 1) else pos
   else pos

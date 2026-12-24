@@ -4,18 +4,15 @@ import blobs
 import check
 import config (read-file)
 import content
-import data/path (path-from-string)
-import data/result
-import data/string
-import effect/fs (fs-metadata)
-import function/combinators (const)
+import data/path as path
+import data/result as result
+import effect/fs as fs
 import identity
-import relation/eq
 import repository (verify-repo)
-import repository as repo
+import repository as repository
 import signer (local-public)
 import storage
-import syntax
+import identifiers
 
 export RecoveryError (..), recover-account
 
@@ -30,16 +27,16 @@ data RecoveryError
 -- `startup`, because a missing backup must not create a new head.
 recover-account: Did -> Cid -> String -> [IO] Result RecoveryError Unit
 recover-account did expected pin-file = do
-  _ <-? map-err (const BackupMissing) (fs-metadata (path-from-string "repo.sqlite"))
-  pinned <-? option-to-result BackupMissing (read-file pin-file)
-  seed <-? option-to-result BackupMissing (read-file "mldsa.seed")
-  public <-? option-to-result BackupInvalid (public-bytes seed)
+  _ <-? map-err (const BackupMissing) (fs/metadata (path/from-string "repo.sqlite"))
+  pinned <-? result/from-option BackupMissing (read-file pin-file)
+  seed <-? result/from-option BackupMissing (read-file "mldsa.seed")
+  public <-? result/from-option BackupInvalid (public-bytes seed)
   _ <-? expect (public == pinned) BackupInvalid
-  snapshot <-? option-to-result BackupInvalid load-snapshot
+  snapshot <-? result/from-option BackupInvalid load-snapshot
   _ <-? expect (authentic pinned snapshot.archive snapshot.attestation) BackupInvalid
-  key <-? option-to-result BackupInvalid local-public
-  source <-? option-to-result BackupInvalid (verify-repo (Identity { did, key }) snapshot.archive)
-  _ <-? expect (repo/head-cid source == expected) BackupInvalid
+  key <-? result/from-option BackupInvalid local-public
+  source <-? result/from-option BackupInvalid (verify-repo (Identity { did, key }) snapshot.archive)
+  _ <-? expect (repository/head-cid source == expected) BackupInvalid
   stored <- blobs-valid (linked-blobs source)
   _ <-? expect stored BlobMissing
-  option-to-result GrantsNotCleared (clear-restored-grants snapshot.packed)
+  result/from-option GrantsNotCleared (clear-restored-grants snapshot.packed)

@@ -1,15 +1,13 @@
 -- Requests to other services on this host.
 import check
 import clock (Deadline, deadline-in)
-import data/bytes
-import data/bytes/build (bytes-concat)
-import data/list
-import data/machine
-import data/option
-import data/result
-import data/string
-import effect/net
-import text/http
+import data/bytes as bytes
+import data/bytes/build as build
+import data/string as string
+import effect/net (Socket)
+import effect/net as net
+import text/http (req-with-header, req-with-host, WireResponse)
+import text/http as http
 import text/strconv (parse-uint)
 
 export Port, parse-port, loopback-get
@@ -20,7 +18,7 @@ data Port
 
 parse-port: String -> Option Port
 parse-port text = do
-  number <-? result-to-option (parse-uint text 10 16)
+  number <-? to-option (parse-uint text 10 16)
   _ <-? ensure (number > 0)
   Some (Port number)
 
@@ -33,32 +31,32 @@ max-response-bytes = 2000000
 -- The request asks for `Connection: close`, so the response ends with the
 -- connection and must fill it exactly.
 #[diverges]
-receive: Socket -> Deadline -> Nat -> List Bytes -> [IO] Option HttpWireResponse
+receive: Socket -> Deadline -> Nat -> List Bytes -> [IO] Option WireResponse
 receive sock deadline size parts = do
-  chunk <-? result-to-option (net-read-deadline sock 16384 deadline)
-  let total = size + bytes-len chunk
+  chunk <-? to-option (net/read-deadline sock 16384 deadline)
+  let total = size + bytes/len chunk
   _ <-? ensure (total <= max-response-bytes)
-  if bytes-len chunk /= 0 then receive sock deadline total (chunk : parts) else do
-    (response, used) <-? result-to-option
-      (http-parse-response-limit "GET" max-header-bytes max-response-bytes (bytes-concat (reverse parts)))
+  if bytes/len chunk /= 0 then receive sock deadline total (chunk : parts) else do
+    (response, used) <-? to-option
+      (http/parse-response-limit "GET" max-header-bytes max-response-bytes (build/concat (reverse parts)))
     _ <-? ensure (used == size)
     Some response
 
-exchange: Socket -> Deadline -> Bytes -> [IO] Option HttpWireResponse
+exchange: Socket -> Deadline -> Bytes -> [IO] Option WireResponse
 exchange sock deadline request = do
-  written <-? result-to-option (net-write-deadline sock request deadline)
-  _ <-? ensure (wrapping-u64-to-i64 written == bytes-len-i64 request)
+  written <-? to-option (net/write-deadline sock request deadline)
+  _ <-? ensure (wrapping-u64-to-i64 written == bytes/len-i64 request)
   receive sock deadline 0 []
 
 -- | One GET to a port on this host, within three seconds. The token, if
 -- any, becomes the Authorization header.
-loopback-get: Port -> String -> Option String -> [IO] Option HttpWireResponse
+loopback-get: Port -> String -> Option String -> [IO] Option WireResponse
 loopback-get (Port port) target token = do
   deadline <- deadline-in 3000
-  let host = string-concat "127.0.0.1:" (string-from-u64 port)
-  let request = req-with-header (req-with-host (http-new-request "GET" target (bytes-new 0)) host) "Connection" "close"
+  let host = string/concat "127.0.0.1:" (string/from-u64 port)
+  let request = req-with-header (req-with-host (http/new-request "GET" target (bytes/new 0)) host) "Connection" "close"
   let authorised = maybe request (req-with-header request "Authorization") token
-  sock <-? result-to-option (net-connect-deadline "127.0.0.1" port deadline)
-  response <- exchange sock deadline (http-render-request authorised)
-  _ <- ignore (net-close sock)
+  sock <-? to-option (net/connect-deadline "127.0.0.1" port deadline)
+  response <- exchange sock deadline (http/render-request authorised)
+  _ <- ignore (net/close sock)
   response

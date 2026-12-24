@@ -2,10 +2,9 @@
 import account
 import buffer
 import check
-import data/bytes
-import data/nat
-import data/option
-import data/string
+import data/bytes as bytes
+import data/nat as nat
+import data/string as string
 import event
 import formats (parse-datetime)
 import identity
@@ -42,18 +41,18 @@ data Next (last: Nat)
 latest: [IO] Option Nat
 latest = do
   seq <- bound-raw 1
-  checked-nat-from-i64 seq
+  nat/checked-from-i64 seq
 
 -- | The first retained sequence number. Zero from the shim means there is none.
 earliest: [IO] Option Nat
 earliest = do
   seq <- bound-raw 0
-  first <-? checked-nat-from-i64 seq
+  first <-? nat/checked-from-i64 seq
   if first == 0 then None else Some first
 
 event-kind: Nat -> [IO] Option EventKind
 event-kind position = do
-  seq <-? checked-nat-to-i64 position
+  seq <-? nat/checked-to-i64 position
   case event-kind-raw seq of
     0 -> Some CommitEvent
     1 -> Some (AccountEvent Deactivated)
@@ -67,15 +66,15 @@ type Row = (Stamp, Bytes)
 -- timestamp and then the payload. The inner None means there is no such row.
 read-row: (I64 -> I64 -> I64 -> [IO] I64) -> Nat -> [IO] Option (Option Row)
 read-row read position = do
-  seq <-? checked-nat-to-i64 position
+  seq <-? nat/checked-to-i64 position
   size <- read seq 0 0
-  n <-? checked-nat-from-i64 size
+  n <-? nat/checked-from-i64 size
   if n == 0 then Some None else do
-    let raw = bytes-new n
+    let raw = bytes/new n
     count <- hold raw (read seq (bytes-data raw) size)
     _ <-? ensure (count == size)
     (written, payload) <-? split-bytes 24 raw
-    text <-? string-from-bytes written
+    text <-? string/from-bytes written
     time <-? parse-datetime text
     Some (Some (Stamp { seq, time }, payload))
 

@@ -4,22 +4,18 @@ import blockset
 import buffer
 import category/foldable (maximum)
 import category/functor ((<$>))
-import category/traversable
 import cbor (encode, decode, max-entries)
 import check
 import content
-import data/bytes
-import data/list
-import data/nat
-import data/option
-import data/string
+import data/bytes as bytes
+import data/nat as nat
+import data/option as option
+import data/string as string
 import model
 import mst
-import path
-import relation/eq
-import relation/ord
-import syntax (key-char)
+import repo-path
 import strings (cut)
+import identifiers (key-char)
 
 export TreeKey, tree-key, record-key, render-tree-key
 export Tree, Lookup (..), plant, open-tree, root, nodes, entries, lookup-key, insert, remove, prove
@@ -32,7 +28,7 @@ data TreeKey
 
 tree-key: String -> Option TreeKey
 tree-key name = do
-  _ <-? ensure (string-byte-length name <= 1024)
+  _ <-? ensure (string/byte-length name <= 1024)
   (collection, key) <-? cut "/" name
   _ <-? ensure (part-ok collection && part-ok key)
   Some (TreeKey name)
@@ -79,11 +75,11 @@ fields previous items = case items of
   [] -> []
   item : rest ->
     let
-      name = string-to-bytes item.name
-      shared = common-prefix (string-to-bytes previous) name
+      name = string/to-bytes item.name
+      shared = common-prefix (string/to-bytes previous) name
     in Fields [
-      ("p", Integer (nat-to-i64 shared)),
-      ("k", Binary (slice name shared (bytes-len name - shared))),
+      ("p", Integer (nat/to-i64 shared)),
+      ("k", Binary (slice name shared (bytes/len name - shared))),
       ("v", Link item.cid),
       ("t", link item.right)] : fields item.name rest
 
@@ -96,7 +92,7 @@ node: Subtree -> List Entry -> Option Subtree
 node left items = case (left, items) of
   (Bare, []) -> Some Bare
   _ -> do
-    _ <-? ensure (list-length items <= max-entries)
+    _ <-? ensure (length-nat items <= max-entries)
     Some (Open (seal-node left items) left items)
 
 -- | The block at the root. An empty tree is a node without entries.
@@ -117,7 +113,7 @@ item-before left item after = Span { left, entries = Entry { ..item, right = aft
 data Leaf = { name: String, level: Nat, cid: Cid }
 
 leaf: (TreeKey, Cid) -> Leaf
-leaf (TreeKey name, cid) = Leaf { name, level = key-height (string-to-bytes name), cid }
+leaf (TreeKey name, cid) = Leaf { name, level = key-height (string/to-bytes name), cid }
 
 -- | The leaves of one node, split around the entries at its own height.
 data Layer
@@ -157,7 +153,7 @@ plant: List (TreeKey, Cid) -> Option Tree
 plant index = do
   let leaves = sort-by (comparing (.name)) (map leaf index)
   _ <-? ensure (rising (map (.name) leaves))
-  let height = from-option 0 (maximum (map (.level) leaves))
+  let height = option/from 0 (maximum (map (.level) leaves))
   top <-? grow height leaves
   Some (Tree { height, top })
 
@@ -176,24 +172,24 @@ nodes tree = case tree.top of
 
 below: Subtree -> List Block
 below subtree = case subtree of
-  Open block left items -> block : append-list (below left) (below-items items)
+  Open block left items -> block : append (below left) (below-items items)
   _ -> []
 
 below-items: List Entry -> List Block
 below-items items = case items of
   [] -> []
-  item : rest -> append-list (below item.right) (below-items rest)
+  item : rest -> append (below item.right) (below-items rest)
 
 -- | The visible keys and record CIDs in key order.
 listed: Subtree -> List (String, Cid)
 listed subtree = case subtree of
-  Open _ left items -> append-list (listed left) (listed-items items)
+  Open _ left items -> append (listed left) (listed-items items)
   _ -> []
 
 listed-items: List Entry -> List (String, Cid)
 listed-items items = case items of
   [] -> []
-  item : rest -> (item.name, item.cid) : append-list (listed item.right) (listed-items rest)
+  item : rest -> (item.name, item.cid) : append (listed item.right) (listed-items rest)
 
 -- | Whether every node of the tree is there.
 complete: Subtree -> Bool
@@ -258,7 +254,7 @@ cover-span keys low left items = case items of
   item : rest -> do
     first <-? cover (within low (Some item.name) keys) left
     others <-? cover-span keys (Some item.name) item.right rest
-    Some (append-list first others)
+    Some (append first others)
 
 within: Option String -> Option String -> List String -> List String
 within low high keys = filter (\key -> maybe True (key >= _) low && maybe True (key <= _) high) keys
@@ -339,7 +335,7 @@ raise levels subtree = if levels == 0 then Some subtree else do
 -- edit needs a sealed node or would overfill one.
 insert: TreeKey -> Cid -> Tree -> Option Tree
 insert (TreeKey name) cid tree = do
-  let level = key-height (string-to-bytes name)
+  let level = key-height (string/to-bytes name)
   let height = case tree.top of
         Bare -> level
         _ -> tree.height
@@ -435,7 +431,7 @@ load-entries blocks height previous items = case items of
   [] -> Some []
   Fields [("k", Binary suffix), ("p", Integer shared), ("t", after), ("v", Link cid)] : rest -> do
     TreeKey name <-? expand-key previous shared suffix
-    _ <-? ensure (key-height (string-to-bytes name) == height)
+    _ <-? ensure (key-height (string/to-bytes name) == height)
     right <-? load-child blocks height after
     others <-? load-entries blocks height name rest
     Some (Entry { name, cid, right } : others)
@@ -443,11 +439,11 @@ load-entries blocks height previous items = case items of
 
 expand-key: String -> I64 -> Bytes -> Option TreeKey
 expand-key previous shared suffix = do
-  size <-? checked-nat-from-i64 shared
-  prefix <-? try-slice (string-to-bytes previous) 0 size
-  start <-? string-from-bytes prefix
-  end <-? string-from-bytes suffix
-  tree-key (string-concat start end)
+  size <-? nat/checked-from-i64 shared
+  prefix <-? try-slice (string/to-bytes previous) 0 size
+  start <-? string/from-bytes prefix
+  end <-? string/from-bytes suffix
+  tree-key (string/concat start end)
 
 -- Trees that are built for one question.
 

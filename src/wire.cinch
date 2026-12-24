@@ -2,22 +2,19 @@
 import category/functor ((<$>))
 import check
 import clock (Deadline, deadline-in)
-import data/bytes
-import data/bytes/build (bytes-concat)
-import data/list
-import data/machine
-import data/nat
-import data/option
-import data/result
-import data/string
-import effect/net
-import net/http/web-socket/frame (ws-compute-accept, ws-op-binary, ws-op-close, ws-op-ping, ws-op-pong, ws-close-normal, ws-close-protocol-error)
+import data/bytes as bytes
+import data/bytes/build as build
+import data/nat as nat
+import data/string as string
+import effect/net (Socket)
+import effect/net as net
+import net/http/web-socket/frame as frame
 import numbers
 import reply (single-header)
-import text/base64 (base64-decode, base64-encode)
-import text/http
+import text/base64 as base64
+import text/http (req-body, req-header, req-method, req-proto, req-query, WireRequest)
 import text/scan (string-downcase-ascii, string-split-on, string-strip)
-import text/url (url-values-get-all)
+import text/url as url
 
 export Start (..), parse-start, upgrade, send-event, poll-control, finish
 
@@ -26,13 +23,13 @@ data Start
   | Live
   | After Nat
 
-parse-start: HttpWireRequest -> Option Start
+parse-start: WireRequest -> Option Start
 parse-start request = do
-  params <-? result-to-option (req-query request)
-  case url-values-get-all (string-to-bytes "cursor") params of
+  params <-? to-option (req-query request)
+  case url/values-get-all (string/to-bytes "cursor") params of
     [] -> Some Live
     [raw] -> do
-      text <-? string-from-bytes raw
+      text <-? string/from-bytes raw
       (\seq -> After seq) <$> parse-nat 53 text
     _ -> None
 
@@ -40,19 +37,19 @@ upgrade-token: String -> Bool
 upgrade-token token = string-downcase-ascii (string-strip token) == "upgrade"
 
 -- | The response to a valid WebSocket upgrade request.
-upgrade: HttpWireRequest -> Option Bytes
+upgrade: WireRequest -> Option Bytes
 upgrade request = do
-  _ <-? ensure (req-method request == "GET" && req-proto request == "HTTP/1.1" && bytes-len (req-body request) == 0)
+  _ <-? ensure (req-method request == "GET" && req-proto request == "HTTP/1.1" && bytes/len (req-body request) == 0)
   _ <-? ensure (single-header request "Sec-WebSocket-Version" == Some "13")
   protocol <-? req-header request "Upgrade"
   tokens <-? req-header request "Connection"
   _ <-? ensure (string-downcase-ascii protocol == "websocket" && any upgrade-token (string-split-on "," tokens))
   key <-? single-header request "Sec-WebSocket-Key"
-  nonce <-? result-to-option (base64-decode key)
-  _ <-? ensure (bytes-len nonce == 16 && base64-encode nonce == key)
-  Some (string-to-bytes (string-concat-all [
+  nonce <-? to-option (base64/decode key)
+  _ <-? ensure (bytes/len nonce == 16 && base64/encode nonce == key)
+  Some (string/to-bytes (string/concat-all [
     "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ",
-    ws-compute-accept key,
+    frame/compute-accept key,
     "\r\n\r\n"]))
 
 -- | The bit of a frame's first byte that marks the end of a message.
@@ -60,15 +57,15 @@ final-bit: U8
 final-bit = 128
 
 -- | A whole message or control frame. Servers do not mask their frames.
-frame: U8 -> Bytes -> Bytes
-frame opcode payload =
+encode-frame: U8 -> Bytes -> Bytes
+encode-frame opcode payload =
   let
-    size = bytes-len payload
+    size = bytes/len payload
     length =
       if size <= 125 then big-endian 1 size
-      else if size <= 65535 then bytes-concat [big-endian 1 126, big-endian 2 size]
-      else bytes-concat [big-endian 1 127, big-endian 8 size]
-  in bytes-concat [bytes-from-u8s [bit-or-u8 final-bit opcode], length, payload]
+      else if size <= 65535 then build/concat [big-endian 1 126, big-endian 2 size]
+      else build/concat [big-endian 1 127, big-endian 8 size]
+  in build/concat [bytes/from-u8s [bit-or-u8 final-bit opcode], length, payload]
 
 -- | The frames that a subscriber may send.
 data Control
@@ -80,33 +77,33 @@ data Control
 
 send: Socket -> Bytes -> [IO] Option Unit
 send sock bytes = do
-  written <-? result-to-option (net-write sock bytes)
-  ensure (wrapping-u64-to-i64 written == bytes-len-i64 bytes)
+  written <-? to-option (net/write sock bytes)
+  ensure (wrapping-u64-to-i64 written == bytes/len-i64 bytes)
 
 send-event: Socket -> Bytes -> [IO] Option Unit
-send-event sock payload = send sock (frame ws-op-binary payload)
+send-event sock payload = send sock (encode-frame frame/op-binary payload)
 
 close: Socket -> U16 -> [IO] Unit
-close sock code = ignore (send sock (frame ws-op-close (big-endian 2 (u16-to-nat code))))
+close sock code = ignore (send sock (encode-frame frame/op-close (big-endian 2 (u16-to-nat code))))
 
 -- | Close normally.
 finish: Socket -> [IO] Unit
-finish sock = close sock ws-close-normal
+finish sock = close sock frame/close-normal
 
 -- | Answer a control frame if one is waiting. An idle poll uses the socket's
 -- read timeout. Once a frame starts, the rest must arrive by one deadline, so
 -- a trickled frame cannot hold the only thread.
 poll-control: Socket -> [IO] Option Unit
-poll-control sock = case net-read-timeout sock 2 of
-  Err NetTimedOut -> Some ()
+poll-control sock = case net/read-timeout sock 2 of
+  Err net/TimedOut -> Some ()
   Err _ -> None
   Ok start -> do
-    _ <-? ensure (bytes-len start > 0)
+    _ <-? ensure (bytes/len start > 0)
     deadline <- deadline-in 500
     header <-? read-up-to sock deadline 2 start
     case control-header header of
       None -> do
-        close sock ws-close-protocol-error
+        close sock frame/close-protocol-error
         None
       Some (control, size) -> do
         whole <-? read-up-to sock deadline (size + 6) header
@@ -114,33 +111,33 @@ poll-control sock = case net-read-timeout sock 2 of
 
 -- | Add to `start` until it has this many bytes.
 #[diverges]
-read-up-to: Socket -> Deadline -> (size: Nat) -> Bytes -> [IO] Option { out: Bytes | size <= bytes-len out }
+read-up-to: Socket -> Deadline -> (size: Nat) -> Bytes -> [IO] Option { out: Bytes | size <= bytes/len out }
 read-up-to sock deadline size start =
-  if size <= bytes-len start then Some start else do
-    missing <-? checked-nat-to-i64 (size - bytes-len start)
-    chunk <-? result-to-option (net-read-deadline sock (wrapping-i64-to-u64 missing) deadline)
-    _ <-? ensure (bytes-len chunk > 0)
-    read-up-to sock deadline size (bytes-concat [start, chunk])
+  if size <= bytes/len start then Some start else do
+    missing <-? nat/checked-to-i64 (size - bytes/len start)
+    chunk <-? to-option (net/read-deadline sock (wrapping-i64-to-u64 missing) deadline)
+    _ <-? ensure (bytes/len chunk > 0)
+    read-up-to sock deadline size (build/concat [start, chunk])
 
 -- | The kind and payload size of a masked control frame.
-control-header: (2 <= bytes-len header) => (header: Bytes) -> Option (Control, { size: Nat | size <= 125 })
+control-header: (2 <= bytes/len header) => (header: Bytes) -> Option (Control, { size: Nat | size <= 125 })
 control-header header = do
-  let opcode = bit-xor-u8 (bytes-get-u8 header 0) final-bit
-  let masked-size = unrefine (bytes-get header 1)
-  control <-? lookup opcode [(ws-op-ping, Ping), (ws-op-pong, Pong), (ws-op-close, Close)]
+  let opcode = bit-xor-u8 (bytes/get-u8 header 0) final-bit
+  let masked-size = unrefine (bytes/get header 1)
+  control <-? lookup opcode [(frame/op-ping, Ping), (frame/op-pong, Pong), (frame/op-close, Close)]
   if 128 <= masked-size && masked-size <= 253 then Some (control, masked-size - 128) else None
 
 -- | The payload behind a two-byte header and a four-byte mask, from the
 -- given position.
-unmask: (6 <= bytes-len whole) => (whole: Bytes) -> Nat -> List U8
+unmask: (6 <= bytes/len whole) => (whole: Bytes) -> Nat -> List U8
 unmask whole i =
-  if i + 6 < bytes-len whole then
-    bit-xor-u8 (bytes-get-u8 whole (i + 6)) (bytes-get-u8 whole (2 + nat-rem i 4)) : unmask whole (i + 1)
+  if i + 6 < bytes/len whole then
+    bit-xor-u8 (bytes/get-u8 whole (i + 6)) (bytes/get-u8 whole (2 + nat/rem i 4)) : unmask whole (i + 1)
   else []
 
 answer: Socket -> Control -> List U8 -> [IO] Option Unit
 answer sock control payload = case control of
-  Ping -> send sock (frame ws-op-pong (bytes-from-u8s payload))
+  Ping -> send sock (encode-frame frame/op-pong (bytes/from-u8s payload))
   Pong -> Some ()
   Close -> do
     finish sock

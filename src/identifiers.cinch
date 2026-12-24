@@ -3,15 +3,12 @@
 -- always passed its parser and rendering gives back the exact input.
 import category/functor ((<$>))
 import check
-import data/ascii
-import data/char
-import data/list
-import data/nat
-import data/option
-import data/string
-import json (from-text)
-import relation/eq
-import relation/ord
+import data/ascii (Ascii)
+import data/ascii as ascii
+import data/nat as nat
+import data/option as option
+import data/string as string
+import raw-json (from-text)
 import strings (cut, split, strip-prefix)
 import text/json/types (ToJSON, FromJSON, string-value)
 import text/scan (string-downcase-ascii)
@@ -88,9 +85,9 @@ key-char c = is-ascii-alpha-numeric c || elem c ['.', '-', '_', ':', '~']
 
 parse-key: String -> Option RecordKey
 parse-key text = do
-  _ <-? ensure (text /= "" && string-byte-length text <= 512 && text /= "." && text /= "..")
+  _ <-? ensure (text /= "" && string/byte-length text <= 512 && text /= "." && text /= "..")
   _ <-? ensure (all key-char (unpack text))
-  RecordKey <$> to-ascii text
+  RecordKey <$> ascii/to text
 
 tid-char: Char -> Bool
 tid-char c = (c >= '2' && c <= '7') || is-ascii-lower c
@@ -98,8 +95,8 @@ tid-char c = (c >= '2' && c <= '7') || is-ascii-lower c
 parse-tid: String -> Option Tid
 parse-tid text = do
   first <-? head (unpack text)
-  _ <-? ensure (string-byte-length text == 13 && first <= 'j' && all tid-char (unpack text))
-  Tid <$> to-ascii text
+  _ <-? ensure (string/byte-length text == 13 && first <= 'j' && all tid-char (unpack text))
+  Tid <$> ascii/to text
 
 -- | Every TID is a valid record key.
 tid-key: Tid -> RecordKey
@@ -112,7 +109,7 @@ type ClockId = { n: Nat | n < 1024 }
 tid-digits: Nat -> Nat -> List Char -> List Char
 tid-digits width n acc =
   if width == 0 then acc
-  else tid-digits (width - 1) (nat-div n 32) (append-list (take 1 (drop (nat-rem n 32) tid-alphabet)) acc)
+  else tid-digits (width - 1) (nat/div n 32) (append (take 1 (drop (nat/rem n 32) tid-alphabet)) acc)
 
 tid-alphabet: List Char
 tid-alphabet = unpack "234567abcdefghijklmnopqrstuvwxyz"
@@ -124,7 +121,7 @@ tid-at micros clock = parse-tid (pack (tid-digits 13 (micros * 1024 + clock) [])
 -- | The microsecond of a TID, from its first eleven digits.
 tid-micros: Tid -> Nat
 tid-micros tid =
-  foldl (\total c -> total * 32 + from-option 0 (elem-index c tid-alphabet)) 0 (take 11 (unpack (render-tid tid)))
+  foldl (\total c -> total * 32 + option/from 0 (elem-index c tid-alphabet)) 0 (take 11 (unpack (render-tid tid)))
 
 -- | A TID later than the last one: the present if the clock has moved on,
 -- and otherwise the microsecond after the last.
@@ -134,7 +131,7 @@ tid-after last now = if now > last then Some now else tid-at (tid-micros last + 
 -- | The TID for the same microsecond with another clock identifier, which
 -- fills the last two digits.
 tid-beside: Tid -> ClockId -> Option Tid
-tid-beside tid clock = parse-tid (pack (append-list (take 11 (unpack (render-tid tid))) (tid-digits 2 clock [])))
+tid-beside tid clock = parse-tid (pack (append (take 11 (unpack (render-tid tid))) (tid-digits 2 clock [])))
 
 did-end: Char -> Bool
 did-end c = is-ascii-alpha-numeric c || elem c ['.', '_', '-']
@@ -144,7 +141,7 @@ did-char c = did-end c || c == ':' || c == '%'
 
 parse-did: String -> Option Did
 parse-did text = do
-  _ <-? ensure (string-byte-length text <= 2048)
+  _ <-? ensure (string/byte-length text <= 2048)
   body <-? strip-prefix "did:" text
   (method, name) <-? cut ":" body
   final <-? last (unpack name)
@@ -165,7 +162,7 @@ starts-alpha chars = maybe False is-ascii-alpha (head chars)
 
 parse-handle: String -> Option Handle
 parse-handle text = do
-  _ <-? ensure (string-byte-length text <= 253)
+  _ <-? ensure (string/byte-length text <= 253)
   let labels = split '.' text
   top <-? last labels
   _ <-? ensure (length labels >= 2 && all label-ok labels && starts-alpha top)
@@ -174,13 +171,13 @@ parse-handle text = do
 -- | A reversed domain of at least two labels, then an alphanumeric name.
 parse-nsid: String -> Option Nsid
 parse-nsid text = do
-  _ <-? ensure (string-byte-length text <= 317)
+  _ <-? ensure (string/byte-length text <= 317)
   let labels = split '.' text
   name <-? last labels
   authority <-? init labels
   first <-? head authority
   _ <-? ensure (length authority >= 2 && all label-ok authority && starts-alpha first)
-  _ <-? ensure (string-byte-length text <= list-length name + 254)
+  _ <-? ensure (string/byte-length text <= length-nat name + 254)
   _ <-? ensure (length name <= 63 && starts-alpha name && all is-ascii-alpha-numeric name)
   Some (Nsid text)
 

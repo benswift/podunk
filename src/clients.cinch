@@ -2,20 +2,16 @@
 -- server accepts.
 import check
 import config (oauth-client)
-import data/bytes
-import data/json
-import data/list
-import data/option
-import data/string
-import json (field, from-text, text-field, texts, parse)
+import data/bytes as bytes
+import data/string as string
+import raw-json (field, from-text, text-field, texts, parse)
 import loopback (loopback-get, parse-port)
 import model (record-from-json)
-import relation/eq
 import reply (is-json)
 import scopes
 import strings (cut, strip-prefix)
-import syntax
-import text/http
+import identifiers
+import text/http (resp-body, resp-header-values, resp-status)
 import text/json/types (ToJSON, FromJSON, string-value)
 
 export Client, parse-client, render-client
@@ -62,10 +58,10 @@ max-metadata-bytes = 16384
 is-registered: String -> String -> Permissions -> [IO] Bool
 is-registered client callback scope = is-some (do
   known <-? oauth-client
-  let base = string-concat "https://" (render-handle known.host)
-  _ <-? ensure (client == string-concat base "/oauth-client-metadata.json" && callback == string-concat base "/callback")
+  let base = string/concat "https://" (render-handle known.host)
+  _ <-? ensure (client == string/concat base "/oauth-client-metadata.json" && callback == string/concat base "/callback")
   response <-? loopback-get known.port "/oauth-client-metadata.json" None
-  _ <-? ensure (resp-status response == 200 && bytes-len (resp-body response) <= max-metadata-bytes)
+  _ <-? ensure (resp-status response == 200 && bytes/len (resp-body response) <= max-metadata-bytes)
   _ <-? ensure (case resp-header-values response "Content-Type" of
     [value] -> is-json value
     _ -> False)

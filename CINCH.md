@@ -37,10 +37,10 @@ as `data/char`.
 
 | To see | Read |
 | --- | --- |
-| a type that only its parser can make | `Nsid` in src/syntax.cinch |
-| a length or a limit proved in a type | `slice` in src/buffer.cinch, `ClockId` in src/syntax.cinch |
+| a type that only its parser can make | `Nsid` in src/identifiers.cinch |
+| a length or a limit proved in a type | `slice` in src/buffer.cinch, `ClockId` in src/identifiers.cinch |
 | a type parameter that exists only for the checker | `Table` in src/tickets.cinch |
-| JSON instances, derived and written by hand | `Grant` in src/grants.cinch, `Did` in src/syntax.cinch |
+| JSON instances, derived and written by hand | `Grant` in src/grants.cinch, `Did` in src/identifiers.cinch |
 | a linear resource that every path releases | `Lease` in src/signer.cinch |
 | a pure check inside a small effectful function | `record-ok` in src/lexicon.cinch |
 | early exit with one error type | `write-records` in src/writes.cinch |

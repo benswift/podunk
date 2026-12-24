@@ -1,28 +1,27 @@
 -- Copying byte ranges, and passing buffers to C.
-import data/bytes
-import data/option
+import data/bytes as bytes
 
 export slice, try-slice, split-bytes, hold
 
 -- | Copy a range the caller has already proved to be in bounds.
-slice: (start + size <= bytes-len input) => (input: Bytes) -> (start: Nat) -> (size: Nat) -> { out: Bytes | bytes-len out == size }
+slice: (start + size <= bytes/len input) => (input: Bytes) -> (start: Nat) -> (size: Nat) -> { out: Bytes | bytes/len out == size }
 slice input start size =
   let
-    out = bytes-new size
-    _ = bytes-copy-range out input 0 start size
+    out = bytes/new size
+    _ = bytes/copy-range out input 0 start size
   in out
 
 -- | Copy a range computed from untrusted input.
-try-slice: Bytes -> Nat -> (size: Nat) -> Option { out: Bytes | bytes-len out == size }
+try-slice: Bytes -> Nat -> (size: Nat) -> Option { out: Bytes | bytes/len out == size }
 try-slice input start size =
-  if start + size <= bytes-len input then Some (slice input start size) else None
+  if start + size <= bytes/len input then Some (slice input start size) else None
 
 -- | Copy the parts before and after a position.
-split-bytes: (n: Nat) -> (input: Bytes) -> Option ({ front: Bytes | bytes-len front == n }, { back: Bytes | n + bytes-len back == bytes-len input })
+split-bytes: (n: Nat) -> (input: Bytes) -> Option ({ front: Bytes | bytes/len front == n }, { back: Bytes | n + bytes/len back == bytes/len input })
 split-bytes n input =
-  if n <= bytes-len input then Some (slice input 0 n, slice input n (bytes-len input - n)) else None
+  if n <= bytes/len input then Some (slice input 0 n, slice input n (bytes/len input - n)) else None
 
 -- | Keep a buffer alive until a foreign call that borrowed its address returns.
 #[inline(never)]
 hold: forall a. Bytes -> a -> a
-hold buffer result = let _ = bytes-len buffer in result
+hold buffer result = let _ = bytes/len buffer in result

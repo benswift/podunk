@@ -1,16 +1,12 @@
 -- Moving an account: from the official PDS, and to a new signing key.
-import algebra/semigroup
-import data/json
-import data/list
-import data/string
-import effect/test
-import effect/throw
+import algebra/semigroup ((<>))
+import data/string as string
+import effect/test as test
+import effect/throw (Throw)
 import live/database
 import live/harness
 import live/local
 import live/web
-import relation/eq
-import relation/ord
 
 export move-cases
 
@@ -45,9 +41,9 @@ migration = with-folder (\root -> do
   store damaged shorter
   importing 4 [did, signing, head, damaged]
   let good = [did, signing, head, archive]
-  let blob = string-concat-all [account, "/blobs/", cid]
+  let blob = string/concat-all [account, "/blobs/", cid]
   importing 8 good
-  store blob (string-to-bytes "damaged")
+  store blob (string/to-bytes "damaged")
   importing 8 good
   absent (account <> "/repo.sqlite")
   pixel <- load-bytes (root <> "/pixel")
@@ -139,7 +135,7 @@ rotation = with-folder (\root -> do
   ends-with 4 fresh program ["import", test-did, before, last, second]
   ends-with 0 fresh program ["import", test-did, after, last, second])
 
-move-cases: [IO] List TestCase
+move-cases: [IO] List test/Case
 move-cases = do
   moved <- scenario "import from the official PDS" migration
   rotated <- scenario "a new signing key for a did:web account" rotation

@@ -1,10 +1,8 @@
 -- An account's identity and its did:web document.
-import data/json
-import data/option
-import data/string
-import json (object, array, strings)
+import data/string as string
+import raw-json (object, array, strings)
 import signatures
-import syntax
+import identifiers
 
 export Identity (..), parse-identity, web-document
 
@@ -25,16 +23,16 @@ web-document identity name =
     did = render-did identity.did
     host = render-handle name
     method = object [
-      ("id", JStr (string-concat did "#atproto")),
+      ("id", JStr (string/concat did "#atproto")),
       ("type", JStr "Multikey"),
       ("controller", JStr did),
       ("publicKeyMultibase", JStr (render-multikey identity.key))]
     service = object [
       ("id", JStr "#atproto_pds"),
       ("type", JStr "AtprotoPersonalDataServer"),
-      ("serviceEndpoint", JStr (string-concat "https://" host))]
-  in if did /= string-concat "did:web:" host then None else Some (object [
+      ("serviceEndpoint", JStr (string/concat "https://" host))]
+  in if did /= string/concat "did:web:" host then None else Some (object [
     ("id", JStr did),
-    ("alsoKnownAs", strings [string-concat "at://" host]),
+    ("alsoKnownAs", strings [string/concat "at://" host]),
     ("verificationMethod", array [method]),
     ("service", array [service])])

@@ -3,16 +3,13 @@ import car
 import cbor (encode)
 import commit
 import content
-import data/list
-import data/option
 import identity
-import function/combinators (snd)
 import model
-import path
+import repo-path
 import repository (VerifiedRepo, Draft, draft-commit, accept)
 import signatures
 import signer
-import syntax
+import identifiers
 import tree
 
 export Assembled (..), local-repo, once-repo, next-repo
@@ -27,7 +24,7 @@ assemble sign owner rev records = do
   let commit = Commit { owner, rev, root = block-cid root }
   signed <-? sign (signed-bytes commit)
   let payloads = map snd blocks
-  let archive = write-car (seal-commit commit signed.sig) (root : append-list nodes payloads)
+  let archive = write-car (seal-commit commit signed.sig) (root : append nodes payloads)
   Some (Assembled { public = signed.public, archive })
 
 -- | Build a repository signed by the account key.

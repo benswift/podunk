@@ -2,18 +2,16 @@
 import check
 import clock
 import config
-import data/json
-import data/nat
-import data/option
-import data/string
-import effect/random (random-hex)
-import json (object)
+import data/string as string
+import effect/random as random
+import raw-json (object)
 import jwt
 import loopback (loopback-get)
 import signatures (signature-bytes)
 import signer (sign-local)
-import syntax
-import text/http
+import identifiers
+import text/http (resp-body, resp-status, WireResponse)
+import text/http as http
 
 export ViewMethod (..), view-query
 
@@ -35,25 +33,25 @@ method-name method = case method of
 service-token: Did -> Did -> ViewMethod -> [IO] Option String
 service-token owner audience method = do
   now <-? now-seconds
-  nonce <- random-hex 16
+  nonce <- random/hex 16
   let header = object [("alg", JStr "ES256"), ("typ", JStr "JWT")]
   let claims = object [
         ("iss", JStr (render-did owner)),
         ("aud", JStr (render-did audience)),
         ("lxm", JStr (method-name method)),
         ("jti", JStr nonce),
-        ("iat", JNum (nat-to-int now)),
-        ("exp", JNum (nat-to-int (now + 60)))]
+        ("iat", JNum (to-int now)),
+        ("exp", JNum (to-int (now + 60)))]
   let input = signing-input header claims
-  signed <-? sign-local (string-to-bytes input)
+  signed <-? sign-local (string/to-bytes input)
   Some (attach input (signature-bytes signed.sig))
 
 -- | Forward a query to the configured AppView with a fresh service token.
-view-query: Did -> ViewMethod -> String -> [IO] Option HttpWireResponse
+view-query: Did -> ViewMethod -> String -> [IO] Option WireResponse
 view-query owner method query = do
   service <-? appview
   token <-? service-token owner service.did method
-  upstream <-? loopback-get service.port (string-concat-all ["/xrpc/", method-name method, "?", query]) (Some (string-concat "Bearer " token))
+  upstream <-? loopback-get service.port (string/concat-all ["/xrpc/", method-name method, "?", query]) (Some (string/concat "Bearer " token))
   let status = resp-status upstream
   _ <-? ensure (status == 200 || (status >= 400 && status < 600))
-  Some (http-response-bytes status "application/json" (resp-body upstream))
+  Some (http/response-bytes status "application/json" (resp-body upstream))

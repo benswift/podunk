@@ -1,27 +1,22 @@
 -- Two commits through the pinned Indigo relay, directly and through Caddy.
-import algebra/semigroup
+import algebra/semigroup ((<>))
 import category/functor ((<$>))
-import data/bytes
-import data/json
-import data/list
-import data/option
-import data/result
-import data/string
-import effect/http
-import effect/process
-import effect/test
-import effect/throw
-import json (array, object)
+import data/bytes as bytes
+import data/list (concat)
+import data/string as string
+import effect/http as http
+import effect/process (child-wait, child-write-stdin)
+import effect/test as test
+import effect/throw (Throw)
+import raw-json (array, object)
 import live/edge
 import live/harness
 import live/local
 import live/web
 import numbers
-import relation/eq
 import strings (strip-prefix)
-import text/json (print-json)
+import text/json as json
 import text/scan (string-strip)
-import text/show (nat-to-string)
 
 export relay-cases
 
@@ -35,23 +30,23 @@ forwarded address state options document token = do
   run "mkdir" [state]
   let relay = Launch { program = ".work/test-relay", args = concat [take 1 options, [state], drop 1 options], folder = None, env = [("LOG_ENABLED", "false")] }
   with-child relay (\child -> do
-    sent <- child-write-stdin child (string-to-bytes (print-json document <> "\n"))
-    _ <- need "the relay reads the DID document" (result-to-option sent)
+    sent <- child-write-stdin child (string/to-bytes (json/print document <> "\n"))
+    _ <- need "the relay reads the DID document" (to-option sent)
     ready <- read-line child
     expect "the relay subscribes" (ready == "subscribed")
     first <- commit address token "first"
     second <- commit address token "second"
     printed <- read-rest child
-    expect "the relay forwards both commits" (string-strip printed == string-concat-all [first, "\n", second])
+    expect "the relay forwards both commits" (string-strip printed == string/concat-all [first, "\n", second])
     ended <- child-wait child
-    expect "the relay succeeds" (result-to-option ended == Some 0))
+    expect "the relay succeeds" (to-option ended == Some 0))
 
 commit: String -> String -> String -> [IO, Throw String] String
 commit address token text = do
   result <- post address "putRecord" token (note "one" text) 200
   cid <- text-at ["commit", "cid"] result
   rev <- text-at ["commit", "rev"] result
-  string-concat-all ["commit ", cid, " ", rev]
+  string/concat-all ["commit ", cid, " ", rev]
 
 -- | The official test PDS has no public DID document, so make one.
 reference-document: Json -> [Throw String] Json
@@ -120,8 +115,8 @@ hidden: String -> String -> Edge -> [IO, Throw String] Unit
 hidden address token edge = do
   let archive = "/xrpc/com.atproto.sync.getRepo?did=" <> test-did
   before <- fetch edge "GET" archive 200
-  expect "the archive is public" (bytes-len before > 0)
-  switched address token "deactivateAccount" (Some (string-to-bytes "{}"))
+  expect "the archive is public" (bytes/len before > 0)
+  switched address token "deactivateAccount" (Some (string/to-bytes "{}"))
   active-is edge False
   raw <- fetch edge "GET" archive 400
   answer <- read-json "getRepo" raw
@@ -137,7 +132,7 @@ switched: String -> String -> String -> Option Bytes -> [IO, Throw String] Unit
 switched address token operation body = do
   response <- send address (Call { method = "POST", path = "/xrpc/com.atproto.server." <> operation,
     headers = json-type : bearer token, body })
-  expect (operation <> " succeeds") (http-status response == 200)
+  expect (operation <> " succeeds") (http/status response == 200)
 
 active-is: Edge -> Bool -> [IO, Throw String] Unit
 active-is edge wanted = do
@@ -146,7 +141,7 @@ active-is edge wanted = do
   active <- at ["active"] status
   same "active" active (JBool wanted)
 
-relay-cases: [IO] List TestCase
+relay-cases: [IO] List test/Case
 relay-cases = do
   a <- scenario "a relay for the official PDS" official
   b <- scenario "a relay for Podunk" direct

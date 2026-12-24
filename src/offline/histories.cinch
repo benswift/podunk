@@ -1,20 +1,19 @@
 -- Tree roots after long histories of writes, from the diamondback PDS. The
 -- files are in vendor/diamondback.
 import category/functor ((<$>))
-import category/traversable
+import category/traversable (traverse)
 import cbor (encode)
 import config (read-file)
 import content
-import data/json
-import data/list
-import data/nat
-import data/option
-import data/string
-import effect/test
-import json (field, items, parse, text, text-field)
+import data/int as int
+import data/list (concat)
+import data/option as option
+import data/string as string
+import effect/test (Check, assert)
+import effect/test as test
+import raw-json (field, items, parse, text, text-field)
 import model
 import offline/inputs
-import relation/eq
 import strings (split)
 import tree hiding (entries)
 
@@ -26,7 +25,7 @@ type Index = List (TreeKey, Cid)
 numbered: Json -> Option Cid
 numbered json = case json of
   JNum n -> do
-    small <-? checked-int-to-i64 n
+    small <-? int/checked-to-i64 n
     Some (identify DagCbor (encode (Fields [("n", Integer small)])))
   _ -> None
 
@@ -116,15 +115,15 @@ emptied json = do
 load-lines: String -> [IO] Option (List Json)
 load-lines name = do
   raw <-? read-file name
-  whole <-? string-from-bytes raw
-  traverse (\line -> parse (string-to-bytes line)) (filter (_ /= "") (map pack (split '\n' whole)))
+  whole <-? string/from-bytes raw
+  traverse (\line -> parse (string/to-bytes line)) (filter (_ /= "") (map pack (split '\n' whole)))
 
-history-cases: [IO] List TestCase
+history-cases: [IO] List test/Case
 history-cases = do
   histories <- load-lines "vendor/diamondback/sequences.jsonl"
   single <- load "vendor/diamondback/emptied.json"
   concat [
     maybe [broken "write histories"] (cases-for "write history" history) histories,
-    from-option [broken "emptied trees"] (do
+    option/from [broken "emptied trees"] (do
       json <-? single
       cases-for "emptied tree" emptied <$> items json)]

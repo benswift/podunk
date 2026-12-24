@@ -1,11 +1,9 @@
 -- Repository paths and `at://` URIs.
 import category/functor ((<$>))
 import check
-import data/option
-import data/string
-import relation/eq
+import data/string as string
 import strings (cut, strip-prefix)
-import syntax
+import identifiers
 
 export RepoPath (..), repo-path, parse-path, render-path
 export AtUri (..), parse-uri, render-uri
@@ -30,11 +28,11 @@ parse-path text = do
   repo-path nsid rkey
 
 render-path: RepoPath -> String
-render-path path = string-concat-all [render-nsid path.collection, "/", render-key path.key]
+render-path path = string/concat-all [render-nsid path.collection, "/", render-key path.key]
 
 parse-uri: String -> Option AtUri
 parse-uri text = do
-  _ <-? ensure (string-byte-length text <= 8192)
+  _ <-? ensure (string/byte-length text <= 8192)
   rest <-? strip-prefix "at://" text
   case cut "/" rest of
     None -> Repository <$> parse-identifier rest
@@ -43,7 +41,7 @@ parse-uri text = do
       or-else (Collection owner <$> parse-nsid target) (RecordUri owner <$> parse-path target)
 
 render-uri: AtUri -> String
-render-uri uri = string-concat "at://" (case uri of
+render-uri uri = string/concat "at://" (case uri of
   Repository owner -> render-identifier owner
-  Collection owner nsid -> string-concat-all [render-identifier owner, "/", render-nsid nsid]
-  RecordUri owner path -> string-concat-all [render-identifier owner, "/", render-path path])
+  Collection owner nsid -> string/concat-all [render-identifier owner, "/", render-nsid nsid]
+  RecordUri owner path -> string/concat-all [render-identifier owner, "/", render-path path])

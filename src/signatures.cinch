@@ -2,12 +2,9 @@
 import base58
 import buffer (hold, slice, split-bytes)
 import check
-import data/bytes
-import data/bytes/build (bytes-clone, bytes-concat)
-import data/list
-import data/option
-import data/string
-import relation/eq
+import data/bytes as bytes
+import data/bytes/build as build
+import data/string as string
 import strings (strip-prefix)
 
 export Curve (..), parse-algorithm, curve-code
@@ -21,13 +18,13 @@ data Curve
   deriving (Eq)
 
 -- | A compressed curve point.
-type Point = { bytes: Bytes | bytes-len bytes == 33 }
+type Point = { bytes: Bytes | bytes/len bytes == 33 }
 
 -- | A key and a signature keep copies, because Bytes is mutable.
 data PublicKey = { curve: Curve, point: Point } deriving (Eq)
 
 -- | The two halves of an ECDSA signature, 32 bytes each.
-type Compact = { bytes: Bytes | bytes-len bytes == 64 }
+type Compact = { bytes: Bytes | bytes/len bytes == 64 }
 
 data Signature
   | Signature Compact
@@ -46,16 +43,16 @@ key-curve: PublicKey -> Curve
 key-curve key = key.curve
 
 key-point: PublicKey -> Bytes
-key-point key = bytes-clone key.point
+key-point key = build/clone key.point
 
 compact-signature: Compact -> Signature
 compact-signature bytes = Signature (slice bytes 0 64)
 
 parse-signature: Bytes -> Option Signature
-parse-signature bytes = if bytes-len bytes == 64 then Some (compact-signature bytes) else None
+parse-signature bytes = if bytes/len bytes == 64 then Some (compact-signature bytes) else None
 
 signature-bytes: Signature -> Bytes
-signature-bytes (Signature bytes) = bytes-clone bytes
+signature-bytes (Signature bytes) = build/clone bytes
 
 -- | The JOSE name of the only algorithm used with each curve.
 parse-algorithm: String -> Option Curve
@@ -66,16 +63,16 @@ parse-algorithm name = case name of
 
 multicodec: Curve -> Bytes
 multicodec curve = case curve of
-  P256 -> bytes-from-list [128, 36]
-  K256 -> bytes-from-list [231, 1]
+  P256 -> bytes/from-list [128, 36]
+  K256 -> bytes/from-list [231, 1]
 
 -- | Whether the leading byte marks a compressed point.
 compressed: Point -> Bool
-compressed point = elem (bytes-get point 0) [2, 3]
+compressed point = bytes/get point 0 == 2 || bytes/get point 0 == 3
 
 parse-did-key: String -> Option PublicKey
 parse-did-key did = do
-  _ <-? ensure (string-byte-length did <= 60)
+  _ <-? ensure (string/byte-length did <= 60)
   digits <-? strip-prefix "did:key:z" did
   full <-? decode-base58 35 digits
   (tag, point) <-? split-bytes 2 full
@@ -85,7 +82,7 @@ parse-did-key did = do
 -- | A `did:key` whose algorithm and multibase spelling must both agree.
 parse-public-key: String -> String -> String -> Option PublicKey
 parse-public-key algorithm did multibase = do
-  _ <-? ensure (string-byte-length multibase <= 47)
+  _ <-? ensure (string/byte-length multibase <= 47)
   curve <-? parse-algorithm algorithm
   key <-? parse-did-key did
   digits <-? strip-prefix "z" multibase
@@ -94,7 +91,7 @@ parse-public-key algorithm did multibase = do
   Some key
 
 render-multikey: PublicKey -> String
-render-multikey key = string-concat "z" (encode-base58 (bytes-concat [multicodec key.curve, key.point]))
+render-multikey key = string/concat "z" (encode-base58 (build/concat [multicodec key.curve, key.point]))
 
 foreign import ccall "pds_verify" verify-raw: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
 
@@ -108,9 +105,9 @@ verify: PublicKey -> Bytes -> Signature -> [IO] Verdict
 verify key message (Signature sig) = do
   let point = key-point key
   status <- hold point (hold message (hold sig (verify-raw (curve-code key.curve)
-    (bytes-data point) (bytes-len-i64 point)
-    (bytes-data message) (bytes-len-i64 message)
-    (bytes-data sig) (bytes-len-i64 sig))))
+    (bytes-data point) (bytes/len-i64 point)
+    (bytes-data message) (bytes/len-i64 message)
+    (bytes-data sig) (bytes/len-i64 sig))))
   case status of
     1 -> Valid
     0 -> Invalid

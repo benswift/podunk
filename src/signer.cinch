@@ -1,9 +1,8 @@
 -- Signing keys. OpenSSL owns the private key and only the public key and
 -- signature cross back into Cinch.
 import buffer (hold, slice)
-import data/bytes
-import data/option
-import data/string
+import data/bytes as bytes
+import data/string as string
 import signatures
 
 export Signed (..), sign-once, sign-local, local-public
@@ -32,10 +31,10 @@ address lease = case lease of
 -- The shim writes a 33-byte compressed point, then a 64-byte signature.
 sign: Curve -> Ref Lease -> Bytes -> [IO] Option Signed
 sign curve lease message = do
-  let output = bytes-new 97
+  let output = bytes/new 97
   status <- hold message (hold output (sign-raw (address lease)
-    (bytes-data message) (bytes-len-i64 message)
-    (bytes-data output) (bytes-len-i64 output)))
+    (bytes-data message) (bytes/len-i64 message)
+    (bytes-data output) (bytes/len-i64 output)))
   if status /= 1 then None else do
     public <-? public-key curve (slice output 0 33)
     Some (Signed { public, sig = compact-signature (slice output 33 64) })
@@ -62,5 +61,5 @@ sign-local message = do
 -- protocol uses.
 local-public: [IO] Option PublicKey
 local-public = do
-  signed <-? sign-local (string-to-bytes "cinch-pds/offline-recovery-v1")
+  signed <-? sign-local (string/to-bytes "cinch-pds/offline-recovery-v1")
   Some signed.public

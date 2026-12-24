@@ -2,8 +2,6 @@
 import blockset
 import check
 import content
-import data/list
-import data/option
 import tree
 
 export restore-tree, restore-index

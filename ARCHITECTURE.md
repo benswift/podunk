@@ -53,7 +53,7 @@ hold the only thread.
 
 ## Identifiers and paths
 
-Only the parsers in src/syntax.cinch can make a DID, handle, NSID, record
+Only the parsers in src/identifiers.cinch can make a DID, handle, NSID, record
 key or TID. A `RepoPath` pairs an NSID with a record key. An `AtUri` is a
 repository, a collection or a record. Rendering gives back the exact input.
 There is no separate canonical form for comparing identities.

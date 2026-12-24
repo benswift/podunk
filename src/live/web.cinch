@@ -1,25 +1,19 @@
 -- HTTP requests to the servers under test, and JSON to send and expect.
-import algebra/semigroup
-import data/bytes
-import data/json
-import data/list
-import data/machine
-import data/option
-import data/result
-import data/string
-import effect/http
-import effect/throw
-import json (field, object, parse, text)
+import algebra/semigroup ((<>))
+import data/option as option
+import data/string as string
+import effect/http (MkHttpRequest)
+import effect/http as http
+import effect/throw (Throw, throw)
+import raw-json (field, object, parse, text)
 import live/harness
 import numbers
 import offline/inputs (same-json)
-import relation/eq
 import strings (strip-prefix)
-import text/json (print-json)
+import text/json as json
 import text/scan (string-starts-with)
-import text/show (nat-to-string)
 import text/strconv (parse-uint)
-import text/uri (uri-encode)
+import text/uri as uri
 
 export Call (..), port-of, send, send-to, bearer, json-type
 export query, query-as, post, procedure
@@ -38,7 +32,7 @@ json-type = ("Content-Type", "application/json")
 port-of: String -> [Throw String] U64
 port-of address = need ("not a loopback address: " <> address) (do
   port <-? first-of (strip-prefix "http://127.0.0.1:" address) (strip-prefix "https://127.0.0.1:" address)
-  result-to-option (parse-uint port 10 16))
+  to-option (parse-uint port 10 16))
 
 first-of: forall a. Option a -> Option a -> Option a
 first-of a b = case a of
@@ -48,38 +42,38 @@ first-of a b = case a of
 bearer: String -> List (String, String)
 bearer token = if token == "" then [] else [("Authorization", "Bearer " <> token)]
 
-send: String -> Call -> [IO, Throw String] HttpResponse
+send: String -> Call -> [IO, Throw String] http/Response
 send address request = do
   port <- port-of address
   narrow <- need "a port" (checked-u64-to-nat port)
   send-to "127.0.0.1" narrow request
 
-send-to: String -> Nat -> Call -> [IO, Throw String] HttpResponse
+send-to: String -> Nat -> Call -> [IO, Throw String] http/Response
 send-to host port request = do
   let headers = ("Connection", "close") : request.headers
-  reply <- http-request-max 8000000 (MkHttpRequest request.method host port request.path headers request.body)
+  reply <- http/request-max 8000000 (MkHttpRequest request.method host port request.path headers request.body)
   case reply of
     Ok response -> response
-    Err failure -> throw (string-concat-all [request.method, " ", request.path, ": ", render-http-error failure])
+    Err failure -> throw (string/concat-all [request.method, " ", request.path, ": ", http/render-error failure])
 
 -- | Check a response's status and media type.
-checked: String -> Nat -> String -> HttpResponse -> [Throw String] Bytes
+checked: String -> Nat -> String -> http/Response -> [Throw String] Bytes
 checked name status media response = do
-  let got = http-status response
-  expect (string-concat-all [name, ": status ", nat-to-string got, ", expected ", nat-to-string status]) (got == status)
-  let found = from-option "" (http-header response "Content-Type")
-  expect (string-concat-all [name, ": media type ", found]) (string-starts-with media found)
-  http-body response
+  let got = http/status response
+  expect (string/concat-all [name, ": status ", nat-to-string got, ", expected ", nat-to-string status]) (got == status)
+  let found = option/from "" (http/header response "Content-Type")
+  expect (string/concat-all [name, ": media type ", found]) (string-starts-with media found)
+  http/body response
 
 -- | An XRPC query without credentials.
 query-as: String -> String -> String -> List (String, String) -> Nat -> [IO, Throw String] Bytes
 query-as media address method params status = do
-  let path = string-concat-all ["/xrpc/com.atproto.", method, "?", form params]
+  let path = string/concat-all ["/xrpc/com.atproto.", method, "?", form params]
   response <- send address (Call { method = "GET", path, headers = [], body = None })
   checked method status media response
 
 form: List (String, String) -> String
-form params = string-join (map (\(name, value) -> string-concat-all [name, "=", uri-encode value]) params) "&"
+form params = string/join (map (\(name, value) -> string/concat-all [name, "=", uri/encode value]) params) "&"
 
 query: String -> String -> List (String, String) -> Nat -> [IO, Throw String] Json
 query address method params status = do
@@ -108,9 +102,9 @@ invoke: String -> String -> String -> Json -> Nat -> [IO, Throw String] Json
 invoke address method token body status = do
   response <- send address (Call {
     method = "POST", path = "/xrpc/com.atproto." <> method,
-    headers = json-type : bearer token, body = Some (string-to-bytes (print-json body)) })
+    headers = json-type : bearer token, body = Some (string/to-bytes (json/print body)) })
   if status == 429
-    then expect (method <> " says when to retry") (http-header response "Retry-After" == Some "60")
+    then expect (method <> " says when to retry") (http/header response "Retry-After" == Some "60")
     else ()
   raw <- checked method status "application/json" response
   answer method status raw
@@ -127,7 +121,7 @@ load-json name = do
 did-document: String -> [IO, Throw String] Json
 did-document address = do
   response <- send address (Call { method = "GET", path = "/.well-known/did.json", headers = [], body = None })
-  expect "the DID document is served" (http-status response == 200)
+  expect "the DID document is served" (http/status response == 200)
   body-json response
 
 first-item: Json -> Option Json
@@ -135,12 +129,12 @@ first-item json = case json of
   JArr item _ -> Some item
   _ -> None
 
-body-json: HttpResponse -> [Throw String] Json
-body-json response = read-json "the response" (http-body response)
+body-json: http/Response -> [Throw String] Json
+body-json response = read-json "the response" (http/body response)
 
 -- | The value at a path of member names.
 at: List String -> Json -> [Throw String] Json
-at names json = need (string-join names "." <> " is missing") (follow names json)
+at names json = need (string/join names "." <> " is missing") (follow names json)
 
 follow: List String -> Json -> Option Json
 follow names json = case names of
@@ -152,11 +146,11 @@ follow names json = case names of
 text-at: List String -> Json -> [Throw String] String
 text-at names json = do
   value <- at names json
-  need (string-join names "." <> " is not text") (text value)
+  need (string/join names "." <> " is not text") (text value)
 
 same: String -> Json -> Json -> [Throw String] Unit
 same name actual wanted =
-  expect (string-concat-all [name, ": got ", print-json actual, ", expected ", print-json wanted]) (same-json actual wanted)
+  expect (string/concat-all [name, ": got ", json/print actual, ", expected ", json/print wanted]) (same-json actual wanted)
 
 -- | Replace or add members of an object.
 with-fields: List (String, Json) -> Json -> Json

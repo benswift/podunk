@@ -1,9 +1,10 @@
 -- The tests that need no server. Run it from the repository root. With the
 -- argument `conformance` it writes the conformance report instead.
-import data/list
-import data/string
-import effect/process
-import effect/test
+import data/list (concat)
+import data/string as string
+import effect/process as process
+import effect/test (render-report, report-ok, run-suite)
+import effect/test as test
 import offline/conformance
 import offline/encodings
 import offline/histories
@@ -13,7 +14,7 @@ import offline/repositories
 import offline/spellings
 import offline/trees
 
-all-cases: [IO] List TestCase
+all-cases: [IO] List test/Case
 all-cases = do
   spellings <- spelling-cases
   encodings <- encoding-cases
@@ -25,11 +26,11 @@ all-cases = do
   concat [spellings, encodings, trees, repositories, proofs, histories, property-cases, writes]
 
 main: [IO] Int
-main = case process-args of
+main = case process/args of
   Ok [] -> do
     cases <- all-cases
     report <- run-suite cases
-    ioWrite (string-to-bytes (render-report report))
+    ioWrite (string/to-bytes (render-report report))
     if report-ok report then 0 else 1
   Ok ["conformance"] -> write-conformance
   _ -> 2

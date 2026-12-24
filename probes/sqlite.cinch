@@ -1,4 +1,3 @@
-import data/machine
 
 foreign import ccall "probe_sqlite" probe-sqlite: [IO] I64
 

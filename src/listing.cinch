@@ -3,19 +3,14 @@ import blobs
 import category/functor ((<$>))
 import check
 import content
-import data/json
-import data/list
-import data/option
-import data/string
-import json (object, array, strings)
+import raw-json (object, array, strings)
 import model (to-json)
-import path
 import numbers
+import repo-path
 import repository (VerifiedRepo, Record)
-import repository as repo
+import repository as repository
 import strings (distinct)
-import syntax
-import text/show (nat-to-string)
+import identifiers
 
 export commit-json, record-json, parse-limit, Order (..), list-records, list-blobs, describe-repo
 
@@ -31,7 +26,7 @@ parse-limit most text = do
   Some n
 
 with-cursor: Option String -> List (String, Json) -> Json
-with-cursor cursor members = object (append-list members (maybe [] (\key -> [("cursor", JStr key)]) cursor))
+with-cursor cursor members = object (append members (maybe [] (\key -> [("cursor", JStr key)]) cursor))
 
 -- | Whether a name comes after the cursor, if there is one.
 after: Order -> Option String -> String -> Bool
@@ -42,12 +37,12 @@ after order cursor name = case (order, cursor) of
 
 commit-json: VerifiedRepo -> Json
 commit-json source = object [
-  ("cid", JStr (render-cid (repo/head-cid source))),
-  ("rev", JStr (render-tid (repo/rev source)))]
+  ("cid", JStr (render-cid (repository/head-cid source))),
+  ("rev", JStr (render-tid (repository/rev source)))]
 
 record-json: VerifiedRepo -> Record -> Json
 record-json source item = object [
-  ("uri", JStr (repo/record-uri source item.path)),
+  ("uri", JStr (repository/record-uri source item.path)),
   ("cid", JStr (render-cid item.cid)),
   ("value", to-json item.value)]
 
@@ -59,7 +54,7 @@ list-records source collection limit order cursor =
   let
     listed = \item -> item.path.collection == collection && after order cursor (key-of item)
     -- The tree yields records in key order.
-    found = filter listed (repo/records source)
+    found = filter listed (repository/records source)
     page = take limit (case order of
       Ascending -> found
       Descending -> reverse found)
@@ -74,11 +69,11 @@ list-blobs source limit cursor =
 
 -- | Each collection with at least one record.
 collections: VerifiedRepo -> List String
-collections source = distinct (map (\item -> render-nsid item.path.collection) (repo/records source))
+collections source = distinct (map (\item -> render-nsid item.path.collection) (repository/records source))
 
 describe-repo: VerifiedRepo -> Handle -> Json -> Json
 describe-repo source name document = object [
-  ("did", JStr (render-did (repo/owner source))),
+  ("did", JStr (render-did (repository/owner source))),
   ("handle", JStr (render-handle name)),
   ("didDoc", document),
   ("collections", strings (collections source)),

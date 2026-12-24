@@ -1,13 +1,10 @@
 -- String and Base64 helpers that the standard library does not cover.
 import check
-import data/bytes/view
-import data/list
-import data/option
-import data/result
-import data/string
-import relation/eq
-import text/base64 (base64-encode, base64-url-encode)
-import text/base64/encoding (base64-decode-bytes, base64-standard-encoding, base64-raw-standard-encoding, base64-raw-url-encoding)
+import data/bytes/view (byte-view-snapshot)
+import data/bytes/view as view
+import data/string as string
+import text/base64 as base64
+import text/base64/encoding as encoding
 import text/scan (string-contains, string-take-while)
 
 export cut, split, strip-prefix, distinct
@@ -17,9 +14,9 @@ export encode-base64, decode-base64, encode-base64url, decode-base64url
 -- empty trailing fields, so a strict parser can reject them.
 cut: String -> String -> Option (String, String)
 cut separator text = do
-  (before, after) <-? bytes-cut (string-to-bytes text) (string-to-bytes separator)
-  head <-? string-from-bytes (byte-view-snapshot before)
-  rest <-? string-from-bytes (byte-view-snapshot after)
+  (before, after) <-? view/cut (string/to-bytes text) (string/to-bytes separator)
+  head <-? string/from-bytes (byte-view-snapshot before)
+  rest <-? string/from-bytes (byte-view-snapshot after)
   Some (head, rest)
 
 -- | The characters of every field, including empty ones.
@@ -36,12 +33,12 @@ fields separator current chars = case chars of
 
 strip-prefix: String -> String -> Option String
 strip-prefix prefix text = do
-  rest <-? bytes-cut-prefix (string-to-bytes text) (string-to-bytes prefix)
-  string-from-bytes (byte-view-snapshot rest)
+  rest <-? view/cut-prefix (string/to-bytes text) (string/to-bytes prefix)
+  string/from-bytes (byte-view-snapshot rest)
 
 -- | Standard Base64 without padding, as used by `$bytes`.
 encode-base64: Bytes -> String
-encode-base64 bytes = string-take-while (_ /= '=') (base64-encode bytes)
+encode-base64 bytes = string-take-while (_ /= '=') (base64/encode bytes)
 
 -- | Read `$bytes`. The data model makes padding optional, and the spare bits
 -- at the end can have any value. The library's decoder also skips newlines,
@@ -49,19 +46,19 @@ encode-base64 bytes = string-take-while (_ /= '=') (base64-encode bytes)
 decode-base64: String -> Option Bytes
 decode-base64 text = do
   _ <-? ensure (not (string-contains "\n" text || string-contains "\r" text))
-  let raw = string-to-bytes text
+  let raw = string/to-bytes text
   or-else
-    (result-to-option (base64-decode-bytes base64-raw-standard-encoding raw))
-    (result-to-option (base64-decode-bytes base64-standard-encoding raw))
+    (to-option (encoding/decode-bytes encoding/raw-standard-encoding raw))
+    (to-option (encoding/decode-bytes encoding/standard-encoding raw))
 
 -- | URL-safe Base64 without padding, as used by JWTs.
 encode-base64url: Bytes -> String
-encode-base64url bytes = string-take-while (_ /= '=') (base64-url-encode bytes)
+encode-base64url bytes = string-take-while (_ /= '=') (base64/url-encode bytes)
 
 -- | Read part of a JWT, which has only one spelling.
 decode-base64url: String -> Option Bytes
 decode-base64url text = do
-  bytes <-? result-to-option (base64-decode-bytes base64-raw-url-encoding (string-to-bytes text))
+  bytes <-? to-option (encoding/decode-bytes encoding/raw-url-encoding (string/to-bytes text))
   _ <-? ensure (encode-base64url bytes == text)
   Some bytes
 

@@ -5,28 +5,23 @@ import car
 import category/functor ((<$>))
 import cbor (encode, decode)
 import content
-import data/json
-import data/bytes
-import data/bytes/build (bytes-clone)
-import data/list
-import data/nat
-import data/option
-import data/ordering
-import data/result
-import data/string
+import data/bytes as bytes
+import data/bytes/build as build
+import data/nat as nat
+import data/option as option
+import data/string as string
 import diff
-import effect/test
-import effect/test/property
-import json (object)
+import effect/test (assert)
+import effect/test as test
+import effect/test/property (Gen, PropSeed, gen-element, gen-i64, gen-list, gen-map, gen-nat, gen-one-of, gen-pair, gen-range, gen-run-live, prop-check, prop-seed)
+import raw-json (object)
 import lexicon
 import model
 import mst (key-height)
 import offline/inputs
-import path
-import relation/eq
+import repo-path
 import restore
-import syntax (render-key)
-import text/show (nat-to-string)
+import identifiers (render-key)
 import tree hiding (entries)
 import undo
 
@@ -40,9 +35,9 @@ gen-scalar: Gen Value
 gen-scalar = gen-one-of [
   gen-element [Null, Boolean True, Boolean False, Text "", Text "é"],
   gen-map (\n -> Integer n) gen-i64,
-  gen-map (\n -> Binary (bytes-new n)) gen-size,
-  gen-map (\n -> Text (string-repeat n "a")) gen-size,
-  gen-map (\n -> Link (identify Raw (bytes-new n))) gen-size]
+  gen-map (\n -> Binary (bytes/new n)) gen-size,
+  gen-map (\n -> Text (string/repeat n "a")) gen-size,
+  gen-map (\n -> Link (identify Raw (bytes/new n))) gen-size]
 
 gen-value: Nat -> Gen Value
 gen-value depth = if depth == 0 then gen-scalar else gen-one-of [
@@ -67,7 +62,7 @@ gen-index: Gen (List (TreeKey, Cid))
 gen-index = gen-map (\drawn -> filter-map entry (unique drawn)) (gen-list 24 (gen-nat 400))
 
 entry: Nat -> Option (TreeKey, Cid)
-entry n = (\key -> (key, identify DagCbor (bytes-new (nat-rem n 7)))) <$> tree-key (string-concat "a.b.c/" (nat-to-string n))
+entry n = (\key -> (key, identify DagCbor (bytes/new (nat/rem n 7)))) <$> tree-key (string/concat "a.b.c/" (nat-to-string n))
 
 unique: List Nat -> List Nat
 unique numbers = foldl (\seen n -> if elem n seen then seen else n : seen) [] numbers
@@ -105,22 +100,22 @@ damage-shows (index, draw) = case tree-archive index of
 damaged: Bytes -> Nat -> Bytes
 damaged archive draw =
   let
-    out = bytes-clone archive
-    size = bytes-len out
+    out = build/clone archive
+    size = bytes/len out
   in if size == 0 then out else
     let
-      at = nat-rem draw size
-      _ = bytes-set out at (255 - bytes-get out at)
+      at = nat/rem draw size
+      _ = bytes/set out at (255 - bytes/get out at)
     in out
 
-holds-for: forall a. String -> Gen a -> (a -> Bool) -> TestCase
-holds-for name gen property = TestCase name (\_ -> [assert "every trial" (is-ok (prop-check gen property))])
+holds-for: forall a. String -> Gen a -> (a -> Bool) -> test/Case
+holds-for name gen property = test/Case name (\_ -> [assert "every trial" (is-ok (prop-check gen property))])
 
 -- | A path names one record, so an index that repeats a key has no tree.
 repeats-fail: List (TreeKey, Cid) -> Bool
 repeats-fail index = case index of
   [] -> True
-  first : _ -> is-none (tree-blocks (append-list index [first]))
+  first : _ -> is-none (tree-blocks (append index [first]))
 
 -- | An index and some edits to it: a key and its new content, or None.
 gen-edits: Gen (List (TreeKey, Cid), List (Nat, Option Nat))
@@ -136,11 +131,11 @@ type Version = (List (TreeKey, Cid), (Tree, List Change))
 
 edit-both: Version -> (Nat, Option Nat) -> Option Version
 edit-both (index, (tree, done)) (n, wanted) = do
-  key <-? tree-key (string-concat "a.b.c/" (nat-to-string n))
+  key <-? tree-key (string/concat "a.b.c/" (nat-to-string n))
   path <-? repo-path "a.b.c" (nat-to-string n)
   let others = filter (\(other, _) -> render-tree-key other /= render-tree-key key) index
   let before = (\(_, cid) -> cid) <$> find (\(other, _) -> render-tree-key other == render-tree-key key) index
-  let after = (\size -> identify DagCbor (bytes-new size)) <$> wanted
+  let after = (\size -> identify DagCbor (bytes/new size)) <$> wanted
   case (before, after) of
     (None, None) -> Some (index, (tree, done))
     (Some old, Some cid) | old == cid -> Some (index, (tree, done))
@@ -160,7 +155,7 @@ node-names tree = map (\block -> render-cid (block-cid block)) (nodes tree)
 
 -- | Editing a tree gives the nodes of one built from the final index.
 edits-agree: (List (TreeKey, Cid), List (Nat, Option Nat)) -> Bool
-edits-agree (index, edits) = from-option False (do
+edits-agree (index, edits) = option/from False (do
   tree <-? plant index
   (final, (edited, _)) <-? edit-all (index, (tree, [])) edits
   built <-? plant final
@@ -168,7 +163,7 @@ edits-agree (index, edits) = from-option False (do
 
 -- | The proof of a commit is enough to undo it, and shows a missing change.
 undoes: (List (TreeKey, Cid), List (Nat, Option Nat)) -> Bool
-undoes (index, edits) = from-option False (do
+undoes (index, edits) = option/from False (do
   tree <-? plant index
   (_, (edited, done)) <-? edit-all (index, (tree, [])) edits
   if is-empty done then Some True else do
@@ -181,15 +176,15 @@ undoes (index, edits) = from-option False (do
 #[diverges]
 low-keys: Nat -> Nat -> List TreeKey
 low-keys count n = if count == 0 then [] else
-  let name = string-concat "a.b.c/" (nat-to-string n)
+  let name = string/concat "a.b.c/" (nat-to-string n)
   in case tree-key name of
-    Some key | key-height (string-to-bytes name) == 0 -> key : low-keys (count - 1) (n + 1)
+    Some key | key-height (string/to-bytes name) == 0 -> key : low-keys (count - 1) (n + 1)
     _ -> low-keys count (n + 1)
 
-full-node: TestCase
-full-node = TestCase "a tree node holds 1,024 entries" (\_ ->
+full-node: test/Case
+full-node = test/Case "a tree node holds 1,024 entries" (\_ ->
   let
-    cid = identify DagCbor (bytes-new 0)
+    cid = identify DagCbor (bytes/new 0)
     keys = low-keys 1025 0
     most = plant (map (\key -> (key, cid)) (take 1024 keys))
   in [
@@ -200,7 +195,7 @@ full-node = TestCase "a tree node holds 1,024 entries" (\_ ->
       key <-? last keys
       insert key cid tree))])
 
-property-cases: List TestCase
+property-cases: List test/Case
 property-cases = [
   holds-for "a generated value survives its block" (gen-value 3) survives,
   holds-for "a generated tree gives back its records" gen-index restores,
@@ -219,7 +214,7 @@ gen-steps = gen-list 20 (gen-pair (gen-nat 3) (gen-pair (gen-nat 3) (gen-nat 3))
 write-of: Attempt -> Option Write
 write-of (kind, (key, value)) = do
   path <-? repo-path "app.example.record" (nat-to-string key)
-  let record = object [("$type", JStr "app.example.record"), ("n", JNum (nat-to-int value))]
+  let record = object [("$type", JStr "app.example.record"), ("n", JNum (to-int value))]
   Some (case kind of
     0 -> Create path record
     1 -> Update path record
@@ -263,9 +258,9 @@ trials gen holds seed left = if left == 0 then True else case gen-run-live seed 
     good <- holds value
     if good then trials gen holds next (left - 1) else False
 
-write-cases: [IO] List TestCase
+write-cases: [IO] List test/Case
 write-cases = case parse-catalog (object []) of
   None -> [broken "an empty catalogue"]
   Some catalog -> do
     good <- trials gen-steps (follows catalog []) (prop-seed 9) 500
-    [TestCase "writes find the records they name" (\_ -> [assert "every trial" good])]
+    [test/Case "writes find the records they name" (\_ -> [assert "every trial" good])]

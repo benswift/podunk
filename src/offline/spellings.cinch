@@ -1,19 +1,16 @@
 -- The string formats: which spellings each parser accepts.
 import category/functor ((<$>))
-import data/json
-import data/list
-import data/nat
-import data/option
-import data/string
-import effect/test
+import data/list (concat)
+import data/string as string
+import effect/test (Check, assert)
+import effect/test as test
 import formats
-import json (items, text-field)
+import raw-json (items, text-field)
 import language
 import offline/inputs
-import path
-import relation/eq
+import repo-path
 import scopes
-import syntax
+import identifiers
 
 export reader, spelling-cases
 
@@ -46,7 +43,7 @@ forged: Tid
 forged = "3jzfcijpj2z2a"
 
 judge: String -> String -> Bool -> Check
-judge kind text valid = holds (string-concat-all [kind, " ", text, if valid then " is valid" else " is invalid"]) (do
+judge kind text valid = holds (string/concat-all [kind, " ", text, if valid then " is valid" else " is invalid"]) (do
   read <-? reader kind
   verdict <-? read text
   Some (verdict == valid))
@@ -59,41 +56,41 @@ generated-checks item = do
   valid <-? bool-field "valid" item
   Some [judge kind text valid]
 
-compared: [IO] List TestCase
+compared: [IO] List test/Case
 compared = suite "syntax" (\json -> cases-for "generated spelling" generated-checks <$> items json)
 
 -- | An NSID authority of the given length.
 authority: Nat -> String
 authority size =
-  let label = string-repeat 63 "a"
-  in string-concat-all [label, ".", label, ".", label, ".", string-repeat (saturating-sub size 192) "b"]
+  let label = string/repeat 63 "a"
+  in string/concat-all [label, ".", label, ".", label, ".", string/repeat (saturating-sub size 192) "b"]
 
 boundary: Nat -> Bool -> List Check
 boundary size valid = [
-  assert "length" (string-byte-length (authority size) == size),
-  judge "nsid" (string-concat (authority size) ".x") valid,
-  judge "path" (string-concat (authority size) ".x/self") valid,
-  judge "aturi" (string-concat-all ["at://abc.test/", authority size, ".x/self"]) valid]
+  assert "length" (string/byte-length (authority size) == size),
+  judge "nsid" (string/concat (authority size) ".x") valid,
+  judge "path" (string/concat (authority size) ".x/self") valid,
+  judge "aturi" (string/concat-all ["at://abc.test/", authority size, ".x/self"]) valid]
 
 -- | A scope and its one canonical spelling.
 respelt: String -> String -> Check
-respelt text canonical = holds text ((\found -> render-permissions found == string-concat "atproto " canonical) <$> parse-permissions (string-concat "atproto " text))
+respelt text canonical = holds text ((\found -> render-permissions found == string/concat "atproto " canonical) <$> parse-permissions (string/concat "atproto " text))
 
 refused: String -> Check
-refused text = assert (string-concat "refused: " text) (is-none (parse-permissions text))
+refused text = assert (string/concat "refused: " text) (is-none (parse-permissions text))
 
 -- | What a grant allows for posts and for likes.
 grants: String -> List Action -> Bool -> Bool -> Check
-grants text actions posts likes = holds (string-concat text " grants") (do
-  found <-? parse-permissions (string-concat "atproto " text)
+grants text actions posts likes = holds (string/concat text " grants") (do
+  found <-? parse-permissions (string/concat "atproto " text)
   post <-? parse-nsid "app.bsky.feed.post"
   like <-? parse-nsid "app.bsky.feed.like"
   Some (allows found actions post == posts && allows found actions like == likes
     && allows-some found actions == (posts || likes)))
 
-permission-cases: List TestCase
+permission-cases: List test/Case
 permission-cases = [
-  TestCase "record permissions" (\_ -> [
+  test/Case "record permissions" (\_ -> [
     respelt "repo:app.bsky.feed.post" "repo:app.bsky.feed.post",
     respelt "repo:app.bsky.feed.post?action=create&action=update&action=delete" "repo:app.bsky.feed.post",
     respelt "repo:app.bsky.feed.post?action=delete&action=create" "repo:app.bsky.feed.post?action=create&action=delete",
@@ -102,7 +99,7 @@ permission-cases = [
     respelt "repo?collection=app.bsky.feed.post" "repo:app.bsky.feed.post",
     respelt "repo:*?action=delete" "repo:*?action=delete"]),
   -- From the reference's repo-permission.test.ts.
-  TestCase "reference scope spellings" (\_ -> map (\(text, canonical) -> respelt text canonical) [
+  test/Case "reference scope spellings" (\_ -> map (\(text, canonical) -> respelt text canonical) [
     ("repo:com.example.foo", "repo:com.example.foo"),
     ("repo:com.example.foo?action=create", "repo:com.example.foo?action=create"),
     ("repo:com.example.foo?action=create&action=update", "repo:com.example.foo?action=create&action=update"),
@@ -119,15 +116,15 @@ permission-cases = [
     ("repo?collection=com.example.foo&action=create&action=update&action=delete", "repo:com.example.foo"),
     ("repo?action=create&collection=com.example.foo&collection=com.example.bar",
       "repo?collection=com.example.bar&collection=com.example.foo&action=create")]),
-  TestCase "reference scope refusals" (\_ -> map (\text -> refused (string-concat "atproto " text)) [
+  test/Case "reference scope refusals" (\_ -> map (\text -> refused (string/concat "atproto " text)) [
     "repo:foo bar", "repo:.foo", "repo:bar.", "invalid", "scope", "repo:*?action=*", "repo:invalid",
     "repo:com.example.foo?action=invalid", "repo?collection=invalid&action=invalid"]),
-  TestCase "scopes that are refused" (\_ -> map refused [
+  test/Case "scopes that are refused" (\_ -> map refused [
     "", "repo:*", "atproto ", " atproto", "atproto  repo:*", "atproto repo", "atproto repo:", "atproto repo:post",
     "atproto repo:app.bsky.feed.*", "atproto repo?collection=*&collection=bad", "atproto repo:*?action=read", "atproto repo:*?action=", "atproto repo:*?other=1",
     "atproto repo:*?action", "atproto repo:app.bsky.feed.post?collection=app.bsky.feed.like", "atproto repos:*",
-    "atproto transition:generic", "atproto rpc:*?aud=*", string-concat "atproto" (string-repeat 32 " repo:*")]),
-  TestCase "what a grant allows" (\_ -> [
+    "atproto transition:generic", "atproto rpc:*?aud=*", string/concat "atproto" (string/repeat 32 " repo:*")]),
+  test/Case "what a grant allows" (\_ -> [
     grants "repo:app.bsky.feed.post?action=create" [Create] True False,
     grants "repo:app.bsky.feed.post?action=create" [Create, Update] False False,
     grants "repo:app.bsky.feed.post?action=create repo:app.bsky.feed.post?action=update" [Create, Update] True False,
@@ -135,7 +132,7 @@ permission-cases = [
     grants "repo:*?action=create repo:app.bsky.feed.like?action=update" [Create, Update] False True,
     grants "repo:*" [Create, Update, Delete] True True,
     grants "atproto" [Create] False False]),
-  TestCase "a client gets no more than it declares" (\_ ->
+  test/Case "a client gets no more than it declares" (\_ ->
     let asks = \text declared -> maybe False (within declared) (parse-permissions text)
     in [
       assert "the same" (asks "atproto repo:*" "atproto repo:*"),
@@ -146,14 +143,14 @@ permission-cases = [
 
 -- | The revision that follows one, given what the clock says.
 follows: String -> String -> Option String -> Check
-follows last now expected = assert (string-concat-all [last, " then ", now]) ((do
+follows last now expected = assert (string/concat-all [last, " then ", now]) ((do
   before <-? parse-tid last
   present <-? parse-tid now
   render-tid <$> tid-after before present) == expected)
 
-revision-cases: List TestCase
+revision-cases: List test/Case
 revision-cases = [
-  TestCase "the next revision" (\_ -> [
+  test/Case "the next revision" (\_ -> [
     follows "3jzfcijpj2z2a" "3jzfcijpj3222" (Some "3jzfcijpj3222"),
     -- A clock that stands still, or runs behind.
     follows "3jzfcijpj2z22" "3jzfcijpj2z22" (Some "3jzfcijpj3222"),
@@ -163,14 +160,14 @@ revision-cases = [
     -- There is no TID after the last one.
     follows "jzzzzzzzzzz22" "3jzfcijpj2z22" None])]
 
-spelling-cases: [IO] List TestCase
+spelling-cases: [IO] List test/Case
 spelling-cases = do
   generated <- compared
   concat [permission-cases, revision-cases, generated, [
-    TestCase "an NSID authority has at most 253 characters" (\_ -> append-list (boundary 253 True) (boundary 254 False)),
-    TestCase "the last day of 9999" (\_ -> [
+    test/Case "an NSID authority has at most 253 characters" (\_ -> append (boundary 253 True) (boundary 254 False)),
+    test/Case "the last day of 9999" (\_ -> [
       judge "datetime" "9999-12-31T23:59:59Z" True,
       judge "datetime" "9999-02-29T00:00:00Z" False]),
-    TestCase "empty text is never valid" (\_ ->
+    test/Case "empty text is never valid" (\_ ->
       map (\kind -> judge kind "" False) ["recordkey", "tid", "handle", "did", "atidentifier", "nsid", "path", "aturi"]),
-    TestCase "an unknown format has no reader" (\_ -> [assert "reader" (is-none (reader "unknown"))])]]
+    test/Case "an unknown format has no reader" (\_ -> [assert "reader" (is-none (reader "unknown"))])]]

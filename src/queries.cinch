@@ -6,42 +6,40 @@ import car (write-blocks)
 import check
 import config (local-handle)
 import content
-import data/json
-import data/list
-import data/option
-import data/result
-import data/string
-import function/combinators (const)
+import data/option as option
+import data/result as result
+import data/string as string
 import identity
-import json (object)
+import raw-json (object)
 import listing
 import model (Fields, Text, to-json)
-import path
+import repo-path
 import reply
 import repository (VerifiedRepo)
-import repository as repo
-import syntax
-import text/http
-import text/url (url-values-get-all)
+import repository as repository
+import identifiers
+import text/http (req-query, req-query-param, WireRequest, WireResponse)
+import text/http as http
+import text/url as url
 
 export RepoQuery (..), repository-query, blob-query, status-query
 export Lookup (..), identity-query, description-query
 
 -- | A client can name the repository by its DID or by the account's handle.
-expect-repo: VerifiedRepo -> Option Handle -> String -> Result HttpWireResponse Unit
+expect-repo: VerifiedRepo -> Option Handle -> String -> Result WireResponse Unit
 expect-repo source alias actor =
-  expect (maybe False (names-account (repo/owner source) alias) (parse-identifier actor)) (invalid "Unknown repository")
+  expect (maybe False (names-account (repository/owner source) alias) (parse-identifier actor)) (invalid "Unknown repository")
 
-get-record: VerifiedRepo -> Option Handle -> HttpWireRequest -> Answer
+get-record: VerifiedRepo -> Option Handle -> WireRequest -> Answer
 get-record source alias request = do
   let message = "Expected repo, collection and rkey"
   actor <-? require request "repo" message
   collection <-? require request "collection" message
   key <-? require request "rkey" message
   _ <-? expect-repo source alias actor
-  path <-? option-to-result (invalid "Invalid collection or record key") (repo-path collection key)
+  path <-? result/from-option (invalid "Invalid collection or record key") (repo-path collection key)
   let missing = problem 400 "RecordNotFound" "No matching record"
-  item <-? option-to-result missing (repo/lookup-record path source)
+  item <-? result/from-option missing (repository/lookup-record path source)
   _ <-? expect (maybe True (_ == render-cid item.cid) (req-query-param request "cid")) missing
   Ok (reply 200 (record-json source item))
 
@@ -53,73 +51,73 @@ parse-reverse text = case text of
   "false" -> Some Descending
   _ -> None
 
-get-records: VerifiedRepo -> Option Handle -> HttpWireRequest -> Answer
+get-records: VerifiedRepo -> Option Handle -> WireRequest -> Answer
 get-records source alias request = do
   actor <-? require request "repo" "Expected repo and collection"
   name <-? require request "collection" "Expected repo and collection"
   _ <-? expect-repo source alias actor
   let bad = invalid "Invalid listing parameters"
-  order <-? option-to-result bad (parse-reverse (from-option "false" (req-query-param request "reverse")))
-  collection <-? option-to-result bad (parse-nsid name)
-  limit <-? option-to-result bad (parse-limit 100 (from-option "50" (req-query-param request "limit")))
+  order <-? result/from-option bad (parse-reverse (option/from "false" (req-query-param request "reverse")))
+  collection <-? result/from-option bad (parse-nsid name)
+  limit <-? result/from-option bad (parse-limit 100 (option/from "50" (req-query-param request "limit")))
   Ok (reply 200 (list-records source collection limit order (req-query-param request "cursor")))
 
 -- | Collect the requested blocks once each, in request order.
-collect: BlockSet -> List Cid -> List Bytes -> Result HttpWireResponse (List Block)
+collect: BlockSet -> List Cid -> List Bytes -> Result WireResponse (List Block)
 collect source seen names = case names of
   [] -> Ok []
   raw : rest -> do
-    text <-? option-to-result (invalid "Invalid CID encoding") (string-from-bytes raw)
-    cid <-? option-to-result (invalid "Invalid CID") (parse-cid text)
+    text <-? result/from-option (invalid "Invalid CID encoding") (string/from-bytes raw)
+    cid <-? result/from-option (invalid "Invalid CID") (parse-cid text)
     if elem cid seen then collect source seen rest else do
-      block <-? option-to-result (problem 400 "BlockNotFound" "Unknown block") (find-block cid source)
+      block <-? result/from-option (problem 400 "BlockNotFound" "Unknown block") (find-block cid source)
       found <-? collect source (cid : seen) rest
       Ok (block : found)
 
-get-blocks: VerifiedRepo -> HttpWireRequest -> Answer
+get-blocks: VerifiedRepo -> WireRequest -> Answer
 get-blocks source request = do
   _ <-? expect-did source request
   params <-? map-err (const (invalid "Invalid query")) (req-query request)
-  let names = url-values-get-all (string-to-bytes "cids") params
+  let names = url/values-get-all (string/to-bytes "cids") params
   _ <-? expect (not (is-empty names)) (invalid "Expected cids")
-  found <-? collect (repo/blocks source) [] names
+  found <-? collect (repository/blocks source) [] names
   Ok (car (write-blocks found))
 
-get-proof: VerifiedRepo -> HttpWireRequest -> Answer
+get-proof: VerifiedRepo -> WireRequest -> Answer
 get-proof source request = do
   _ <-? expect-did source request
   collection <-? require request "collection" "Expected collection and rkey"
   key <-? require request "rkey" "Expected collection and rkey"
-  path <-? option-to-result (invalid "Invalid record path") (repo-path collection key)
-  bytes <-? option-to-result (problem 500 "InternalServerError" "Cannot build proof") (repo/record-proof source [path])
+  path <-? result/from-option (invalid "Invalid record path") (repo-path collection key)
+  bytes <-? result/from-option (problem 500 "InternalServerError" "Cannot build proof") (repository/record-proof source [path])
   Ok (car bytes)
 
-expect-did: VerifiedRepo -> HttpWireRequest -> Result HttpWireResponse Unit
+expect-did: VerifiedRepo -> WireRequest -> Result WireResponse Unit
 expect-did source request = do
   actor <-? require request "did" "Expected did"
-  expect (actor == render-did (repo/owner source)) not-found
+  expect (actor == render-did (repository/owner source)) not-found
 
-whole-only: HttpWireRequest -> String -> Result HttpWireResponse Unit
+whole-only: WireRequest -> String -> Result WireResponse Unit
 whole-only request message = expect (is-none (req-query-param request "since")) (invalid message)
 
-get-blobs: VerifiedRepo -> HttpWireRequest -> Answer
+get-blobs: VerifiedRepo -> WireRequest -> Answer
 get-blobs source request = do
   _ <-? expect-did source request
   _ <-? whole-only request "Incremental blob listing unavailable"
-  let limit-text = from-option "500" (req-query-param request "limit")
-  limit <-? option-to-result (invalid "Invalid blob listing parameters") (parse-limit 1000 limit-text)
+  let limit-text = option/from "500" (req-query-param request "limit")
+  limit <-? result/from-option (invalid "Invalid blob listing parameters") (parse-limit 1000 limit-text)
   Ok (reply 200 (list-blobs source limit (req-query-param request "cursor")))
 
-get-latest: VerifiedRepo -> HttpWireRequest -> Answer
+get-latest: VerifiedRepo -> WireRequest -> Answer
 get-latest source request = do
   _ <-? expect-did source request
   Ok (reply 200 (commit-json source))
 
-get-repo: VerifiedRepo -> HttpWireRequest -> Answer
+get-repo: VerifiedRepo -> WireRequest -> Answer
 get-repo source request = do
   _ <-? expect-did source request
   _ <-? whole-only request "Incremental sync unavailable"
-  Ok (car (repo/archive source))
+  Ok (car (repository/archive source))
 
 -- | The queries that a repository alone can answer.
 data RepoQuery
@@ -131,7 +129,7 @@ data RepoQuery
   | GetRepo
   | ListBlobs
 
-repository-query: RepoQuery -> VerifiedRepo -> Option Handle -> HttpWireRequest -> Answer
+repository-query: RepoQuery -> VerifiedRepo -> Option Handle -> WireRequest -> Answer
 repository-query query source alias request = case query of
   GetRecord -> get-record source alias request
   ListRecords -> get-records source alias request
@@ -141,30 +139,30 @@ repository-query query source alias request = case query of
   GetRepo -> get-repo source request
   ListBlobs -> get-blobs source request
 
-blob-query: VerifiedRepo -> HttpWireRequest -> [IO] Answer
+blob-query: VerifiedRepo -> WireRequest -> [IO] Answer
 blob-query source request = do
   _ <-? expect-did source request
   text <-? require request "cid" "Expected cid"
   let missing = problem 400 "BlobNotFound" "No linked blob"
-  cid <-? option-to-result missing (parse-cid text)
-  (mime, body) <-? option-to-result missing (retrieve source cid)
+  cid <-? result/from-option missing (parse-cid text)
+  (mime, body) <-? result/from-option missing (retrieve source cid)
   -- A browser must save the file, whatever it holds, and never render it.
   Ok (with-headers [
     ("X-Content-Type-Options", "nosniff"),
-    ("Content-Disposition", string-concat-all ["attachment; filename=\"", render-cid cid, "\""]),
-    ("Content-Security-Policy", "default-src 'none'; sandbox")] (http-response-bytes 200 mime body))
+    ("Content-Disposition", string/concat-all ["attachment; filename=\"", render-cid cid, "\""]),
+    ("Content-Security-Policy", "default-src 'none'; sandbox")] (http/response-bytes 200 mime body))
 
-status-query: Did -> Status -> HttpWireRequest -> Answer
+status-query: Did -> Status -> WireRequest -> Answer
 status-query owner status request = do
   let did = render-did owner
   _ <-? expect (req-query-param request "did" == Some did) not-found
   Ok (reply 200 (to-json (Fields (("did", Text did) : status-fields status))))
 
 -- | The account's handle and DID document, if the two agree.
-published: Identity -> [IO] Result HttpWireResponse (Handle, Json)
+published: Identity -> [IO] Result WireResponse (Handle, Json)
 published identity = do
-  name <-? option-to-result (invalid "No configured handle") local-handle
-  document <-? option-to-result (invalid "Local DID and handle do not match") (web-document identity name)
+  name <-? result/from-option (invalid "No configured handle") local-handle
+  document <-? result/from-option (invalid "Local DID and handle do not match") (web-document identity name)
   Ok (name, document)
 
 -- | The public ways to resolve this account.
@@ -174,12 +172,12 @@ data Lookup
   | ResolveHandle
   | ResolveDid
 
-identity-query: Lookup -> Identity -> HttpWireRequest -> [IO] Answer
+identity-query: Lookup -> Identity -> WireRequest -> [IO] Answer
 identity-query lookup identity request = do
   let did = render-did identity.did
   (name, document) <-? published identity
   case lookup of
-    HandleDid -> Ok (http-response-bytes 200 "text/plain" (string-to-bytes did))
+    HandleDid -> Ok (http/response-bytes 200 "text/plain" (string/to-bytes did))
     DidDocument -> Ok (reply 200 document)
     ResolveHandle -> do
       let asked = req-query-param request "handle"
@@ -190,7 +188,7 @@ identity-query lookup identity request = do
       Ok (reply 200 (object [("didDoc", document)]))
 
 -- | Describe the repository to a client that names it by DID or handle.
-description-query: Identity -> VerifiedRepo -> HttpWireRequest -> [IO] Answer
+description-query: Identity -> VerifiedRepo -> WireRequest -> [IO] Answer
 description-query identity source request = do
   (name, document) <-? published identity
   actor <-? require request "repo" "Expected repo"

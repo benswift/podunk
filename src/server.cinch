@@ -3,28 +3,26 @@ import catalog
 import check
 import config (read-file, settings-ok)
 import content
-import crypto/tls (TlsConfig, tls-load-x509-key-pair, tls-config-server-default, tls-config-with-curves, tls-config-with-certificate, CurveX25519MlKem768)
-import data/list
-import data/option
-import data/path (path-from-string)
-import data/result
-import data/string
-import effect/fs (fs-read)
-import effect/http/server
-import effect/net
-import effect/process
-import function/combinators (const, fst)
+import crypto/tls as tls
+import data/path as path
+import data/result as result
+import data/string as string
+import effect/fs as fs
+import effect/http/server as server
+import effect/net (Listener)
+import effect/net as net
+import effect/process as process
 import handlers
 import head
 import identity
-import json (parse)
+import raw-json (parse)
 import lexicon (parse-catalog)
 import migration
 import recovery
 import repository (verify-repo)
 import stream (Service, serve-local, http-limits)
 import strings (strip-prefix)
-import syntax
+import identifiers
 import text/strconv (parse-uint)
 
 -- | Why a command stopped.
@@ -60,45 +58,45 @@ exit-code failure = case failure of
 -- standard TLS accept loop sets no socket timeouts, so one silent connection
 -- would stop the server.
 #[diverges]
-accept-tls: TlsConfig -> Listener -> HttpHandler -> [IO] Unit
-accept-tls tls listener hdl = case net-accept listener of
+accept-tls: tls/Config -> Listener -> server/Handler -> [IO] Unit
+accept-tls tls listener hdl = case net/accept listener of
   Err _ -> ()
   Ok sock -> do
     _ <- (do
-      _ <-? result-to-option (net-set-read-timeout sock 5000)
-      _ <-? result-to-option (net-set-write-timeout sock 5000)
-      result-to-option (http-serve-tls-with http-limits tls sock hdl))
-    _ <- ignore (net-close sock)
+      _ <-? to-option (net/set-read-timeout sock 5000)
+      _ <-? to-option (net/set-write-timeout sock 5000)
+      to-option (server/serve-tls-with http-limits tls sock hdl))
+    _ <- ignore (net/close sock)
     accept-tls tls listener hdl
 
-load-tls: [IO] Option TlsConfig
+load-tls: [IO] Option tls/Config
 load-tls = do
   chain <-? read-file "tls.crt"
   secret <-? read-file "tls.key"
-  pair <-? result-to-option (tls-load-x509-key-pair chain secret)
-  Some (tls-config-with-curves [CurveX25519MlKem768] (tls-config-with-certificate pair tls-config-server-default))
+  pair <-? to-option (tls/load-x509-key-pair chain secret)
+  Some (tls/config-with-curves [tls/X25519MlKem768] (tls/config-with-certificate pair tls/config-server-default))
 
 -- | Print the URL, which tells whoever started the server that it is ready.
 announce: String -> String -> [IO] Unit
-announce scheme address = ioWrite (string-to-bytes (string-concat-all [scheme, "://", address, "\n"]))
+announce scheme address = ioWrite (string/to-bytes (string/concat-all [scheme, "://", address, "\n"]))
 
 -- | A loopback server names itself by its port.
 service-did: String -> Option Did
 service-did address = do
   port <-? strip-prefix "127.0.0.1:" address
-  parse-did (string-concat "did:web:localhost%3A" port)
+  parse-did (string/concat "did:web:localhost%3A" port)
 
 serve: Site -> Option Head -> Listener -> [IO] Result Failure Unit
 serve site first listener = do
-  address <-? map-err (const NetworkFailed) (net-listener-addr listener)
-  service <-? option-to-result BadArguments (service-did address)
-  let server = Server { service, origin = string-concat "http://" address, site }
+  address <-? map-err (const NetworkFailed) (net/listener-addr listener)
+  service <-? result/from-option BadArguments (service-did address)
+  let server = Server { service, origin = string/concat "http://" address, site }
   -- These loops serve one handler and cannot hold a head between requests.
-  let hdl = http-handler-func (\request -> fst (respond server None request))
+  let hdl = server/handler-func (\request -> fst (respond server None request))
   case site of
     ReadOnly _ -> do
       announce "http" address
-      _ <-? map-err (const NetworkFailed) (http-serve-listener-n http-limits listener 0 hdl)
+      _ <-? map-err (const NetworkFailed) (server/serve-listener-n http-limits listener 0 hdl)
       Ok ()
     Local account -> case account.transport of
       Plain -> do
@@ -106,7 +104,7 @@ serve site first listener = do
         serve-local (Service { listener, respond = respond server, identity = account.identity }) first
         Err NetworkFailed
       Hybrid -> do
-        tls <-? option-to-result TlsUnavailable load-tls
+        tls <-? result/from-option TlsUnavailable load-tls
         announce "https" address
         accept-tls tls listener hdl
         Err NetworkFailed
@@ -114,13 +112,13 @@ serve site first listener = do
 -- | Serve a site on a loopback port. Port zero takes any free one.
 listen: Site -> Option Head -> U64 -> [IO] Result Failure Unit
 listen site first port = do
-  listener <-? map-err (const NetworkFailed) (net-listen "127.0.0.1" port)
+  listener <-? map-err (const NetworkFailed) (net/listen "127.0.0.1" port)
   served <- serve site first listener
-  _ <-? map-err (const NetworkFailed) (net-listener-close listener)
+  _ <-? map-err (const NetworkFailed) (net/listener-close listener)
   served
 
 parse-owner: String -> Result Failure Did
-parse-owner text = option-to-result BadArguments (parse-did text)
+parse-owner text = result/from-option BadArguments (parse-did text)
 
 parse-listen-port: String -> Result Failure U64
 parse-listen-port text = map-err (const BadArguments) (parse-uint text 10 16)
@@ -130,38 +128,38 @@ run-local transport did port = do
   owner <-? parse-owner did
   usable <- settings-ok
   _ <-? expect usable InvalidData
-  (identity, first) <-? option-to-result InvalidData (startup Serve owner)
-  schemas <-? option-to-result InvalidData (parse (string-to-bytes catalog-text))
-  catalog <-? option-to-result InvalidData (parse-catalog schemas)
+  (identity, first) <-? result/from-option InvalidData (startup Serve owner)
+  schemas <-? result/from-option InvalidData (parse (string/to-bytes catalog-text))
+  catalog <-? result/from-option InvalidData (parse-catalog schemas)
   listen (Local (Account { identity, transport, catalog })) (Some first) port
 
 run-upgrade: String -> [IO] Result Failure Unit
 run-upgrade did = do
   owner <-? parse-owner did
-  _ <-? option-to-result InvalidData (startup Upgrade owner)
+  _ <-? result/from-option InvalidData (startup Upgrade owner)
   Ok ()
 
 run-recover: String -> String -> String -> [IO] Result Failure Unit
 run-recover did head pin-file = do
   owner <-? parse-owner did
-  expected <-? option-to-result BadArguments (parse-cid head)
+  expected <-? result/from-option BadArguments (parse-cid head)
   map-err NotRecovered (recover-account owner expected pin-file)
 
 read-archive: String -> [IO] Result Failure Bytes
-read-archive file = map-err (const FileMissing) (fs-read (path-from-string file))
+read-archive file = map-err (const FileMissing) (fs/read (path/from-string file))
 
 run-import: String -> String -> String -> String -> [IO] Result Failure Unit
 run-import did did-key head file = do
-  signer <-? option-to-result BadArguments (parse-identity did did-key)
-  expected <-? option-to-result BadArguments (parse-cid head)
+  signer <-? result/from-option BadArguments (parse-identity did did-key)
+  expected <-? result/from-option BadArguments (parse-cid head)
   archive <-? read-archive file
   map-err NotImported (import-archive signer expected archive)
 
 run-fixture: String -> String -> String -> [IO] Result Failure Unit
 run-fixture did did-key file = do
-  identity <-? option-to-result BadArguments (parse-identity did did-key)
+  identity <-? result/from-option BadArguments (parse-identity did did-key)
   archive <-? read-archive file
-  source <-? option-to-result InvalidData (verify-repo identity archive)
+  source <-? result/from-option InvalidData (verify-repo identity archive)
   listen (ReadOnly (Some source)) None 0
 
 run: List String -> [IO] Result Failure Unit
@@ -182,7 +180,7 @@ run args = case args of
   _ -> Err BadArguments
 
 main: [IO] Int
-main = case process-args of
+main = case process/args of
   Err _ -> exit-code BadArguments
   Ok args -> case run args of
     Ok _ -> 0

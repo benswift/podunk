@@ -1,10 +1,8 @@
 -- Disposable accounts, and Podunk's server running on one.
-import data/json
-import data/list
-import data/option
-import data/string
-import effect/throw
-import json (object)
+import data/list (concat)
+import data/string as string
+import effect/throw (Throw)
+import raw-json (object)
 import live/harness
 
 export test-did, new-account, with-account, serve, launch-local, node, token-of, login-body, target, note, text-record
@@ -18,7 +16,7 @@ new-account folder = run "sh" ["tools/init-local.sh", folder, "repository.test"]
 -- | Run an action with the folder of a new account.
 with-account: forall a. (String -> [IO, Throw String] a) -> [IO, Throw String] a
 with-account action = with-folder (\root -> do
-  let account = string-concat root "/account"
+  let account = string/concat root "/account"
   new-account account
   action account)
 
@@ -38,11 +36,11 @@ node: List String -> [IO, Throw String] Unit
 node args = run "node" args
 
 token-of: String -> [IO, Throw String] String
-token-of account = load-text (string-concat account "/access.token")
+token-of account = load-text (string/concat account "/access.token")
 
 login-body: String -> [IO, Throw String] Json
 login-body account = do
-  password <- load-text (string-concat account "/app-password")
+  password <- load-text (string/concat account "/app-password")
   object [("identifier", JStr test-did), ("password", JStr password)]
 
 -- | The members that name a record in the test collection.

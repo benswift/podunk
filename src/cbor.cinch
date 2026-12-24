@@ -3,19 +3,13 @@
 import buffer
 import check
 import content
-import data/bytes
-import data/bytes/build (bytes-concat)
-import data/int
-import data/list
-import data/machine
-import data/nat
-import data/option
-import data/ordering
-import data/string
+import data/bytes as bytes
+import data/bytes/build as build
+import data/int as int
+import data/nat as nat
+import data/string as string
 import model
 import numbers
-import relation/eq
-import relation/ord
 
 export encode, decode, max-entries
 
@@ -56,19 +50,19 @@ write-head head = case head of
 -- in the shortest form.
 shortest: InRange 0 224 Nat -> Nat -> Bytes
 shortest major n = case n of
-  _ | n < 24 -> bytes-from-list [major + nat-rem n 24]
-  _ | n < 256 -> bytes-concat [bytes-from-list [major + 24], big-endian 1 n]
-  _ | n < 65536 -> bytes-concat [bytes-from-list [major + 25], big-endian 2 n]
-  _ | n < 4294967296 -> bytes-concat [bytes-from-list [major + 26], big-endian 4 n]
-  _ -> bytes-concat [bytes-from-list [major + 27], big-endian 8 n]
+  _ | n < 24 -> bytes/from-list [major + nat/rem n 24]
+  _ | n < 256 -> build/concat [bytes/from-list [major + 24], big-endian 1 n]
+  _ | n < 65536 -> build/concat [bytes/from-list [major + 25], big-endian 2 n]
+  _ | n < 4294967296 -> build/concat [bytes/from-list [major + 26], big-endian 4 n]
+  _ -> build/concat [bytes/from-list [major + 27], big-endian 8 n]
 
 -- | The head at a position and the position after it.
 read-head: Bytes -> Nat -> Option (Head, Nat)
 read-head input pos =
-  if pos < bytes-len input then do
-    let first = bytes-get input pos
-    (n, next) <-? argument input (pos + 1) (nat-rem first 32)
-    let head = case nat-div first 32 of
+  if pos < bytes/len input then do
+    let first = bytes/get input pos
+    (n, next) <-? argument input (pos + 1) (nat/rem first 32)
+    let head = case nat/div first 32 of
           0 -> Unsigned n
           1 -> Negative n
           2 -> ByteString n
@@ -99,20 +93,20 @@ wide input pos width = do
 
 -- Inside tag 42 a CID follows the head of a 37-byte string and a zero byte.
 link-prefix: Bytes
-link-prefix = bytes-from-list [88, 37, 0]
+link-prefix = bytes/from-list [88, 37, 0]
 
 text: String -> Bytes
-text value = bytes-concat [write-head (TextString (string-byte-length value)), string-to-bytes value]
+text value = build/concat [write-head (TextString (string/byte-length value)), string/to-bytes value]
 
 integer: I64 -> Head
-integer n = if 0 <= n then Unsigned (nat-from-i64 n) else Negative (nat-from-int (-1 - int-from-i64 n))
+integer n = if 0 <= n then Unsigned (nat/from-i64 n) else Negative (nat/from-int (-1 - int/from-i64 n))
 
 -- Shorter keys sort first, then bytewise.
 compare-keys: forall a. (String, a) -> (String, a) -> Ordering
 compare-keys (a, _) (b, _) =
   let
-    m = string-byte-length a
-    n = string-byte-length b
+    m = string/byte-length a
+    n = string/byte-length b
   in if m < n || (m == n && a < b) then LT else if a == b then EQ else GT
 
 encode: Value -> Bytes
@@ -121,21 +115,21 @@ encode value = case value of
   Boolean flag -> write-head (Simple (if flag then 21 else 20))
   Integer n -> write-head (integer n)
   Text body -> text body
-  Binary bytes -> bytes-concat [write-head (ByteString (bytes-len bytes)), bytes]
-  Link cid -> bytes-concat [write-head (Tag 42), link-prefix, cid-bytes cid]
-  Items items -> bytes-concat (write-head (ArrayOf (list-length items)) : map encode items)
+  Binary bytes -> build/concat [write-head (ByteString (bytes/len bytes)), bytes]
+  Link cid -> build/concat [write-head (Tag 42), link-prefix, cid-bytes cid]
+  Items items -> build/concat (write-head (ArrayOf (length-nat items)) : map encode items)
   Fields members ->
     -- Encode before sorting. The checker cannot see that sorted members are
     -- still part of `value`.
     let encoded = sort-by compare-keys (map (\(key, item) -> (key, encode item)) members)
-    in bytes-concat (write-head (MapOf (list-length members)) : concat-map (\(key, item) -> [text key, item]) encoded)
+    in build/concat (write-head (MapOf (length-nat members)) : concat-map (\(key, item) -> [text key, item]) encoded)
 
 -- | Decode one canonical top-level map and nothing after it.
 decode: Bytes -> Option Value
 decode input = case value-at input 0 (max-depth + 1) of
   Some (Fields members, end) ->
     let value = Fields members
-    in if end == bytes-len input && encode value == input then Some value else None
+    in if end == bytes/len input && encode value == input then Some value else None
   _ -> None
 
 -- | The value at a position, nested at most `depth` deep. Like the readers
@@ -145,17 +139,17 @@ value-at input pos depth = if depth == 0 then None else do
   (head, next) <-? read-head input pos
   case head of
     Unsigned n -> do
-      size <-? checked-nat-to-i64 n
+      size <-? nat/checked-to-i64 n
       Some (Integer size, next)
     Negative n -> do
-      size <-? checked-nat-to-i64 n
+      size <-? nat/checked-to-i64 n
       Some (Integer (wrapping-sub-i64 (wrapping-neg-i64 size) 1), next)
     ByteString n -> do
       bytes <-? try-slice input next n
       Some (Binary bytes, next + n)
     TextString n -> do
       bytes <-? try-slice input next n
-      body <-? string-from-bytes bytes
+      body <-? string/from-bytes bytes
       Some (Text body, next + n)
     ArrayOf n -> do
       _ <-? ensure (n <= max-entries)

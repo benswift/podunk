@@ -3,25 +3,21 @@
 import blockset
 import car
 import category/functor ((<$>))
-import category/traversable
+import category/traversable (traverse)
 import cbor (encode, decode)
 import check
 import commit
 import content
-import data/bytes/build (bytes-clone)
-import data/hash-map
-import data/list
-import data/option
-import data/string
+import data/bytes/build as build
+import data/hash-map as hash-map
+import data/list (concat)
 import diff
 import identity
 import model
-import path
-import relation/eq
-import relation/ord
+import repo-path
 import restore
 import signatures
-import syntax
+import identifiers
 import tree
 
 export VerifiedRepo, Record (..), verify-repo, signed-commit
@@ -52,7 +48,7 @@ data-root repo = repo.commit.root
 
 -- | The exact bytes that were signed.
 archive: VerifiedRepo -> Bytes
-archive repo = bytes-clone repo.archive
+archive repo = build/clone repo.archive
 
 records: VerifiedRepo -> List Record
 records repo = repo.records
@@ -77,7 +73,7 @@ lookup-record path repo = find (\item -> item.path == path) repo.records
 
 -- | Every block, indexed for several lookups.
 blocks: VerifiedRepo -> BlockSet
-blocks repo = block-set (repo.top : append-list (nodes repo.tree) (map (.block) repo.records))
+blocks repo = block-set (repo.top : append (nodes repo.tree) (map (.block) repo.records))
 
 record-uri: VerifiedRepo -> RepoPath -> String
 record-uri repo path = render-uri (RecordUri (ByDid (owner repo)) path)
@@ -86,7 +82,7 @@ record-uri repo path = render-uri (RecordUri (ByDid (owner repo)) path)
 verify-repo: Identity -> Bytes -> [IO] Option VerifiedRepo
 verify-repo expected input = do
   -- Bytes is mutable, so keep a copy of what this checks.
-  let archive = bytes-clone input
+  let archive = build/clone input
   (head, sections) <-? read-car archive
   _ <-? ensure (cid-codec head == DagCbor)
   (top, others) <-? take-block head (block-set sections)
@@ -94,8 +90,8 @@ verify-repo expected input = do
   (tree, payloads) <-? restore-index commit.root others
   listed <-? entries tree
   records <-? traverse (load-record payloads) listed
-  let known = hash-map-from-pairs (map (\item -> (item.cid, True)) records)
-  _ <-? ensure (all (\cid -> is-some (hash-map-lookup cid known)) (block-cids payloads))
+  let known = hash-map/from-pairs (map (\item -> (item.cid, True)) records)
+  _ <-? ensure (all (\cid -> is-some (hash-map/lookup cid known)) (block-cids payloads))
   Some (VerifiedRepo { commit, top, tree, records, archive })
 
 -- | Read a commit block that the account signed.
@@ -154,7 +150,7 @@ draft repo edits = do
   next <-? apply-all repo sorted start
   let (gone, kept) = partition is-deletion (reverse next.changes)
   let written = reverse next.written
-  Some (Draft { ..next, changes = append-list kept gone, written, records = revise repo.records next.changes written })
+  Some (Draft { ..next, changes = append kept gone, written, records = revise repo.records next.changes written })
 
 is-deletion: Change -> Bool
 is-deletion change = case change of
@@ -188,8 +184,8 @@ apply-edit repo (path, wanted) next =
 revise: List Record -> List Change -> List Record -> List Record
 revise old changed written =
   let
-    touched = hash-map-from-pairs (map (\change -> (render-path (changed-path change), True)) changed)
-    kept = filter (\item -> is-none (hash-map-lookup-str (render-path item.path) touched)) old
+    touched = hash-map/from-pairs (map (\change -> (render-path (changed-path change), True)) changed)
+    kept = filter (\item -> is-none (hash-map/lookup-str (render-path item.path) touched)) old
   in weave kept written
 
 -- | Join two lists of records that are each in key order.
@@ -207,5 +203,5 @@ accept: Identity -> VerifiedRepo -> Draft -> Block -> [IO] Option VerifiedRepo
 accept expected before next top = do
   commit <-? signed-commit expected top
   _ <-? ensure (commit.root == block-cid (root next.tree) && commit.rev > before.commit.rev)
-  let archive = write-car top (append-list (nodes next.tree) (map (.block) next.records))
+  let archive = write-car top (append (nodes next.tree) (map (.block) next.records))
   Some (VerifiedRepo { commit, top, tree = next.tree, records = next.records, archive })

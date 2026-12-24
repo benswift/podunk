@@ -1,19 +1,14 @@
 -- DPoP proofs (RFC 9449), which show that a client holds its private key.
 import check
-import crypto/ecdsa (ecdsa-verify)
-import crypto/p256 (P256PublicKey, p256-public-key)
-import data/bytes
-import data/bytes/build (bytes-concat)
-import data/json
-import data/list
-import data/option
-import data/result
-import data/string
-import json (object, field, from-text, integer, text-field, parse)
+import crypto/ecdsa as ecdsa
+import crypto/p256 as p256
+import data/bytes as bytes
+import data/bytes/build as build
+import data/string as string
+import raw-json (object, field, from-text, integer, text-field, parse)
 import jwt (url-hash)
-import relation/eq
 import strings (cut, decode-base64url)
-import text/json (print-json)
+import text/json as json
 import text/json/types (ToJSON, FromJSON, string-value)
 
 export Thumbprint, render-thumbprint, Expected (..), Proof (..), proof-nonce, verify-proof
@@ -55,13 +50,13 @@ json-part text = do
 
 split: String -> Option Parts
 split jwt = do
-  _ <-? ensure (string-byte-length jwt <= 8192)
+  _ <-? ensure (string/byte-length jwt <= 8192)
   (h, rest) <-? cut "." jwt
   (p, s) <-? cut "." rest
   header <-? json-part h
   claims <-? json-part p
   sig <-? decode-base64url s
-  Some (Parts { header, claims, signed = string-concat-all [h, ".", p], sig })
+  Some (Parts { header, claims, signed = string/concat-all [h, ".", p], sig })
 
 absent: String -> Json -> Bool
 absent name json = is-none (field name json)
@@ -73,18 +68,18 @@ coordinate: String -> Json -> Option (String, Bytes)
 coordinate name jwk = do
   text <-? text-field name jwk
   raw <-? decode-base64url text
-  _ <-? ensure (bytes-len raw == 32)
+  _ <-? ensure (bytes/len raw == 32)
   Some (text, raw)
 
 -- | A P-256 public key and its RFC 7638 thumbprint.
-public-jwk: Json -> Option (P256PublicKey, Thumbprint)
+public-jwk: Json -> Option (p256/PublicKey, Thumbprint)
 public-jwk jwk = do
   _ <-? ensure (has jwk "kty" "EC" && has jwk "crv" "P-256" && absent "d" jwk)
   (x, raw-x) <-? coordinate "x" jwk
   (y, raw-y) <-? coordinate "y" jwk
-  key <-? result-to-option (p256-public-key (bytes-concat [bytes-from-list [4], raw-x, raw-y]))
+  key <-? to-option (p256/public-key (build/concat [bytes/from-list [4], raw-x, raw-y]))
   let canonical = object [("crv", JStr "P-256"), ("kty", JStr "EC"), ("x", JStr x), ("y", JStr y)]
-  Some (key, Thumbprint (url-hash (print-json canonical)))
+  Some (key, Thumbprint (url-hash (json/print canonical)))
 
 header-ok: Json -> Bool
 header-ok header =
@@ -102,14 +97,14 @@ verify-proof expected jwt = do
   parts <-? split jwt
   _ <-? ensure (expected.nonce /= "" && header-ok parts.header && claims-ok expected parts.claims)
   id <-? text-field "jti" parts.claims
-  _ <-? ensure (id /= "" && string-byte-length id <= 256)
+  _ <-? ensure (id /= "" && string/byte-length id <= 256)
   stamp <-? field "iat" parts.claims
   issued <-? integer stamp
-  let now = nat-to-int expected.now
+  let now = to-int expected.now
   _ <-? ensure (issued >= now - max-age && issued <= now + max-skew)
   jwk <-? field "jwk" parts.header
   (public, key) <-? public-jwk jwk
-  _ <-? ensure (ecdsa-verify public (sha256-bytes (string-to-bytes parts.signed)) parts.sig)
+  _ <-? ensure (ecdsa/verify public (sha256-bytes (string/to-bytes parts.signed)) parts.sig)
   Some (Proof { key, id })
 
 -- | The nonce a proof claims. It is untrusted until `verify-proof` succeeds

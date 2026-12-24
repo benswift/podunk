@@ -1,17 +1,14 @@
 -- Proof of possession. Each request signs a fresh nonce with the key that
 -- its tokens are bound to.
 import check
-import data/json
-import data/option
-import data/result
-import data/string
+import data/result as result
+import data/string as string
 import dpop
-import effect/random (random-hex)
+import effect/random as random
 import grants
-import json (object)
-import relation/eq
+import raw-json (object)
 import reply
-import text/http
+import text/http (req-method, req-path, resp-with-header, WireRequest, WireResponse)
 import tickets
 
 export bound-key, challenge
@@ -26,34 +23,34 @@ replays = Table { prefix = "jti:", lifetime = 120 }
 
 -- | The proof in a request, with the nonce it signs. `access` is the token
 -- that it must name, if there is one.
-presented: Context -> HttpWireRequest -> Option String -> Option (String, Proof)
+presented: Context -> WireRequest -> Option String -> Option (String, Proof)
 presented context request access = do
   jwt <-? single-header request "DPoP"
   nonce <-? proof-nonce jwt
   verified <-? verify-proof (Expected {
     method = req-method request,
-    url = string-concat context.origin (req-path request),
+    url = string/concat context.origin (req-path request),
     nonce,
     now = context.now,
     access }) jwt
   Some (nonce, verified)
 
 -- | The key behind a valid proof that has not been used before.
-bound-key: Context -> Role -> HttpWireRequest -> Option String -> [IO] Result Failure Thumbprint
+bound-key: Context -> Role -> WireRequest -> Option String -> [IO] Result Failure Thumbprint
 bound-key context role request access = do
   let unproven = ProofNeeded role
-  (nonce, verified) <-? option-to-result unproven (presented context request access)
+  (nonce, verified) <-? result/from-option unproven (presented context request access)
   origin <-? map-err (ticket-failure unproven) (consume nonces nonce context.now)
   _ <-? expect (origin == context.origin) unproven
-  let name = string-concat-all [render-thumbprint verified.key, ":", verified.id]
+  let name = string/concat-all [render-thumbprint verified.key, ":", verified.id]
   _ <-? map-err (ticket-failure unproven) (issue replays name "seen" context.now)
   Ok verified.key
 
 -- | Ask for a proof with a new nonce.
-challenge: Context -> Role -> [IO] Option HttpWireResponse
+challenge: Context -> Role -> [IO] Option WireResponse
 challenge context role = do
-  nonce <- random-hex 24
-  _ <-? result-to-option (issue nonces nonce context.origin context.now)
+  nonce <- random/hex 24
+  _ <-? to-option (issue nonces nonce context.origin context.now)
   let problem = object [("error", JStr "use_dpop_nonce")]
   let response = case role of
         AuthorizationServer -> private-reply 400 problem

@@ -1,13 +1,11 @@
 -- The account's stored repository, verified whenever its bytes change.
 import assemble
 import clock
-import data/option
 import identity
-import relation/eq
 import repository (VerifiedRepo, verify-repo)
 import signer (local-public)
 import storage
-import syntax
+import identifiers
 
 export Head (..), current, Startup (..), startup
 

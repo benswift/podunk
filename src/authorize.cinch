@@ -3,41 +3,38 @@
 import check
 import clients
 import credentials
-import data/json
-import data/list
-import data/option
-import data/result
-import data/string
+import data/option as option
+import data/result as result
+import data/string as string
 import dpop (Thumbprint)
-import effect/random (random-hex)
+import effect/random as random
 import forms
-import function/combinators (const)
 import grants
-import json (object)
-import relation/eq
+import raw-json (object)
 import reply
 import scopes
 import strings (strip-prefix)
-import syntax
-import text/html (html-escape)
-import text/http
-import text/url (UrlValues, url-query-escape-text)
+import identifiers
+import text/html as html
+import text/http (req-host, req-query, WireRequest, WireResponse)
+import text/http as http
+import text/url as url
 import tickets
 
 export push, show, decide
 
 -- | Store a client's request and name it with a URI.
-push: Context -> Thumbprint -> UrlValues -> [IO] Result Failure HttpWireResponse
+push: Context -> Thumbprint -> url/Values -> [IO] Result Failure WireResponse
 push context key form = do
-  item <-? option-to-result InvalidRequest (parse-pushed context key form)
+  item <-? result/from-option InvalidRequest (parse-pushed context key form)
   accepted <- is-accepted item.client item.redirect item.scope
   _ <-? expect accepted InvalidRequest
-  random <- random-hex 24
-  let uri = string-concat "urn:ietf:params:oauth:request_uri:" random
+  random <- random/hex 24
+  let uri = string/concat "urn:ietf:params:oauth:request_uri:" random
   _ <-? store context requests uri item
-  Ok (private-reply 201 (object [("request_uri", JStr uri), ("expires_in", JNum (nat-to-int requests.lifetime))]))
+  Ok (private-reply 201 (object [("request_uri", JStr uri), ("expires_in", JNum (to-int requests.lifetime))]))
 
-parse-pushed: Context -> Thumbprint -> UrlValues -> Option Pending
+parse-pushed: Context -> Thumbprint -> url/Values -> Option Pending
 parse-pushed context key form = do
   _ <-? ensure (param form "response_type" == Some "code" && param form "code_challenge_method" == Some "S256")
   client <-? client-param form
@@ -50,27 +47,27 @@ parse-pushed context key form = do
   Some (Pending { issuer = context.origin, client, scope, key, pkce, redirect, state })
 
 -- | The stored request that a page or decision refers to, with its URI.
-named-request: Context -> UrlValues -> [IO] Result Failure (String, Pending)
+named-request: Context -> url/Values -> [IO] Result Failure (String, Pending)
 named-request context params = do
-  uri <-? option-to-result InvalidRequestUri (param params "request_uri")
+  uri <-? result/from-option InvalidRequestUri (param params "request_uri")
   item <-? find-issued context (.issuer) InvalidRequestUri requests uri
   Ok (uri, item)
 
-is-same-site: Context -> HttpWireRequest -> Bool
-is-same-site context request = string-concat "http://" (req-host request) == context.origin
+is-same-site: Context -> WireRequest -> Bool
+is-same-site context request = string/concat "http://" (req-host request) == context.origin
 
 -- | Describe a stored request, as a page for browsers and as JSON otherwise.
-show: Context -> HttpWireRequest -> [IO] Result Failure HttpWireResponse
+show: Context -> WireRequest -> [IO] Result Failure WireResponse
 show context request = do
   params <-? map-err (const InvalidRequest) (req-query request)
   (uri, item) <-? named-request context params
   _ <-? expect (client-param params == Some item.client) InvalidClient
-  let html = is-some (strip-prefix "text/html" (from-option "" (single-header request "Accept")))
+  let html = is-some (strip-prefix "text/html" (option/from "" (single-header request "Accept")))
   if not html then Ok (summary item) else do
     _ <-? expect (is-same-site context request) InvalidRequest
     Ok (consent-page context uri item)
 
-summary: Pending -> HttpWireResponse
+summary: Pending -> WireResponse
 summary item = private-reply 200 (object [
   ("client_id", JStr (render-client item.client)),
   ("redirect_uri", JStr item.redirect),
@@ -78,22 +75,22 @@ summary item = private-reply 200 (object [
 
 -- | A paragraph of text. The text is escaped here.
 paragraph: String -> String
-paragraph text = string-concat-all ["<p>", html-escape text, "</p>"]
+paragraph text = string/concat-all ["<p>", html/escape text, "</p>"]
 
 -- | A form field that the browser sends back. The value is escaped here.
 hidden: String -> String -> String
-hidden name value = string-concat-all ["<input type=hidden name=", name, " value='", html-escape value, "'>"]
+hidden name value = string/concat-all ["<input type=hidden name=", name, " value='", html/escape value, "'>"]
 
-consent-page: Context -> String -> Pending -> HttpWireResponse
+consent-page: Context -> String -> Pending -> WireResponse
 consent-page context uri item =
   let
     client = render-client item.client
-    page = string-concat-all [
+    page = string/concat-all [
       "<!doctype html><html lang=en><meta charset=utf-8>",
       "<title>Authorise access</title><h1>Authorise access</h1>",
-      paragraph (string-concat "Account: " (render-did context.owner)),
-      paragraph (string-concat "Client: " client),
-      paragraph (string-concat "Callback: " item.redirect),
+      paragraph (string/concat "Account: " (render-did context.owner)),
+      paragraph (string/concat "Client: " client),
+      paragraph (string/concat "Callback: " item.redirect),
       paragraph (describe item.scope),
       "<form method=post action=/oauth/authorize>",
       hidden "request_uri" uri,
@@ -107,7 +104,7 @@ consent-page context uri item =
     ("Cache-Control", "no-store"),
     ("Referrer-Policy", "same-origin"),
     ("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")]
-    (http-response-bytes 200 "text/html; charset=utf-8" (string-to-bytes page))
+    (http/response-bytes 200 "text/html; charset=utf-8" (string/to-bytes page))
 
 data Decision
   | Unstated
@@ -128,22 +125,22 @@ parse-decision text = case text of
 -- | Act on a decision. The operator can approve an identity request outright
 -- or prepare a code. A browser must be on the consent page, and needs that
 -- code to allow a request.
-decide: Context -> HttpWireRequest -> UrlValues -> [IO] Result Failure HttpWireResponse
+decide: Context -> WireRequest -> url/Values -> [IO] Result Failure WireResponse
 decide context request form = do
   (uri, item) <-? named-request context form
   _ <-? expect (client-param form == Some item.client && param form "redirect_uri" == Some item.redirect) InvalidRequest
   operator <- is-operator (credential request)
   let on-page = single-header request "Origin" == Some context.origin && is-same-site context request
   _ <-? expect (operator || on-page) NotApproved
-  decision <-? option-to-result InvalidRequest (parse-decision (param form "decision"))
+  decision <-? result/from-option InvalidRequest (parse-decision (param form "decision"))
   case (operator, decision) of
     (True, Prepare) -> do
-      code <- random-hex 16
+      code <- random/hex 16
       _ <-? store context approvals code uri
       Ok (private-reply 200 (object [("approval", JStr code), ("scope", JStr (render-permissions item.scope))]))
     (True, Unstated) | identity-only item.scope -> approve context uri
     (False, Allow) -> do
-      code <-? option-to-result NotApproved (param form "approval")
+      code <-? result/from-option NotApproved (param form "approval")
       approved <-? map-err (ticket-failure NotApproved) (consume approvals code context.now)
       _ <-? expect (approved == uri) NotApproved
       approve context uri
@@ -156,17 +153,17 @@ decide context request form = do
 spend: Context -> String -> [IO] Result Failure Pending
 spend context uri = map-err (ticket-failure InvalidRequestUri) (consume requests uri context.now)
 
-approve: Context -> String -> [IO] Result Failure HttpWireResponse
+approve: Context -> String -> [IO] Result Failure WireResponse
 approve context uri = do
   item <-? spend context uri
-  code <- random-hex 32
+  code <- random/hex 32
   _ <-? store context codes code item
-  Ok (redirect-back item (string-concat "?code=" code))
+  Ok (redirect-back item (string/concat "?code=" code))
 
-redirect-back: Pending -> String -> HttpWireResponse
+redirect-back: Pending -> String -> WireResponse
 redirect-back item outcome =
-  let url = string-concat-all [
+  let url = string/concat-all [
         item.redirect, outcome,
-        "&state=", url-query-escape-text item.state,
-        "&iss=", url-query-escape-text item.issuer]
-  in with-headers [("Cache-Control", "no-store"), ("Referrer-Policy", "no-referrer")] (http-response-redirect 303 url)
+        "&state=", url/query-escape-text item.state,
+        "&iss=", url/query-escape-text item.issuer]
+  in with-headers [("Cache-Control", "no-store"), ("Referrer-Policy", "no-referrer")] (http/response-redirect 303 url)

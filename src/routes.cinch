@@ -4,13 +4,11 @@ import account
 import appview (ViewMethod, GetPosts, GetLikes, GetFollowers, GetProfile)
 import batch
 import credentials
-import data/option
-import data/result
 import oauth
 import queries
 import reply
 import session
-import text/http
+import text/http (req-method, req-path, WireRequest, WireResponse)
 
 export Route (..), parse-route, budget, stays-open
 
@@ -31,7 +29,7 @@ data Route
   | WriteRecords Procedure
   | ChangeStatus Status
 
-parse-route: HttpWireRequest -> Result HttpWireResponse Route
+parse-route: WireRequest -> Result WireResponse Route
 parse-route request = case (req-method request, req-path request) of
   ("GET", "/xrpc/com.atproto.server.describeServer") -> Ok DescribeServer
   ("GET", "/xrpc/com.atproto.repo.describeRepo") -> Ok DescribeRepo
@@ -83,14 +81,14 @@ parse-route request = case (req-method request, req-path request) of
   ("POST", _) -> Err unknown-method
   _ -> Err (invalid "Expected GET or POST")
 
-has-dpop: HttpWireRequest -> Bool
+has-dpop: WireRequest -> Bool
 has-dpop request = case credential request of
   DPoP _ -> True
   Bearer _ -> False
   Anonymous -> False
 
 -- | The request budget that a route draws on, if any.
-budget: Route -> HttpWireRequest -> Option Budget
+budget: Route -> WireRequest -> Option Budget
 budget route request = case route of
   OAuth _ -> Some OAuthRequests
   ChangeStatus _ -> Some StatusChanges

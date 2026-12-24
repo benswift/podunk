@@ -3,10 +3,8 @@
 import blockset
 import check
 import content
-import data/list
-import data/option
+import data/option as option
 import diff
-import relation/eq
 import tree
 
 export inverts
@@ -31,7 +29,7 @@ undo-all items tree = case items of
 -- | Whether a commit's blocks prove that these changes, and no others at
 -- those paths, lead from one tree root to the next.
 inverts: Cid -> Cid -> List Change -> BlockSet -> Bool
-inverts before after items blocks = from-option False (do
+inverts before after items blocks = option/from False (do
   tree <-? open-tree after blocks
   earlier <-? undo-all items tree
   Some (block-cid (root earlier) == before))

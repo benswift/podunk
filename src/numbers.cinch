@@ -1,10 +1,6 @@
 -- Natural numbers as machine words, decimal text and big-endian bytes.
-import data/bytes
-import data/list
-import data/machine
-import data/nat
-import data/option
-import data/result
+import data/bytes as bytes
+import data/nat as nat
 import text/strconv (parse-uint)
 
 export checked-u64-to-nat, parse-nat, big-endian, from-big-endian
@@ -13,31 +9,31 @@ export checked-u64-to-nat, parse-nat, big-endian, from-big-endian
 checked-u64-to-nat: U64 -> Option Nat
 checked-u64-to-nat word = do
   signed <-? checked-u64-to-i64 word
-  checked-nat-from-i64 signed
+  nat/checked-from-i64 signed
 
 -- | An unsigned decimal of at most the given number of bits.
 parse-nat: I64 -> String -> Option Nat
 parse-nat bits text = do
-  word <-? result-to-option (parse-uint text 10 bits)
+  word <-? to-option (parse-uint text 10 bits)
   checked-u64-to-nat word
 
 -- | The low `width` bytes of a number, most significant first.
-big-endian: (width: Nat) -> Nat -> { out: Bytes | bytes-len out == width }
+big-endian: (width: Nat) -> Nat -> { out: Bytes | bytes/len out == width }
 big-endian width n =
   let
-    out = bytes-new width
+    out = bytes/new width
     _ = write-low out width n
   in out
 
 -- | Fill the first `width` bytes, starting from the last of them.
-write-low: (width <= bytes-len out) => (out: Bytes) -> (width: Nat) -> Nat -> Unit
+write-low: (width <= bytes/len out) => (out: Bytes) -> (width: Nat) -> Nat -> Unit
 write-low out width n = if width == 0 then () else
-  let _ = bytes-set out (width - 1) (nat-rem n 256)
-  in write-low out (width - 1) (nat-div n 256)
+  let _ = bytes/set out (width - 1) (nat/rem n 256)
+  in write-low out (width - 1) (nat/div n 256)
 
 from-big-endian: Bytes -> Nat
 from-big-endian bytes = sum-from bytes 0 0
 
 sum-from: Bytes -> Nat -> Nat -> Nat
 sum-from bytes pos acc =
-  if pos < bytes-len bytes then sum-from bytes (pos + 1) (acc * 256 + bytes-get bytes pos) else acc
+  if pos < bytes/len bytes then sum-from bytes (pos + 1) (acc * 256 + bytes/get bytes pos) else acc

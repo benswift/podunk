@@ -1,10 +1,8 @@
 -- OAuth clients against the official PDS and Podunk.
-import algebra/semigroup
-import data/list
-import data/option
-import data/string
-import effect/test
-import effect/throw
+import algebra/semigroup ((<>))
+import data/list (concat)
+import effect/test as test
+import effect/throw (Throw)
 import live/harness
 import live/local
 
@@ -38,13 +36,13 @@ consent server scripts proxy options = with-folder (\root -> do
 built-consent: List String -> [IO, Throw String] Unit
 built-consent = consent ".work/server" "tools" "deploy/ClientCaddyfile"
 
-oauth-cases: [IO] List TestCase
+oauth-cases: [IO] List test/Case
 oauth-cases = do
   client <- scenario "a public client" public-client
   approval <- scenario "consent and scoped writes" (built-consent [])
   [client, approval]
 
-browser-cases: [IO] List TestCase
+browser-cases: [IO] List test/Case
 browser-cases = do
   approval <- scenario "consent in Chromium" (built-consent ["browser"])
   [approval]

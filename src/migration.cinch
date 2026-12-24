@@ -4,11 +4,11 @@ import blobs
 import check
 import clock
 import content
-import data/bytes
-import data/result
+import data/bytes as bytes
+import data/result as result
 import identity
 import repository (verify-repo)
-import repository as repo
+import repository as repository
 import storage
 
 export ImportError (..), import-archive
@@ -28,17 +28,17 @@ max-archive-bytes = 4194304
 -- records again with this account's key as the first head.
 import-archive: Identity -> Cid -> Bytes -> [IO] Result ImportError Unit
 import-archive signer expected archive = do
-  _ <-? expect (bytes-len archive <= max-archive-bytes) BadArchive
-  source <-? option-to-result BadArchive (verify-repo signer archive)
-  _ <-? expect (repo/head-cid source == expected) BadArchive
-  rev <-? option-to-result ImportFailed revision-now
-  _ <-? expect (rev > repo/rev source) ClockBehind
+  _ <-? expect (bytes/len archive <= max-archive-bytes) BadArchive
+  source <-? result/from-option BadArchive (verify-repo signer archive)
+  _ <-? expect (repository/head-cid source == expected) BadArchive
+  rev <-? result/from-option ImportFailed revision-now
+  _ <-? expect (rev > repository/rev source) ClockBehind
   stored <- blobs-valid (linked-blobs source)
   _ <-? expect stored MissingBlob
-  built <-? option-to-result ImportFailed (local-repo signer.did rev (repo/contents source))
-  target <-? option-to-result ImportFailed (verify-repo (Identity { ..signer, key = built.public }) built.archive)
+  built <-? result/from-option ImportFailed (local-repo signer.did rev (repository/contents source))
+  target <-? result/from-option ImportFailed (verify-repo (Identity { ..signer, key = built.public }) built.archive)
   -- The same record tree proves that every path and record CID survived.
-  _ <-? expect (repo/data-root target == repo/data-root source) ImportFailed
+  _ <-? expect (repository/data-root target == repository/data-root source) ImportFailed
   result <- create-head built.archive
   case result of
     Saved _ -> Ok ()

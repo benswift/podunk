@@ -1,25 +1,22 @@
 -- Reading a signed repository over HTTP, and writing one that TypeScript,
 -- OpenSSL and SQLite agree on.
-import algebra/semigroup
+import algebra/semigroup ((<>))
 import assemble
 import attestation (proof-size)
 import buffer (split-bytes)
-import category/traversable
-import data/bytes
-import data/bytes/build (bytes-concat)
-import data/json
-import data/list
-import data/machine
-import data/option
-import data/result
-import data/string
-import effect/http
-import effect/test
-import effect/throw
+import category/traversable (traverse)
+import data/bytes as bytes
+import data/bytes/build as build
+import data/list (concat)
+import data/option as option
+import data/string as string
+import effect/http as http
+import effect/test as test
+import effect/throw (Throw)
 import event
 import formats (parse-datetime)
 import identity
-import json (array, items, members, object, text-field)
+import raw-json (array, items, members, object, text-field)
 import live/compat
 import live/database
 import live/harness
@@ -28,18 +25,15 @@ import live/web
 import model
 import numbers
 import offline/inputs (load)
-import path
-import relation/eq
-import relation/ord
+import repo-path
 import repository (VerifiedRepo, verify-repo)
 import signatures
 import strings (strip-prefix)
-import syntax
-import text/base64 (base64-decode, base64-encode)
-import text/hex (hex-decode)
-import text/json (print-json)
+import identifiers
+import text/base64 as base64
+import text/hex as hex
+import text/json as json
 import text/scan (string-contains, string-starts-with, string-ends-with)
-import text/show (nat-to-string)
 import text/strconv (parse-int)
 
 export repository-cases, subscriptions
@@ -61,7 +55,7 @@ record-at did key = [("repo", did), ("collection", collection), ("rkey", key)]
 description: String -> [IO, Throw String] Unit
 description address = do
   response <- send address (Call { method = "GET", path = describe, headers = [], body = None })
-  expect "describeServer succeeds" (http-status response == 200 && is-json response)
+  expect "describeServer succeeds" (http/status response == 200 && is-json response)
   server <- body-json response
   did <- text-at ["did"] server
   expect "the server has a loopback DID" (string-starts-with "did:web:localhost" did)
@@ -71,8 +65,8 @@ description address = do
   refused address "POST" describe
   refused address "GET" "/xrpc/com.example.missing"
 
-is-json: HttpResponse -> Bool
-is-json response = string-starts-with "application/json" (from-option "" (http-header response "Content-Type"))
+is-json: http/Response -> Bool
+is-json response = string-starts-with "application/json" (option/from "" (http/header response "Content-Type"))
 
 dotted: Json -> Bool
 dotted json = case json of
@@ -82,8 +76,8 @@ dotted json = case json of
 refused: String -> String -> String -> [IO, Throw String] Unit
 refused address method path = do
   response <- send address (Call { method, path, headers = [], body = None })
-  let name = string-concat-all [method, " ", path]
-  expect (name <> " fails") (http-status response == 400 && is-json response)
+  let name = string/concat-all [method, " ", path]
+  expect (name <> " fails") (http/status response == 400 && is-json response)
   answer <- body-json response
   fails-with "InvalidRequest" answer
   message <- text-at ["message"] answer
@@ -92,14 +86,14 @@ refused address method path = do
 fails-with: String -> Json -> [Throw String] Unit
 fails-with error answer = do
   got <- text-at ["error"] answer
-  expect (string-concat-all ["error ", got, ", expected ", error]) (got == error)
+  expect (string/concat-all ["error ", got, ", expected ", error]) (got == error)
 
 -- | Create, replace and delete a record. Returns the CIDs of both versions.
 workflow: String -> String -> String -> [IO, Throw String] (String, String)
 workflow address did token = do
   let named = [("repo", JStr did), ("collection", JStr collection), ("rkey", JStr "shared")]
   let body added = object (concat [named, added])
-  let uri = string-concat-all ["at://", did, "/", collection, "/shared"]
+  let uri = string/concat-all ["at://", did, "/", collection, "/shared"]
   made <- post address "createRecord" token (body [("record", text-record "first")]) 200
   first <- text-at ["cid"] made
   found <- query address "repo.getRecord" (record-at did "shared") 200
@@ -149,7 +143,7 @@ snapshots = do
   found <- load "fixtures/repositories.json"
   listed <- need "the fixture is JSON" found
   samples <- need "the fixture is a list" (items listed)
-  expect "six repositories" (list-length samples == 6)
+  expect "six repositories" (length-nat samples == 6)
   keys <- need "each repository has a key" (traverse (text-field "key") samples)
   with-folder (\root -> do
     each (signed-sample root keys) samples)
@@ -162,7 +156,7 @@ exported = do
     listed <-? found
     items listed)
   signed <- signed-again samples
-  _ <- output-of "node" ["tools/reference/import.mjs"] (print-json (array signed))
+  _ <- output-of "node" ["tools/reference/import.mjs"] (json/print (array signed))
   ()
 
 signed-again: List Json -> [IO, Throw String] (List Json)
@@ -187,7 +181,7 @@ sign-sample sample = do
     traverse named-record named)
   made <- once-repo curve owner revision contents
   built <- need "a signed repository" made
-  with-fields [("publicKey", JStr (base64-encode (key-point built.public))), ("car", JStr (base64-encode built.archive))] sample
+  with-fields [("publicKey", JStr (base64/encode (key-point built.public))), ("car", JStr (base64/encode built.archive))] sample
 
 named-record: (String, Json) -> Option (RepoPath, Value)
 named-record (name, json) = do
@@ -201,7 +195,7 @@ signed-sample root keys sample = do
   cid <- text-at ["root"] sample
   rev <- text-at ["rev"] sample
   encoded <- text-at ["car"] sample
-  archive <- need "the archive is Base64" (result-to-option (base64-decode encoded))
+  archive <- need "the archive is Base64" (to-option (base64/decode encoded))
   let file = root <> "/repo.car"
   store file archive
   program <- server-path
@@ -243,7 +237,7 @@ served-record address head cids (path, value) = do
   key <- need "a path in the test collection" (strip-prefix (collection <> "/") path)
   cid <- text-at [path] cids
   let params = record-at test-did key
-  let expected = object [("cid", JStr cid), ("uri", JStr (string-concat-all ["at://", test-did, "/", path])), ("value", value)]
+  let expected = object [("cid", JStr cid), ("uri", JStr (string/concat-all ["at://", test-did, "/", path])), ("value", value)]
   latest <- query address "repo.getRecord" params 200
   same path latest expected
   pinned <- query address "repo.getRecord" (("cid", cid) : params) 200
@@ -273,17 +267,17 @@ spki-prefix = "308207b2300b0609608648016503040312038207a100"
 attested: String -> String -> Bytes -> [IO, Throw String] Unit
 attested address account archive = do
   response <- send address (Call { method = "GET", path = "/local/archive.mldsa65", headers = [], body = None })
-  expect "the signature is served" (http-status response == 200
-    && http-header response "Content-Type" == Some "application/octet-stream")
-  let sig = http-body response
-  expect "the signature has its full size" (bytes-len sig == proof-size)
+  expect "the signature is served" (http/status response == 200
+    && http/header response "Content-Type" == Some "application/octet-stream")
+  let sig = http/body response
+  expect "the signature has its full size" (bytes/len sig == proof-size)
   public <- load-bytes (account <> "/mldsa.pub")
-  expect "the public key has its full size" (bytes-len public == 1952)
-  prefix <- need "the DER prefix is hexadecimal" (result-to-option (hex-decode spki-prefix))
+  expect "the public key has its full size" (bytes/len public == 1952)
+  prefix <- need "the DER prefix is hexadecimal" (to-option (hex/decode spki-prefix))
   let car = account <> "/backup.car"
   let sidecar = account <> "/backup.sig"
   let spki = account <> "/mldsa.der"
-  store spki (bytes-concat [prefix, public])
+  store spki (build/concat [prefix, public])
   store car archive
   store sidecar sig
   let check = ["verify", account <> "/mldsa.pub", car, sidecar]
@@ -310,25 +304,25 @@ unverified check = do
 recorded: Database -> List Capture -> [IO, Throw String] Unit
 recorded db captures = do
   seqs <- sql db "SELECT seq FROM history_v1 ORDER BY seq"
-  expect ("the history is complete: " <> seqs) (seqs == numbered (list-length captures + 3))
+  expect ("the history is complete: " <> seqs) (seqs == numbered (length-nat captures + 3))
   each (kept db) captures
   current <- sql db "SELECT (SELECT archive FROM history_v1 ORDER BY seq DESC LIMIT 1) = (SELECT archive FROM head_v1)"
   expect "the last row is the head" (current == "1")
 
 numbered: Nat -> String
-numbered count = string-join (map nat-to-string (iterate count (_ + 1) 1)) "\n"
+numbered count = string/join (map nat-to-string (iterate count (_ + 1) 1)) "\n"
 
 kept: Database -> Capture -> [IO, Throw String] Unit
 kept db item = do
   packed <- sql-bytes db ("SELECT archive FROM history_v1 WHERE seq=" <> item.seq)
   time <- sql db ("SELECT time FROM history_time_v1 WHERE seq=" <> item.seq)
   (_, archive) <- need "a packed archive" (split-bytes proof-size packed)
-  expect (string-concat-all ["row ", item.seq, " keeps its archive and time"]) (archive == item.archive && time == item.time)
+  expect (string/concat-all ["row ", item.seq, " keeps its archive and time"]) (archive == item.archive && time == item.time)
 
 -- | Fail a write inside SQLite, which must leave the history alone.
 rolled-back: String -> String -> String -> List Capture -> String -> [IO, Throw String] Unit
 rolled-back address account token captures trigger = with-database account (\db -> do
-  _ <- sql db (string-concat-all ["CREATE TRIGGER fail_write ", trigger, " BEGIN SELECT RAISE(ABORT, 'rollback'); END"])
+  _ <- sql db (string/concat-all ["CREATE TRIGGER fail_write ", trigger, " BEGIN SELECT RAISE(ABORT, 'rollback'); END"])
   _ <- post address "deleteRecord" token (object (target "self")) 500
   recorded db captures
   _ <- sql db "DROP TRIGGER fail_write"
@@ -351,11 +345,11 @@ first-writes account token address = do
   let create = with-target "self" [("record", text-record "first")]
   each (\bad -> do
     answer <- post address "createRecord" bad create 401
-    fails-with "AuthenticationRequired" answer) ["", string-join (map (const-text "0") (iterate 64 (_ + 1) 0)) ""]
+    fails-with "AuthenticationRequired" answer) ["", string/join (map (const-text "0") (iterate 64 (_ + 1) 0)) ""]
   is-latest address start.head
   made <- post address "createRecord" token (with-fields [("swapCommit", JStr first)] create) 200
   uri <- text-at ["uri"] made
-  expect "the URI names the record" (uri == string-concat-all ["at://", test-did, "/", collection, "/self"])
+  expect "the URI names the record" (uri == string/concat-all ["at://", test-did, "/", collection, "/self"])
   created <- capture address account [(collection <> "/self", text-record "first")]
   commit-of made created
   _ <- post address "createRecord" token create 400
@@ -421,7 +415,7 @@ batch account token address before steps = do
 
 numbered-record: Nat -> Step
 numbered-record index = Step { action = "create", key = nat-to-string index,
-  value = Some (with-fields [("index", JNum (nat-to-int index))] (text-record "first")) }
+  value = Some (with-fields [("index", JNum (to-int index))] (text-record "first")) }
 
 batches: String -> String -> String -> [IO, Throw String] (List Capture)
 batches account token address = do
@@ -461,7 +455,7 @@ framed: Identity -> Capture -> Capture -> [IO, Throw String] Bytes
 framed signer before after = do
   old <- verified signer before.archive
   new <- verified signer after.archive
-  seq <- need "a sequence number" (result-to-option (parse-int after.seq 10 54))
+  seq <- need "a sequence number" (to-option (parse-int after.seq 10 54))
   time <- need "a time" (parse-datetime after.time)
   let stamp = Stamp { seq, time }
   frame <- need "an event" (commit-frame stamp old new)
@@ -489,16 +483,16 @@ later signer before captures = case captures of
 
 capture-json: Capture -> Option Bytes -> Json
 capture-json item frame = object (concat [
-  [("head", item.head), ("time", JStr item.time), ("seq", JNum (nat-to-int (from-option 0 (parse-nat 54 item.seq)))),
-   ("archive", JStr (base64-encode item.archive)), ("records", object item.records)],
-  maybe [] (\bytes -> [("frame", JStr (base64-encode bytes))]) frame])
+  [("head", item.head), ("time", JStr item.time), ("seq", JNum (to-int (option/from 0 (parse-nat 54 item.seq)))),
+   ("archive", JStr (base64/encode item.archive)), ("records", object item.records)],
+  maybe [] (\bytes -> [("frame", JStr (base64/encode bytes))]) frame])
 
 -- | TypeScript verifies every archive and reads every event.
 reference-check: String -> Identity -> List Capture -> [IO, Throw String] Unit
 reference-check account signer captures = do
   start <- need "a first capture" (case captures of { item : _ -> Some item; [] -> None })
   rest <- transitions signer captures
-  let input = print-json (array (capture-json start None : rest))
+  let input = json/print (array (capture-json start None : rest))
   _ <- output-of "node" ["tools/reference/local.mjs", account <> "/signing.pem", test-did] input
   ()
 
@@ -508,19 +502,19 @@ hybrid-tls: String -> String -> [IO, Throw String] Unit
 hybrid-tls account address = do
   port <- need "an HTTPS address" (strip-prefix "https://" address)
   let log = account <> "/openssl.log"
-  let request = string-concat-all ["GET ", describe, " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"]
+  let request = string/concat-all ["GET ", describe, " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"]
   let connect group = status-of "sh" ["-c", "log=$1; shift; exec openssl s_client \"$@\" 2>\"$log\"", "sh", log,
         "-brief", "-ign_eof", "-connect", port, "-verify_ip", "127.0.0.1", "-verify_return_error",
         "-CAfile", account <> "/tls.crt", "-tls1_3", "-groups", group] request
   classical <- connect "X25519"
   let (failed, nothing) = classical
-  expect "a classical key exchange fails" (failed /= 0 && bytes-len nothing == 0)
+  expect "a classical key exchange fails" (failed /= 0 && bytes/len nothing == 0)
   hybrid <- connect "X25519MLKEM768"
   let (code, reply) = hybrid
   report <- load-text log
   expect ("the hybrid key exchange succeeds: " <> report)
     (code == 0 && string-contains "Verification: OK" report && string-contains "TLSv1.3" report)
-  answer <- need "a text answer" (string-from-bytes reply)
+  answer <- need "a text answer" (string/from-bytes reply)
   expect "the server answers over TLS" (string-contains "200 OK" answer && string-contains "availableUserDomains" answer)
 
 -- | Startup fails if the head or the trusted key has changed.
@@ -530,9 +524,9 @@ tampered account program = do
   packed <- with-database account (\db -> sql-bytes db "SELECT archive FROM head_v1")
   sig <- load-bytes (account <> "/backup.sig")
   car <- load-bytes (account <> "/backup.car")
-  expect "the head is a signature and an archive" (packed == bytes-concat [sig, car])
+  expect "the head is a signature and an archive" (packed == build/concat [sig, car])
   with-database account (\db -> do
-    _ <- sql db (string-concat-all [
+    _ <- sql db (string/concat-all [
       "CREATE TABLE saved AS SELECT archive FROM head_v1;",
       "UPDATE head_v1 SET archive = CAST(iif(substr(archive, 1, 1) = x'00', x'01', x'00') || substr(archive, 2) AS BLOB)"])
     ())
@@ -552,7 +546,7 @@ upgraded: String -> String -> String -> [IO, Throw String] Unit
 upgraded account token program = do
   legacy <- load-bytes (account <> "/backup.car")
   with-database account (\db -> do
-    _ <- sql db (string-concat-all [
+    _ <- sql db (string/concat-all [
       "UPDATE head_v1 SET archive = substr(archive, ", nat-to-string (proof-size + 1), ");",
       "DROP TRIGGER history_stamp; DROP TABLE history_time_v1"])
     ())
@@ -575,12 +569,12 @@ pruned address account token = with-database account (\db -> do
   each (\index -> do
     _ <- post address "putRecord" token (note "self" (nat-to-string index)) 200
     ()) (iterate 65 (_ + 1) 0)
-  let range = string-concat-all ["count(*) = 64 AND min(seq) = ", last, " + 2 AND max(seq) = ", last, " + 65"]
-  kept-rows <- sql db (string-concat-all ["SELECT ", range, " FROM history_v1"])
+  let range = string/concat-all ["count(*) = 64 AND min(seq) = ", last, " + 2 AND max(seq) = ", last, " + 65"]
+  kept-rows <- sql db (string/concat-all ["SELECT ", range, " FROM history_v1"])
   expect "the last 64 snapshots remain" (kept-rows == "1")
-  stamps <- sql db (string-concat-all ["SELECT ", range, " FROM history_time_v1"])
+  stamps <- sql db (string/concat-all ["SELECT ", range, " FROM history_time_v1"])
   expect "the last 64 times remain" (stamps == "1")
-  events <- sql db (string-concat-all ["SELECT ", range, " FROM commit_event_v1"])
+  events <- sql db (string/concat-all ["SELECT ", range, " FROM commit_event_v1"])
   expect "each write stores its event" (events == "1")
   oldest <- sql db "SELECT min(seq) FROM history_v1"
   node ["tools/pds/stream.mjs", address, account, "expired", oldest])
@@ -622,8 +616,8 @@ discovery = with-account (\account -> do
     node ["tools/pds/identity.mjs", again])
   program <- server-path
   each (\(name, text) -> do
-    let file = string-concat-all [account, "/", name]
-    store file (string-to-bytes text)
+    let file = string/concat-all [account, "/", name]
+    store file (string/to-bytes text)
     ends-with 4 account program ["local", test-did]
     run "rm" [file]) [("appview.port", "4000"), ("oauth.host", "client.test\n"), ("account.handle", "not a handle")])
 
@@ -642,7 +636,7 @@ subscriptions server init = with-folder (\root -> do
   phase account "first"
   phase account "resume")
 
-repository-cases: [IO] List TestCase
+repository-cases: [IO] List test/Case
 repository-cases = do
   a <- scenario "a server without an account" unconfigured
   b <- scenario "the same CIDs as the official PDS" compared

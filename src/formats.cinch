@@ -1,14 +1,10 @@
 -- Lexicon string formats that are not identifiers. Each type keeps the exact
 -- input text.
 import check
-import data/char
-import data/list
-import data/option
-import data/result
-import data/string
+import data/string as string
 import strings (strip-prefix)
 import text/time/iso (timestamp-from-string, timestamp-to-string)
-import text/uri (uri-parse, uri-scheme)
+import text/uri as uri
 
 export Datetime, parse-datetime, render-datetime
 export AbsoluteUri, parse-absolute, render-absolute
@@ -50,19 +46,19 @@ zone-after-fraction chars = case chars of
 -- | A `Timestamp` cannot hold the last day of 9999, so check a date in that
 -- year as one in 9998. Neither is a leap year.
 in-range: String -> String
-in-range civil = maybe civil (string-concat "9998-") (strip-prefix "9999-" civil)
+in-range civil = maybe civil (string/concat "9998-") (strip-prefix "9999-" civil)
 
 -- | Fractional precision is arbitrary. Check the calendar at whole seconds
 -- and retain the original digits instead of converting through nanoseconds.
 parse-datetime: String -> Option Datetime
 parse-datetime text = do
-  let size = string-byte-length text
+  let size = string/byte-length text
   _ <-? ensure (size >= 20 && size <= 64)
   let (civil, rest) = split-at 19 (unpack text)
   _ <-? ensure (pack (take 1 (drop 10 civil)) == "T")
   zone <-? zone-after-fraction rest
   _ <-? ensure (zone-ok zone)
-  instant <-? result-to-option (timestamp-from-string (string-concat (in-range (pack civil)) (pack zone)))
+  instant <-? to-option (timestamp-from-string (string/concat (in-range (pack civil)) (pack zone)))
   _ <-? ensure (all is-ascii-digit (take 4 (unpack (timestamp-to-string instant))))
   Some (Datetime text)
 
@@ -71,10 +67,10 @@ uri-symbol c = is-ascii-alpha-numeric c || elem c (unpack "-._~:/?#[]@!$&'()*+,;
 
 parse-absolute: String -> Option AbsoluteUri
 parse-absolute text = do
-  _ <-? ensure (string-byte-length text <= 8192 && all uri-symbol (unpack text))
-  uri <-? result-to-option (uri-parse text)
-  scheme <-? uri-scheme uri
-  _ <-? ensure (string-byte-length text > string-byte-length scheme + 1)
+  _ <-? ensure (string/byte-length text <= 8192 && all uri-symbol (unpack text))
+  uri <-? to-option (uri/parse text)
+  scheme <-? uri/scheme uri
+  _ <-? ensure (string/byte-length text > string/byte-length scheme + 1)
   Some (AbsoluteUri text)
 
 candidate-symbol: Char -> Bool
@@ -82,7 +78,7 @@ candidate-symbol c = is-ascii-alpha-numeric c || c == '+' || c == '='
 
 parse-candidate: String -> Option CidCandidate
 parse-candidate text = do
-  let size = string-byte-length text
+  let size = string/byte-length text
   _ <-? ensure (size >= 8 && size <= 256)
-  _ <-? ensure (not (string-has-prefix "Qm" text) && all candidate-symbol (unpack text))
+  _ <-? ensure (not (string/has-prefix "Qm" text) && all candidate-symbol (unpack text))
   Some (CidCandidate text)

@@ -1,15 +1,13 @@
 -- What an OAuth client may do, as data. The permissions are those of
 -- https://atproto.com/specs/permission that concern records.
 import category/functor ((<$>))
-import category/traversable
+import category/traversable (traverse)
 import check
-import data/list
-import data/option
-import data/string
-import json (from-text)
-import relation/eq
+import data/option as option
+import data/string as string
+import raw-json (from-text)
 import strings (cut, distinct, split)
-import syntax
+import identifiers
 import text/json/types (ToJSON, FromJSON, string-value)
 
 export Action (..), Permissions, parse-permissions, render-permissions, identity-only
@@ -55,7 +53,7 @@ max-scopes = 32
 parse-permissions: String -> Option Permissions
 parse-permissions text = do
   let words = map pack (split ' ' text)
-  _ <-? ensure (list-length words <= max-scopes)
+  _ <-? ensure (length-nat words <= max-scopes)
   scopes <-? traverse parse-scope words
   _ <-? ensure (elem Atproto scopes)
   Some (Permissions scopes)
@@ -64,7 +62,7 @@ parse-permissions text = do
 -- collection can be `*`. Without an action the scope has all three.
 parse-scope: String -> Option Scope
 parse-scope text = if text == "atproto" then Some Atproto else do
-  let (head, query) = from-option (text, "") (cut "?" text)
+  let (head, query) = option/from (text, "") (cut "?" text)
   pairs <-? if query == "" then Some [] else traverse (\word -> cut "=" (pack word)) (split '&' query)
   _ <-? ensure (all (\(name, _) -> name == "collection" || name == "action") pairs)
   let named = values "collection" pairs
@@ -88,20 +86,20 @@ parse-action: String -> Option Action
 parse-action text = find (\action -> action-name action == text) every-action
 
 render-permissions: Permissions -> String
-render-permissions (Permissions scopes) = string-join (map render-scope scopes) " "
+render-permissions (Permissions scopes) = string/join (map render-scope scopes) " "
 
 render-scope: Scope -> String
 render-scope scope = case scope of
   Atproto -> "atproto"
   Repo collections actions ->
     let
-      chosen = if actions == every-action then [] else map (\action -> string-concat "action=" (action-name action)) actions
+      chosen = if actions == every-action then [] else map (\action -> string/concat "action=" (action-name action)) actions
       (head, named) = case collections of
         Any -> ("repo:*", [])
-        Listed [one] -> (string-concat "repo:" (render-nsid one), [])
-        Listed several -> ("repo", map (\one -> string-concat "collection=" (render-nsid one)) several)
-      query = append-list named chosen
-    in if is-empty query then head else string-concat-all [head, "?", string-join query "&"]
+        Listed [one] -> (string/concat "repo:" (render-nsid one), [])
+        Listed several -> ("repo", map (\one -> string/concat "collection=" (render-nsid one)) several)
+      query = append named chosen
+    in if is-empty query then head else string/concat-all [head, "?", string/join query "&"]
 
 instance ToJSON_Permissions: ToJSON Permissions
   to-json permissions = string-value (render-permissions permissions)
@@ -147,15 +145,15 @@ within declared (Permissions scopes) =
 
 -- | One line for the consent page.
 describe: Permissions -> String
-describe (Permissions scopes) = string-join ("Read account identity" : filter-map describe-scope scopes) " and "
+describe (Permissions scopes) = string/join ("Read account identity" : filter-map describe-scope scopes) " and "
 
 describe-scope: Scope -> Option String
 describe-scope scope = case scope of
   Atproto -> None
-  Repo collections actions -> Some (string-concat-all [
-    string-join (map action-name actions) ", ", " ", case collections of
+  Repo collections actions -> Some (string/concat-all [
+    string/join (map action-name actions) ", ", " ", case collections of
       Any -> "records of every kind"
-      Listed names -> string-join (map describe-collection names) ", "])
+      Listed names -> string/join (map describe-collection names) ", "])
 
 describe-collection: Nsid -> String
 describe-collection collection = case render-nsid collection of
@@ -163,4 +161,4 @@ describe-collection collection = case render-nsid collection of
   "app.bsky.feed.like" -> "likes"
   "app.bsky.graph.follow" -> "follows"
   "app.bsky.actor.profile" -> "your profile"
-  name -> string-concat name " records"
+  name -> string/concat name " records"

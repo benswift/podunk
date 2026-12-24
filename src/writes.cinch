@@ -8,25 +8,21 @@ import check
 import clock
 import config (local-handle)
 import content
-import data/bytes
-import data/json
-import data/list
-import data/option
-import data/result
+import data/bytes as bytes
+import data/result as result
 import event (slice-of, proves, stored-event)
 import head
 import identity
-import json (array, object, parse)
+import raw-json (array, object, parse)
 import lexicon (Catalog)
 import listing (commit-json)
 import model
-import relation/eq
 import repository (VerifiedRepo, Draft, draft-changes, draft-records)
-import repository as repo
+import repository as repository
 import scopes (Permissions, Action, allows, allows-some)
 import scopes as scopes
 import storage
-import syntax
+import identifiers
 
 export Authority (..), may-call, write-records
 
@@ -68,9 +64,9 @@ permits authority request = case authority of
 unchanged: Request -> VerifiedRepo -> Bool
 unchanged request source =
   let
-    same-head = maybe True (_ == repo/head-cid source) request.commit
+    same-head = maybe True (_ == repository/head-cid source) request.commit
     same-record = case request.changes of
-      One write expected -> holds expected ((.cid) <$> repo/lookup-record (write-path write) source)
+      One write expected -> holds expected ((.cid) <$> repository/lookup-record (write-path write) source)
       Many _ -> True
   in same-head && same-record
 
@@ -82,11 +78,11 @@ writes changes = case changes of
 -- | What a response says about one write. A deletion leaves no record to
 -- describe.
 written: Catalog -> Validation -> VerifiedRepo -> Write -> List (String, Json)
-written catalog validation source write = case repo/lookup-record (write-path write) source of
+written catalog validation source write = case repository/lookup-record (write-path write) source of
   None -> []
   Some item ->
     let status = validation-status catalog validation item.path
-    in ("uri", JStr (repo/record-uri source item.path))
+    in ("uri", JStr (repository/record-uri source item.path))
       : ("cid", JStr (render-cid item.cid))
       : maybe [] (\text -> [("validationStatus", JStr text)]) status
 
@@ -117,10 +113,10 @@ persist identity head rev draft = do
   -- Unchanged records had their blobs checked when they were written.
   stored <- blobs-valid (concat-map (\item -> blobs-in item.value) (draft-records draft))
   _ <-? expect stored InvalidWrite
-  next <-? option-to-result WriteUnavailable (next-repo identity head.repo rev draft)
-  slice <-? option-to-result InvalidWrite (slice-of next (draft-changes draft))
+  next <-? result/from-option WriteUnavailable (next-repo identity head.repo rev draft)
+  slice <-? result/from-option InvalidWrite (slice-of next (draft-changes draft))
   _ <-? expect (proves head.repo next slice) WriteUnavailable
-  result <- replace-head head.snapshot.packed (repo/archive next) (Some (stored-event head.repo next slice))
+  result <- replace-head head.snapshot.packed (repository/archive next) (Some (stored-event head.repo next slice))
   case result of
     Saved snapshot -> Ok (Head { repo = next, snapshot })
     Stale -> Err SwapConflict
@@ -129,20 +125,20 @@ persist identity head rev draft = do
 -- | Carry out a request. Gives the response and the head it leaves behind.
 write-records: Catalog -> Identity -> Head -> Authority -> Procedure -> Bytes -> [IO] Result WriteError (Json, Head)
 write-records catalog identity head authority procedure body = do
-  _ <-? expect (bytes-len body <= max-request-bytes) InvalidWrite
-  input <-? option-to-result InvalidWrite (parse body)
-  rev <-? option-to-result WriteUnavailable (revision-after (repo/rev head.repo))
-  request <-? option-to-result InvalidWrite (parse-request procedure rev input)
+  _ <-? expect (bytes/len body <= max-request-bytes) InvalidWrite
+  input <-? result/from-option InvalidWrite (parse body)
+  rev <-? result/from-option WriteUnavailable (revision-after (repository/rev head.repo))
+  request <-? result/from-option InvalidWrite (parse-request procedure rev input)
   _ <-? expect (permits authority request) OutsideGrant
   alias <- local-handle
   _ <-? expect (names-account identity.did alias request.actor) InvalidWrite
   _ <-? expect (unchanged request head.repo) SwapConflict
   case request.changes of
     -- Deleting a record that is not there succeeds and commits nothing.
-    One (Delete path) _ | is-none (repo/lookup-record path head.repo) -> Ok (object [], head)
+    One (Delete path) _ | is-none (repository/lookup-record path head.repo) -> Ok (object [], head)
     changes -> do
-      wanted <-? edits catalog request.validation (repo/has-record head.repo) (writes changes)
-      draft <-? option-to-result InvalidWrite (repo/draft head.repo wanted)
+      wanted <-? edits catalog request.validation (repository/has-record head.repo) (writes changes)
+      draft <-? result/from-option InvalidWrite (repository/draft head.repo wanted)
       if settled changes draft then Ok (object (results catalog request head.repo), head) else do
         next <-? persist identity head rev draft
-        Ok (object (append-list (results catalog request next.repo) [("commit", commit-json next.repo)]), next)
+        Ok (object (append (results catalog request next.repo) [("commit", commit-json next.repo)]), next)

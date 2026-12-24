@@ -1,16 +1,11 @@
 -- Slow, silent and foreign clients, and a large repository.
-import algebra/semigroup
-import data/bytes
-import data/list
-import data/machine
-import data/option
-import data/result
-import data/string
-import effect/clock (clock-monotonic-ns)
-import effect/process
-import effect/test
-import effect/throw
-import effect/tls
+import algebra/semigroup ((<>))
+import data/bytes as bytes
+import data/string as string
+import effect/clock (monotonic-ns)
+import effect/test as test
+import effect/throw (Throw)
+import effect/tls as tls
 import live/database
 import live/edge
 import live/harness
@@ -19,9 +14,6 @@ import live/sockets
 import live/web
 import live/workload
 import numbers
-import relation/eq
-import relation/ord
-import text/show (nat-to-string)
 import text/strconv (parse-uint)
 
 export load-cases, trickle
@@ -35,7 +27,7 @@ host = "repository.test"
 -- | A prompt request through the edge must take less than two seconds.
 prompt: String -> Edge -> [IO, Throw String] Unit
 prompt name edge = do
-  start <- clock-monotonic-ns
+  start <- monotonic-ns
   _ <- fetch edge "GET" head-path 200
   waited <- since start
   expect (name <> " do not delay other clients") (waited < 2000)
@@ -51,14 +43,14 @@ behind-edge relay action = with-account (\account ->
 held: Nat -> Edge -> String -> [IO, Throw String] Unit
 held count edge request = if count == 0 then () else do
   conn <- dial-tls edge.config edge.port
-  _ <- write-tls conn (string-to-bytes request)
+  _ <- write-tls conn (string/to-bytes request)
   held (count - 1) edge request
 
 slow-clients: [IO, Throw String] Unit
 slow-clients = behind-edge "127.0.0.1/32" (\account address edge -> do
   token <- token-of account
   -- Large enough that an unread download fills every socket buffer.
-  fill address token (string-concat-all (map (\_ -> "x") (iterate 60000 (_ + 1) 0))) 60
+  fill address token (string/concat-all (map (\_ -> "x") (iterate 60000 (_ + 1) 0))) 60
   held 4 edge (get-request head-path host "Content-Length: 1000\r\n")
   pause 300
   prompt "withheld bodies" edge
@@ -73,15 +65,15 @@ fill address token text count = if count == 0 then () else do
 
 -- | A masked ping with the payload "A", and its answer.
 ping: Bytes
-ping = bytes-from-list [137, 129, 0, 0, 0, 0, 65]
+ping = bytes/from-list [137, 129, 0, 0, 0, 0, 65]
 
 pong: Bytes
-pong = bytes-from-list [138, 1, 65]
+pong = bytes/from-list [138, 1, 65]
 
-answered: forall (r: Region). TlsConn r -> [IO, Throw String] TlsConn r
+answered: forall (r: Region). tls/Conn r -> [IO, Throw String] tls/Conn r
 answered conn = do
-  got <- tls-read conn 16
-  (reply, next) <- need "the server answers a ping" (result-to-option got)
+  got <- tls/read conn 16
+  (reply, next) <- need "the server answers a ping" (to-option got)
   expect "the answer is a pong" (reply == pong)
   next
 
@@ -90,33 +82,33 @@ answered conn = do
 trickle: String -> String -> [IO, Throw String] Unit
 trickle port certificate = do
   config <- trusting certificate
-  word <- need "a port" (result-to-option (parse-uint port 10 16))
+  word <- need "a port" (to-option (parse-uint port 10 16))
   opened <- dial-tls config word
-  asked <- write-tls opened (string-to-bytes (upgrade-request host ""))
+  asked <- write-tls opened (string/to-bytes (upgrade-request host ""))
   (status, upgraded) <- tls-status asked
   expect "the subscription opens" (status == 101)
   -- A ping split in two within the deadline must keep the subscription.
-  half <- write-tls upgraded (bytes-from-list [137, 129, 0])
+  half <- write-tls upgraded (bytes/from-list [137, 129, 0])
   pause 100
-  whole <- write-tls half (bytes-from-list [0, 0, 0, 65])
+  whole <- write-tls half (bytes/from-list [0, 0, 0, 65])
   kept <- answered whole
   pause 300
   again <- write-tls kept ping
   ready <- answered again
-  ioWrite (string-to-bytes "held\n")
+  ioWrite (string/to-bytes "held\n")
   drip ready 131
-  ioWrite (string-to-bytes "dropped\n")
+  ioWrite (string/to-bytes "dropped\n")
 
 -- | Send the start of a 125-byte ping slowly, until the connection closes.
-drip: forall (r: Region). TlsConn r -> Nat -> [IO, Throw String] Unit
+drip: forall (r: Region). tls/Conn r -> Nat -> [IO, Throw String] Unit
 drip conn left =
   if left == 0 then do
-    ended <- tls-read conn 1
+    ended <- tls/read conn 1
     expect "the connection has closed" (case ended of
-      Ok (rest, _) -> bytes-len rest == 0
+      Ok (rest, _) -> bytes/len rest == 0
       Err _ -> True)
   else do
-    sent <- tls-write conn (bytes-from-list [if left == 131 then 137 else if left == 130 then 253 else 0])
+    sent <- tls/write conn (bytes/from-list [if left == 131 then 137 else if left == 130 then 253 else 0])
     case sent of
       Err _ -> ()
       Ok (_, next) -> do
@@ -143,10 +135,10 @@ trickled-frame = behind-edge "127.0.0.1/32" (\_ _ edge -> do
 subscribes: Edge -> Nat -> [IO, Throw String] Unit
 subscribes edge wanted = do
   conn <- dial-tls edge.config edge.port
-  asked <- write-tls conn (string-to-bytes (upgrade-request host ""))
+  asked <- write-tls conn (string/to-bytes (upgrade-request host ""))
   (status, open) <- tls-status asked
-  ignore (tls-close open)
-  expect (string-concat-all ["a subscription: status ", nat-to-string status]) (status == wanted)
+  ignore (tls/close open)
+  expect (string/concat-all ["a subscription: status ", nat-to-string status]) (status == wanted)
 
 relay-allowlist: [IO, Throw String] Unit
 relay-allowlist = behind-edge "192.0.2.1/32" (\_ _ edge -> subscribes edge 404)
@@ -157,7 +149,7 @@ foreign-origins = with-account (\account -> serve account (\address -> do
   number <- need "a port" (checked-u64-to-nat port)
   let status name request wanted = with-socket port (\sock -> do
         got <- reply-status sock request
-        expect (string-concat-all [name, ": status ", nat-to-string got, ", expected ", nat-to-string wanted]) (got == wanted))
+        expect (string/concat-all [name, ": status ", nat-to-string got, ", expected ", nat-to-string wanted]) (got == wanted))
   let reads path name wanted = status ("Host " <> name) (get-request path name "Connection: close\r\n") wanted
   reads head-path "127.0.0.1" 200
   reads head-path ("localhost:" <> nat-to-string number) 200
@@ -191,7 +183,7 @@ silent-tls = with-account (\account -> do
     port <- port-of address
     with-socket port (\_ -> do
       pause 200
-      start <- clock-monotonic-ns
+      start <- monotonic-ns
       run "curl" ["--silent", "--show-error", "--fail", "--max-time", "12", "--cacert", account <> "/tls.crt",
         "--curves", "X25519MLKEM768", "-o", "/dev/null", address <> head-path]
       waited <- since start
@@ -204,7 +196,7 @@ many-records = do
   expect "reads take less than 2.5 seconds" (timing.read < 2500000)
   expect "writes take less than 5 seconds" (timing.write < 5000000)
 
-load-cases: [IO] List TestCase
+load-cases: [IO] List test/Case
 load-cases = do
   a <- scenario "withheld bodies and unread downloads" slow-clients
   b <- scenario "a trickled WebSocket frame" trickled-frame

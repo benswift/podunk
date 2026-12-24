@@ -1,13 +1,9 @@
 -- What OAuth remembers between requests, and the ways a request can fail.
 import check
 import clients
-import data/result
-import data/string
 import dpop (Thumbprint)
-import function/combinators (const)
-import relation/eq
 import scopes (Permissions)
-import syntax
+import identifiers
 import text/json/types (ToJSON, FromJSON)
 import tickets
 

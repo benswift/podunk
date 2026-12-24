@@ -3,28 +3,24 @@ import buffer
 import cbor (encode, decode)
 import check
 import content
-import data/bytes
-import data/bytes/build (bytes-concat)
-import data/list
-import data/machine
-import data/option
-import data/result
+import data/bytes as bytes
+import data/bytes/build as build
 import model
 import numbers
-import text/binary
+import text/binary (binary-read-uvarint, uvarint)
 
 export write-car, write-blocks, read-car
 
 frame: Bytes -> Bytes
-frame bytes = bytes-concat [binary-uvarint (wrapping-i64-to-u64 (bytes-len-i64 bytes)), bytes]
+frame bytes = build/concat [uvarint (wrapping-i64-to-u64 (bytes/len-i64 bytes)), bytes]
 
 section: Block -> Bytes
-section block = frame (bytes-concat [cid-bytes (block-cid block), block-bytes block])
+section block = frame (build/concat [cid-bytes (block-cid block), block-bytes block])
 
 archive: List Cid -> List Block -> Bytes
 archive roots blocks =
   let header = Fields [("roots", Items (map Link roots)), ("version", Integer 1)]
-  in bytes-concat (frame (encode header) : map section blocks)
+  in build/concat (frame (encode header) : map section blocks)
 
 -- | A CAR v1 archive with the first block as its root.
 write-car: Block -> List Block -> Bytes
@@ -36,12 +32,12 @@ write-blocks blocks = archive [] blocks
 
 -- | The payload of the frame at a position and the position after it. The
 -- bounds on that position let `read-sections` recurse on it.
-read-frame: (input: Bytes) -> (pos: Nat) -> Option (Bytes, { next: Nat | pos < next && next <= bytes-len input })
+read-frame: (input: Bytes) -> (pos: Nat) -> Option (Bytes, { next: Nat | pos < next && next <= bytes/len input })
 read-frame input pos = do
-  (size, width) <-? result-to-option (binary-read-uvarint input pos)
+  (size, width) <-? to-option (binary-read-uvarint input pos)
   n <-? checked-u64-to-nat size
   let start = pos + width
-  if n > 0 && start + n <= bytes-len input && bytes-len (binary-uvarint size) == width
+  if n > 0 && start + n <= bytes/len input && bytes/len (uvarint size) == width
     then Some (slice input start n, start + n)
     else None
 
@@ -54,7 +50,7 @@ read-block bytes = do
 
 read-sections: Bytes -> Nat -> List Block -> Option (List Block)
 read-sections input pos acc =
-  if pos == bytes-len input then Some (reverse acc)
+  if pos == bytes/len input then Some (reverse acc)
   else case read-frame input pos of
     None -> None
     Some (bytes, next) -> do

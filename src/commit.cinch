@@ -1,12 +1,9 @@
 -- The signed version 3 commit at the root of every repository.
 import cbor (encode)
 import content
-import data/list
-import data/option
-import data/string
 import model
 import signatures
-import syntax
+import identifiers
 
 export Commit (..), signed-bytes, seal-commit, parse-commit
 

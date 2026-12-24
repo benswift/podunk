@@ -1,14 +1,11 @@
 -- SQL on the database of an account, while its server runs or after.
 import buffer
-import data/bytes
-import data/bytes/build (bytes-concat)
-import data/machine
-import data/nat
-import data/option
-import data/string
-import effect/throw
+import data/bytes as bytes
+import data/bytes/build as build
+import data/nat as nat
+import data/string as string
+import effect/throw (Throw, try-throw)
 import live/harness
-import relation/eq
 
 export Database, with-database, sql, sql-bytes, pause
 
@@ -22,12 +19,12 @@ foreign import ccall "test_pause" pause-raw: I64 -> [IO] I64
 
 -- | Text for C, which ends in a zero byte.
 c-text: String -> Bytes
-c-text text = bytes-concat [string-to-bytes text, bytes-new 1]
+c-text text = build/concat [string/to-bytes text, bytes/new 1]
 
 -- | Run an action with the database in an account folder open.
 with-database: forall a. String -> (Database -> [IO, Throw String] a) -> [IO, Throw String] a
 with-database folder action = do
-  let name = c-text (string-concat folder "/repo.sqlite")
+  let name = c-text (string/concat folder "/repo.sqlite")
   opened <- hold name (open-raw (bytes-data name))
   expect "the database opens" (opened /= 0)
   outcome <- try-result (action (Database opened))
@@ -41,17 +38,17 @@ with-database folder action = do
 sql-bytes: Database -> String -> [IO, Throw String] Bytes
 sql-bytes (Database db) statements = do
   let text = c-text statements
-  let out = bytes-new 8000000
-  size <- hold text (hold out (sql-raw db (bytes-data text) (bytes-data out) (bytes-len-i64 out)))
-  need (string-concat "SQL failed: " statements) (do
-    count <-? checked-nat-from-i64 size
+  let out = bytes/new 8000000
+  size <- hold text (hold out (sql-raw db (bytes-data text) (bytes-data out) (bytes/len-i64 out)))
+  need (string/concat "SQL failed: " statements) (do
+    count <-? nat/checked-from-i64 size
     raw <-? try-slice out 0 count
     Some raw)
 
 sql: Database -> String -> [IO, Throw String] String
 sql db statements = do
   raw <- sql-bytes db statements
-  need "SQL returns text" (string-from-bytes raw)
+  need "SQL returns text" (string/from-bytes raw)
 
 pause: I64 -> [IO] Unit
 pause milliseconds = do

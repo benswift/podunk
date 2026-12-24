@@ -1,10 +1,8 @@
 -- Blocks indexed by CID.
 import category/functor ((<$>))
 import content
-import data/hash-map
-import data/list
-import data/option
-import function/combinators (fst, snd)
+import data/hash-map (HashMap)
+import data/hash-map as hash-map
 
 export BlockSet, block-set, take-block, find-block, block-cids
 
@@ -15,24 +13,24 @@ data BlockSet
   | BlockSet (HashMap Cid (Block, Nat))
 
 block-set: List Block -> BlockSet
-block-set blocks = BlockSet (foldl add hash-map-empty blocks)
+block-set blocks = BlockSet (foldl add hash-map/empty blocks)
 
 add: HashMap Cid (Block, Nat) -> Block -> HashMap Cid (Block, Nat)
 add found block =
   let
     cid = block-cid block
-    count = maybe 0 snd (hash-map-lookup cid found)
-  in hash-map-insert cid (block, count + 1) found
+    count = maybe 0 snd (hash-map/lookup cid found)
+  in hash-map/insert cid (block, count + 1) found
 
 find-block: Cid -> BlockSet -> Option Block
-find-block cid (BlockSet found) = fst <$> hash-map-lookup cid found
+find-block cid (BlockSet found) = fst <$> hash-map/lookup cid found
 
 take-block: Cid -> BlockSet -> Option (Block, BlockSet)
 take-block cid (BlockSet found) = do
-  (block, count) <-? hash-map-lookup cid found
-  let rest = if count > 1 then hash-map-insert cid (block, count - 1) found else hash-map-delete cid found
+  (block, count) <-? hash-map/lookup cid found
+  let rest = if count > 1 then hash-map/insert cid (block, count - 1) found else hash-map/delete cid found
   Some (block, BlockSet rest)
 
 -- | Each distinct CID once, in no particular order.
 block-cids: BlockSet -> List Cid
-block-cids (BlockSet found) = hash-map-keys found
+block-cids (BlockSet found) = hash-map/keys found

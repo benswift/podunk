@@ -3,10 +3,10 @@ import attestation
 import buffer
 import check
 import config (read-file)
-import data/bytes
-import data/bytes/build (bytes-concat)
-import data/nat
-import data/option
+import data/bytes as bytes
+import data/bytes/build as build
+import data/nat as nat
+import data/option as option
 
 export Snapshot (..), load-snapshot, load-stored, open-snapshot
 export SaveResult (..), create-head, replace-head, clear-restored-grants
@@ -33,13 +33,13 @@ save previous archive event = case attest archive of
   None -> SaveFailed
   Some sig -> do
     -- An empty buffer tells the C code that there should be no head.
-    let expected = from-option (bytes-new 0) previous
-    let body = from-option (bytes-new 0) event
-    let next = bytes-concat [sig, archive]
+    let expected = option/from (bytes/new 0) previous
+    let body = option/from (bytes/new 0) event
+    let next = build/concat [sig, archive]
     status <- hold expected (hold next (hold body (store-raw
-      (bytes-data expected) (bytes-len-i64 expected)
-      (bytes-data next) (bytes-len-i64 next)
-      (bytes-data body) (bytes-len-i64 body))))
+      (bytes-data expected) (bytes/len-i64 expected)
+      (bytes-data next) (bytes/len-i64 next)
+      (bytes-data body) (bytes/len-i64 body))))
     case status of
       1 -> Saved (Snapshot { packed = next, archive, attestation = sig })
       0 -> Stale
@@ -58,8 +58,8 @@ replace-head previous archive event = save (Some previous) archive event
 load-stored: [IO] Option Bytes
 load-stored = do
   size <- read-raw 0 0
-  n <-? checked-nat-from-i64 size
-  let out = bytes-new n
+  n <-? nat/checked-from-i64 size
+  let out = bytes/new n
   count <- hold out (read-raw (bytes-data out) size)
   if count == size then Some out else None
 
@@ -79,5 +79,5 @@ load-snapshot = do
 -- | Drop every credential if the head is still the one just verified.
 clear-restored-grants: Bytes -> [IO] Option Unit
 clear-restored-grants packed = do
-  status <- hold packed (clear-grants-raw (bytes-data packed) (bytes-len-i64 packed))
+  status <- hold packed (clear-grants-raw (bytes-data packed) (bytes/len-i64 packed))
   ensure (status == 1)

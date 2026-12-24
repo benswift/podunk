@@ -6,19 +6,16 @@ import check
 import clock
 import config (read-file, local-handle)
 import credentials
-import crypto/hmac (hmac-sha256-once)
-import data/bytes
-import data/bytes/build (bytes-concat)
-import data/json
-import data/list
-import data/nat
-import data/option
-import data/result
-import data/string
-import effect/random (random-hex)
-import json (object, text-field, parse)
+import crypto/hmac as hmac
+import data/bytes as bytes
+import data/bytes/build as build
+import data/nat as nat
+import data/result as result
+import data/string as string
+import effect/random as random
+import raw-json (object, text-field, parse)
 import jwt
-import syntax
+import identifiers
 
 export Parties (..), SessionAction (..), SessionError (..)
 export session-request, check-live
@@ -52,7 +49,7 @@ data Digest
   | Digest Bytes
 
 digest: String -> Digest
-digest token = Digest (sha256-bytes (string-to-bytes token))
+digest token = Digest (sha256-bytes (string/to-bytes token))
 
 data Pair = { access: Digest, refresh: Digest }
 
@@ -70,12 +67,12 @@ operands statement = case statement of
   FindAccess (Digest access) -> (0, access)
   Remove (Digest refresh) -> (1, refresh)
   -- There is no earlier session to name, so the first digest is unused.
-  Open fresh -> (2, digests (Digest (bytes-new 32)) fresh)
+  Open fresh -> (2, digests (Digest (bytes/new 32)) fresh)
   Rotate previous fresh -> (3, digests previous fresh)
 
 digests: Digest -> Pair -> Bytes
 digests (Digest previous) fresh = case (fresh.access, fresh.refresh) of
-  (Digest access, Digest refresh) -> bytes-concat [previous, access, refresh]
+  (Digest access, Digest refresh) -> build/concat [previous, access, refresh]
 
 foreign import ccall "pds_session" session-raw: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
 
@@ -83,11 +80,11 @@ foreign import ccall "pds_session" session-raw: I64 -> I64 -> I64 -> I64 -> I64 
 run: Statement -> Nat -> [IO] Result SessionError Unit
 run statement now = do
   let (code, hashes) = operands statement
-  let instant = \n -> option-to-result SessionUnavailable (checked-nat-to-i64 n)
+  let instant = \n -> result/from-option SessionUnavailable (nat/checked-to-i64 n)
   issued <-? instant now
   access-expiry <-? instant (now + lifetime AccessToken)
   refresh-expiry <-? instant (now + lifetime RefreshToken)
-  status <- hold hashes (session-raw code (bytes-data hashes) (bytes-len-i64 hashes) issued access-expiry refresh-expiry)
+  status <- hold hashes (session-raw code (bytes-data hashes) (bytes/len-i64 hashes) issued access-expiry refresh-expiry)
   case status of
     1 -> Ok ()
     0 -> Err InvalidToken
@@ -103,7 +100,7 @@ presented-digest presented = case presented of
 check-live: Credential -> [IO] Result SessionError Unit
 check-live presented = do
   token <-? presented-digest presented
-  now <-? option-to-result SessionUnavailable now-seconds
+  now <-? result/from-option SessionUnavailable now-seconds
   run (FindAccess token) now
 
 profile: Did -> Handle -> List (String, Json)
@@ -111,7 +108,7 @@ profile owner name = [("did", JStr (render-did owner)), ("handle", JStr (render-
 
 mint: Bytes -> Parties -> Nat -> TokenKind -> [IO] String
 mint secret parties now kind = do
-  nonce <- random-hex 16
+  nonce <- random/hex 16
   let (typ, scope) = case kind of
         AccessToken -> ("at+jwt", "com.atproto.access")
         RefreshToken -> ("refresh+jwt", "com.atproto.refresh")
@@ -121,16 +118,16 @@ mint secret parties now kind = do
         ("jti", JStr nonce),
         ("sub", JStr (render-did parties.owner)),
         ("aud", JStr (render-did parties.service)),
-        ("iat", JNum (nat-to-int now)),
-        ("exp", JNum (nat-to-int (now + lifetime kind)))]
+        ("iat", JNum (to-int now)),
+        ("exp", JNum (to-int (now + lifetime kind)))]
   let input = signing-input header claims
-  attach input (hmac-sha256-once secret (string-to-bytes input))
+  attach input (hmac/sha256-once secret (string/to-bytes input))
 
 -- | Mint a token pair and store it with the given statement.
 issue: Parties -> Handle -> Nat -> (Pair -> Statement) -> [IO] Result SessionError Json
 issue parties name now store = do
-  secret <-? option-to-result SessionUnavailable (read-file "session.key")
-  _ <-? expect (bytes-len secret == 32) SessionUnavailable
+  secret <-? result/from-option SessionUnavailable (read-file "session.key")
+  _ <-? expect (bytes/len secret == 32) SessionUnavailable
   access <- mint secret parties now AccessToken
   refresh <- mint secret parties now RefreshToken
   _ <-? run (store (Pair { access = digest access, refresh = digest refresh })) now
@@ -142,19 +139,19 @@ max-login-bytes = 4096
 
 check-login: Did -> Handle -> Bytes -> [IO] Result SessionError Unit
 check-login owner name body = do
-  _ <-? expect (bytes-len body <= max-login-bytes) BadLogin
-  input <-? option-to-result BadLogin (parse body)
-  user <-? option-to-result BadLogin (text-field "identifier" input)
+  _ <-? expect (bytes/len body <= max-login-bytes) BadLogin
+  input <-? result/from-option BadLogin (parse body)
+  user <-? result/from-option BadLogin (text-field "identifier" input)
   let known = maybe False (names-account owner (Some name)) (parse-identifier user)
-  password <-? option-to-result BadLogin (text-field "password" input)
-  matched <-? option-to-result SessionUnavailable (matches-secret "app-password" password)
+  password <-? result/from-option BadLogin (text-field "password" input)
+  matched <-? result/from-option SessionUnavailable (matches-secret "app-password" password)
   expect (matched && known) WrongCredentials
 
 -- | Carry out an action. The result is the JSON to answer with, if any.
 session-request: Parties -> SessionAction -> Credential -> Bytes -> [IO] Result SessionError (Option Json)
 session-request parties action presented body = do
-  name <-? option-to-result SessionUnavailable local-handle
-  now <-? option-to-result SessionUnavailable now-seconds
+  name <-? result/from-option SessionUnavailable local-handle
+  now <-? result/from-option SessionUnavailable now-seconds
   case action of
     Login -> do
       _ <-? check-login parties.owner name body

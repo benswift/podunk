@@ -1,28 +1,22 @@
 -- Repositories of a chosen size, and how long the server takes with them.
-import algebra/semigroup
-import data/bytes
-import data/json
-import data/list
-import data/machine
-import data/option
-import data/path (path-from-string)
-import data/result
-import data/string
-import effect/clock (clock-monotonic-ns)
-import effect/fs (file-meta-size, fs-metadata)
-import effect/process
-import effect/throw
-import json (object, text-field)
+import algebra/semigroup ((<>))
+import data/list (concat)
+import data/nat as nat
+import data/path as path
+import data/string as string
+import effect/clock (monotonic-ns)
+import effect/fs (file-meta-size)
+import effect/fs as fs
+import effect/process (Child, child-pid)
+import effect/throw (Throw)
+import raw-json (object, text-field)
 import live/database
 import live/harness
 import live/local
 import live/web
 import numbers
-import relation/eq
-import relation/ord
-import text/json (print-json)
+import text/json as json
 import text/scan (string-split-on, string-starts-with, string-strip)
-import text/show (nat-to-string)
 
 export Timing (..), measure, print-measurements
 
@@ -31,8 +25,8 @@ data Timing = { read: Nat, write: Nat, peak: Nat, car: Nat, growth: Nat }
 
 file-size: String -> [IO, Throw String] Nat
 file-size name = do
-  found <- fs-metadata (path-from-string name)
-  details <- need ("cannot measure " <> name) (result-to-option found)
+  found <- fs/metadata (path/from-string name)
+  details <- need ("cannot measure " <> name) (to-option found)
   need "a file size" (checked-u64-to-nat (file-meta-size details))
 
 micros: U64 -> U64 -> [Throw String] Nat
@@ -40,18 +34,18 @@ micros start end = need "a duration" (checked-u64-to-nat (div-u64 (wrapping-sub-
 
 -- | Text of a chosen length.
 filled: Nat -> String -> String
-filled size letter = string-concat-all (map (\_ -> letter) (iterate size (_ + 1) 0))
+filled size letter = string/concat-all (map (\_ -> letter) (iterate size (_ + 1) 0))
 
 -- | Replace the first record and read it back.
 sample: String -> String -> Nat -> Nat -> Nat -> [IO, Throw String] (Nat, Nat)
 sample address token count size index = do
-  let record = object [("$type", JStr "app.example.record"), ("index", JNum (nat-to-int (index + count))), ("text", JStr (filled size "y"))]
+  let record = object [("$type", JStr "app.example.record"), ("index", JNum (to-int (index + count))), ("text", JStr (filled size "y"))]
   let body = object (concat [target "0", [("record", record)]])
-  start <- clock-monotonic-ns
+  start <- monotonic-ns
   receipt <- post address "putRecord" token body 200
-  written <- clock-monotonic-ns
+  written <- monotonic-ns
   found <- query address "repo.getRecord" [("repo", test-did), ("collection", "app.example.record"), ("rkey", "0")] 200
-  end <- clock-monotonic-ns
+  end <- monotonic-ns
   value <- at ["value"] found
   same "the record" value record
   expect "the record's CID" (text-field "cid" found == text-field "cid" receipt)
@@ -68,7 +62,7 @@ samples address token count size indexes = case indexes of
     one : others
 
 median: List Nat -> [Throw String] Nat
-median values = need "a median" (nth (nat-div (list-length values) 2) (sort values))
+median values = need "a median" (nth (nat/div (length-nat values) 2) (sort values))
 
 -- | A valid request can still overflow the signed snapshot limit.
 overflow: String -> String -> [IO, Throw String] Unit
@@ -83,10 +77,10 @@ overflow address token = do
 peak-memory: Child -> [IO, Throw String] Nat
 peak-memory child = do
   found <- child-pid child
-  pid <- need "a process number" (bind-nat (result-to-option found))
-  raw <- output-of "cat" [string-concat-all ["/proc/", nat-to-string pid, "/status"]] ""
+  pid <- need "a process number" (bind-nat (to-option found))
+  raw <- output-of "cat" [string/concat-all ["/proc/", nat-to-string pid, "/status"]] ""
   need "the peak memory of the server" (do
-    text <-? string-from-bytes raw
+    text <-? string/from-bytes raw
     line <-? find (string-starts-with "VmHWM:") (string-split-on "\n" text)
     figure <-? nth 1 (string-split-on ":" line)
     word <-? nth 0 (string-split-on " " (string-strip figure))
@@ -134,8 +128,8 @@ print-measurements sizes = case sizes of
   [] -> ()
   (count, size) : rest -> do
     timing <- measure count size
-    let figure name value = (name, JNum (nat-to-int value))
-    ioWrite (string-to-bytes (print-json (object [
+    let figure name value = (name, JNum (to-int value))
+    ioWrite (string/to-bytes (json/print (object [
       figure "records" count, figure "text_bytes" size, figure "source_car_bytes" timing.car,
       figure "median_read_us" timing.read, figure "median_write_us" timing.write,
       figure "peak_rss_kib" timing.peak, figure "sqlite_growth_bytes" timing.growth]) <> "\n"))

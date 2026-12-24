@@ -1,13 +1,11 @@
-import data/bytes
-import data/string
-import data/result
-import effect/http/server
+import data/string as string
+import effect/http/server as server
 
 #[diverges]
 main: [IO] Int
 main =
-  let wire = string-to-bytes "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" in
-  case http-serve-bytes http-server-config-default wire http-not-found-handler of
+  let wire = string/to-bytes "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" in
+  case server/serve-bytes server/server-config-default wire server/not-found-handler of
     Err _ -> 1
     Ok (response, count) -> do
       ioWrite response

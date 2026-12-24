@@ -1,19 +1,16 @@
 -- The report on the official interop fixtures, in CONFORMANCE.md and
 -- conformance.json.
 import category/functor ((<$>))
-import category/traversable
 import cbor (encode, decode)
 import config (read-file)
 import content
-import data/json
-import data/list
-import data/option
-import data/path (path-from-string)
-import data/result
-import data/string
-import effect/fs (fs-list, fs-read, fs-write)
-import effect/process
-import json (field, integer, items, object, parse, text-field, texts)
+import data/list (concat)
+import data/option as option
+import data/path as path
+import data/result as result
+import data/string as string
+import effect/fs as fs
+import raw-json (field, integer, items, object, parse, text-field, texts)
 import lexicon
 import model
 import mst
@@ -21,13 +18,11 @@ import offline/inputs
 import offline/repositories (signature-verdict)
 import offline/spellings (reader)
 import offline/trees (proof-verdict)
-import path
-import relation/eq
+import repo-path
 import signatures
 import strings (cut, decode-base64)
-import text/json (print-json)
+import text/json as json
 import text/scan (string-contains, string-ends-with, string-split-on, string-starts-with, string-strip)
-import text/show (int-to-string, nat-to-string)
 
 export write-conformance
 
@@ -73,7 +68,7 @@ example-height: String -> Option Bool
 example-height line = do
   (name, _) <-? cut "/" line
   digits <-? tail (unpack name)
-  Some (nat-to-string (key-height (string-to-bytes line)) == pack digits)
+  Some (nat-to-string (key-height (string/to-bytes line)) == pack digits)
 
 number-field: String -> Json -> Option Int
 number-field name item = do
@@ -84,14 +79,14 @@ listed-height: Json -> Option Bool
 listed-height item = do
   key <-? text-field "key" item
   height <-? number-field "height" item
-  Some (nat-to-int (key-height (string-to-bytes key)) == height)
+  Some (to-int (key-height (string/to-bytes key)) == height)
 
 shared-prefix: Json -> Option Bool
 shared-prefix item = do
   left <-? text-field "left" item
   right <-? text-field "right" item
   size <-? number-field "len" item
-  Some (nat-to-int (unrefine (common-prefix (string-to-bytes left) (string-to-bytes right))) == size)
+  Some (to-int (unrefine (common-prefix (string/to-bytes left) (string/to-bytes right))) == size)
 
 model-verdict: Json -> Option Bool
 model-verdict item = do
@@ -104,7 +99,7 @@ check-block item = do
   encoded <-? text-field "cbor_base64" item
   expected <-? decode-base64 encoded
   cid <-? text-field "cid" item
-  Some (from-option False (do
+  Some (option/from False (do
     value <-? record-from-json json
     let block = encode value
     decoded <-? decode block
@@ -129,7 +124,7 @@ check-did-key name references at item = do
   Some (case parse-did-key did of
     None -> False
     Some key -> key-curve key == curve && key-point key == point &&
-      string-concat "did:key:" (render-multikey key) == did)
+      string/concat "did:key:" (render-multikey key) == did)
 
 check-proof: References -> Nat -> Json -> Option Bool
 check-proof references at item = do
@@ -211,14 +206,14 @@ text-cases: String -> List String -> List Case
 text-cases name lines =
   let
     file = last-part (string-split-on "/" name)
-    kind = from-option "" (head (string-split-on "_" file))
+    kind = option/from "" (head (string-split-on "_" file))
     valid = string-ends-with "_valid.txt" file
     judge = \line -> if name == "mst/example_keys.txt" then status (example-height line) else check-text kind valid line
   in filter-map (\(at, line) -> if line == "" || string-starts-with "#" line then None else Some (at, judge line))
-    (zip (iterate (list-length lines) (_ + 1) 1) lines)
+    (zip (iterate (length-nat lines) (_ + 1) 1) lines)
 
 last-part: List String -> String
-last-part parts = from-option "" (last parts)
+last-part parts = option/from "" (last parts)
 
 -- | The text after each newline, including empty lines.
 split-lines: String -> List String
@@ -232,7 +227,7 @@ file-cases references name raw =
     cases <- json-cases references name listed
     Some cases
   else if string-ends-with ".txt" name then do
-    text <-? string-from-bytes raw
+    text <-? string/from-bytes raw
     Some (text-cases name (split-lines text))
   else None
 
@@ -247,13 +242,13 @@ walk: String -> List String -> [IO] List String
 walk prefix names = case names of
   [] -> []
   name : rest -> do
-    let path = string-concat prefix name
-    below <- fs-list (path-from-string (string-concat root path))
+    let path = string/concat prefix name
+    below <- fs/list (path/from-string (string/concat root path))
     here <- case below of
-      Ok inside -> walk (string-concat path "/") inside
+      Ok inside -> walk (string/concat path "/") inside
       Err _ -> [path]
     others <- walk prefix rest
-    append-list here others
+    append here others
 
 inventory: References -> List String -> [IO] Result String (List File)
 inventory references names = case names of
@@ -261,11 +256,11 @@ inventory references names = case names of
   name : rest ->
     if elem name not-fixtures || string-starts-with "lexicon/catalog/" name then inventory references rest
     else do
-      raw <- read-file (string-concat root name)
+      raw <- read-file (string/concat root name)
       found <- case raw of
         Some bytes -> file-cases references name bytes
         None -> None
-      cases <-? option-to-result name found
+      cases <-? result/from-option name found
       others <-? inventory references rest
       Ok ((name, cases) : others)
 
@@ -273,7 +268,7 @@ load-schemas: List String -> [IO] Option (List (String, Json))
 load-schemas names = case names of
   [] -> Some []
   name : rest -> do
-    json <-? load (string-concat root name)
+    json <-? load (string/concat root name)
     id <-? text-field "id" json
     others <-? load-schemas rest
     if is-some (lookup id others) then None else Some ((id, json) : others)
@@ -294,17 +289,17 @@ all-cases: List File -> List Case
 all-cases files = concat (map (\(_, cases) -> cases) files)
 
 tally: String -> List Case -> Nat
-tally state cases = list-length (filter (\(_, found) -> found == state) cases)
+tally state cases = length-nat (filter (\(_, found) -> found == state) cases)
 
 row: String -> List Case -> String
-row label cases = string-concat-all [
-  "| ", label, " | ", string-join (map nat-to-string (list-length cases : map (\state -> tally state cases) states)) " | ", " |"]
+row label cases = string/concat-all [
+  "| ", label, " | ", string/join (map nat-to-string (length-nat cases : map (\state -> tally state cases) states)) " | ", " |"]
 
 table: String -> List (String, List Case) -> List String
 table heading rows =
-  append-list [
-    string-concat-all ["| ", heading, " | Total | ", string-join states " | ", " |"],
-    string-concat "|---|" (string-repeat 6 "---:|")]
+  append [
+    string/concat-all ["| ", heading, " | Total | ", string/join states " | ", " |"],
+    string/concat "|---|" (string/repeat 6 "---:|")]
     (map (\(label, cases) -> row label cases) rows)
 
 area: String -> String
@@ -317,7 +312,7 @@ add-new seen name = if elem name seen then seen else name : seen
 area-rows: List File -> List (String, List Case)
 area-rows files =
   let names = reverse (foldl add-new [] (map (\(name, _) -> area name) files))
-  in append-list
+  in append
     (map (\part -> (part, all-cases (filter (\(name, _) -> area name == part) files))) names)
     [("Total", all-cases files)]
 
@@ -325,13 +320,13 @@ area-rows files =
 positions: List String -> List File -> List (String, String)
 positions wanted files = concat-map (\(name, cases) ->
   filter-map (\(at, state) ->
-    if elem state wanted then Some (state, string-concat-all [name, ":", nat-to-string at]) else None) cases) files
+    if elem state wanted then Some (state, string/concat-all [name, ":", nat-to-string at]) else None) cases) files
 
 -- | The length of an NSID's authority, which excludes the last segment.
 authority-length: String -> Nat
 authority-length nsid =
   let segments = string-split-on "." nsid
-  in string-byte-length (string-join (from-option [] (init segments)) ".")
+  in string/byte-length (string/join (option/from [] (init segments)) ".")
 
 long-authorities: List File -> List String -> List String
 long-authorities files lines = case lookup "syntax/nsid_syntax_valid.txt" files of
@@ -339,7 +334,7 @@ long-authorities files lines = case lookup "syntax/nsid_syntax_valid.txt" files 
   Some cases -> filter-map (\(at, _) -> do
     line <-? nth at ("" : lines)
     let size = authority-length line
-    if size > 253 then Some (string-concat-all [
+    if size > 253 then Some (string/concat-all [
       "NSID valid line ", nat-to-string at, " has a ", nat-to-string size,
       "-character authority. The [NSID specification](https://atproto.com/specs/nsid) limits it to 253. The pinned TypeScript validator checks total and label lengths only."])
       else None) cases
@@ -348,19 +343,19 @@ tree-discrepancy: String
 tree-discrepancy = "The [MST history comparison](docs/specs/README.md#empty-tree-regression) found different roots in @atproto/repo 0.13.0 after deleting the last key and inserting a lower-layer key. Fresh TypeScript trees agree with Cinch."
 
 section: String -> List String -> List String
-section heading lines = if is-empty lines then [] else append-list ["", string-concat "## " heading, ""] lines
+section heading lines = if is-empty lines then [] else append ["", string/concat "## " heading, ""] lines
 
 markdown: String -> List File -> List String -> String
-markdown revision files discrepancies = string-join (concat [
+markdown revision files discrepancies = string/join (concat [
   ["# Conformance", "",
-    string-concat-all ["[Official interop fixtures](https://github.com/bluesky-social/atproto-interop-tests/tree/", revision, ")"], "",
+    string/concat-all ["[Official interop fixtures](https://github.com/bluesky-social/atproto-interop-tests/tree/", revision, ")"], "",
     "One case per JSON array element or non-comment, non-empty text line. The manifest uses zero-based JSON indices and one-based line numbers. Lexicon catalogues and the MST generator support the tests. Example key heights come from the levels encoded by the upstream generator.", ""],
   table "Component" (area-rows files),
-  section "Cases requiring review" (map (\(state, at) -> string-concat-all ["- ", state, " `", at, "`"])
+  section "Cases requiring review" (map (\(state, at) -> string/concat-all ["- ", state, " `", at, "`"])
     (positions ["FAIL", "ERROR", "INAPPLICABLE"] files)),
   section "Specification discrepancies" discrepancies,
   section "Coverage by fixture" (table "File"
-    (map (\(name, cases) -> (string-concat-all ["[", name, "](vendor/interop/", name, ")"], cases)) files)),
+    (map (\(name, cases) -> (string/concat-all ["[", name, "](vendor/interop/", name, ")"], cases)) files)),
   ["", "The totals cover the pinned fixture suite. [Reference comparisons](docs/specs/README.md) and [HTTP scenarios](docs/specs/endpoints.md) run separately.", ""]]) "\n"
 
 -- | JSON with two spaces for each level, so that a change is one line.
@@ -368,50 +363,50 @@ markdown revision files discrepancies = string-join (concat [
 pretty: String -> Json -> String
 pretty indent json =
   let
-    inner = string-concat indent "  "
-    block = \open lines close -> string-concat-all [open, inner, string-join lines (string-concat ",\n" inner), "\n", indent, close]
+    inner = string/concat indent "  "
+    block = \open lines close -> string/concat-all [open, inner, string/join lines (string/concat ",\n" inner), "\n", indent, close]
   in case json of
     JObj _ _ _ -> block "{\n" (members-text inner json) "}"
-    JArr _ _ -> block "[\n" (map (pretty inner) (from-option [] (items json))) "]"
-    _ -> print-json json
+    JArr _ _ -> block "[\n" (map (pretty inner) (option/from [] (items json))) "]"
+    _ -> json/print json
 
 #[diverges]
 members-text: String -> Json -> List String
 members-text indent json = case json of
   JObj name value rest ->
-    string-concat-all [print-json (JStr name), ": ", pretty indent value] : members-text indent rest
+    string/concat-all [json/print (JStr name), ": ", pretty indent value] : members-text indent rest
   _ -> []
 
 manifest: String -> List File -> List String -> Json
 manifest revision files discrepancies = object [
   ("source", JStr "bluesky-social/atproto-interop-tests"),
   ("revision", JStr revision),
-  ("totals", object (map (\state -> (state, JNum (nat-to-int (tally state (all-cases files))))) states)),
+  ("totals", object (map (\state -> (state, JNum (to-int (tally state (all-cases files))))) states)),
   ("files", object (map (\(name, cases) ->
     (name, object (map (\(at, state) -> (nat-to-string at, JStr state)) cases))) files)),
   ("inapplicable_reasons", object []),
   ("discrepancies", foldr (\text rest -> JArr (JStr text) rest) JArrEnd discrepancies)]
 
 save: String -> String -> [IO] Bool
-save name text = is-ok (fs-write (path-from-string name) (string-to-bytes text))
+save name text = is-ok (fs/write (path/from-string name) (string/to-bytes text))
 
 say: String -> [IO] Unit
-say text = ioWrite (string-to-bytes (string-concat text "\n"))
+say text = ioWrite (string/to-bytes (string/concat text "\n"))
 
 say-all: List String -> [IO] Unit
-say-all lines = say-text (string-concat-all (map (\line -> string-concat line "\n") lines))
+say-all lines = say-text (string/concat-all (map (\line -> string/concat line "\n") lines))
 
 say-text: String -> [IO] Unit
-say-text text = ioWrite (string-to-bytes text)
+say-text text = ioWrite (string/to-bytes text)
 
 write-conformance: [IO] Int
 write-conformance = do
-  listed <- fs-list (path-from-string "vendor/interop")
-  names <- walk "" (from-result [] listed)
+  listed <- fs/list (path/from-string "vendor/interop")
+  names <- walk "" (result/from [] listed)
   references <- load-references names
   found <- inventory references names
   revision <- read-file "vendor/REVISION"
-  nsids <- read-file (string-concat root "syntax/nsid_syntax_valid.txt")
+  nsids <- read-file (string/concat root "syntax/nsid_syntax_valid.txt")
   case (found, option-text revision, option-text nsids) of
     (Ok files, Some raw, Some lines) ->
       if is-empty files then no-report "vendor/interop" else report (string-strip raw) files (split-lines lines)
@@ -421,22 +416,22 @@ write-conformance = do
 option-text: Option Bytes -> Option String
 option-text raw = do
   bytes <-? raw
-  string-from-bytes bytes
+  string/from-bytes bytes
 
 no-report: String -> [IO] Int
 no-report name = do
-  say (string-concat "Cannot read " name)
+  say (string/concat "Cannot read " name)
   1
 
 report: String -> List File -> List String -> [IO] Int
 report revision files nsids = do
-  let discrepancies = append-list (long-authorities files nsids) [tree-discrepancy]
+  let discrepancies = append (long-authorities files nsids) [tree-discrepancy]
   let failures = map (\(_, at) -> at) (positions ["FAIL", "ERROR"] files)
   let known = filter (elem _ failures) known-discrepancies
-  let unexpected = append-list (filter (not-elem _ known-discrepancies) failures) (filter (not-elem _ failures) known-discrepancies)
+  let unexpected = append (filter (not-elem _ known-discrepancies) failures) (filter (not-elem _ failures) known-discrepancies)
   text <- save "CONFORMANCE.md" (markdown revision files discrepancies)
-  data-file <- save "conformance.json" (string-concat (pretty "" (manifest revision files discrepancies)) "\n")
+  data-file <- save "conformance.json" (string/concat (pretty "" (manifest revision files discrepancies)) "\n")
   say (row "Total" (all-cases files))
-  say-all (map (string-concat "Known specification discrepancy, still reported as FAIL: ") known)
-  say-all (map (string-concat "Unexpected result: ") unexpected)
+  say-all (map (string/concat "Known specification discrepancy, still reported as FAIL: ") known)
+  say-all (map (string/concat "Unexpected result: ") unexpected)
   if text && data-file && is-empty unexpected then 0 else 1

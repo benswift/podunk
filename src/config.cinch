@@ -1,18 +1,16 @@
 -- Settings and secrets, one to a file. The working directory is the
 -- operator's private account directory.
 import check
-import data/option
-import data/path (path-from-string)
-import data/result
-import data/string
-import effect/fs (fs-read)
+import data/path as path
+import data/string as string
+import effect/fs as fs
 import loopback (Port, parse-port)
-import syntax
+import identifiers
 
 export read-file, local-handle, AppView (..), appview, OAuthClient (..), oauth-client, settings-ok
 
 read-file: String -> [IO] Option Bytes
-read-file name = result-to-option (fs-read (path-from-string name))
+read-file name = to-option (fs/read (path/from-string name))
 
 -- | What a settings file holds. Absent files turn a feature off.
 data Setting a
@@ -24,7 +22,7 @@ setting: forall a. (String -> Option a) -> String -> [IO] Setting a
 setting read name = case read-file name of
   None -> Unset
   Some raw -> maybe Malformed (\value -> Set value) (do
-    text <-? string-from-bytes raw
+    text <-? string/from-bytes raw
     read text)
 
 -- | Two settings that only make sense together.

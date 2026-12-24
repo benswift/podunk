@@ -1,22 +1,17 @@
 -- Connections that no HTTP client would make, and how long they take.
-import algebra/semigroup
 import buffer (try-slice)
-import crypto/tls
-import crypto/x509
-import data/bytes
-import data/bytes/build (bytes-concat)
-import data/list
-import data/machine
-import data/option
-import data/result
-import data/string
-import effect/clock (clock-monotonic-ns)
-import effect/net
-import effect/throw
-import effect/tls
+import crypto/tls as crypto-tls
+import crypto/x509 (cert-pool-append-pem, cert-pool-new)
+import data/bytes as bytes
+import data/bytes/build as build
+import data/string as string
+import effect/clock (monotonic-ns)
+import effect/net (Socket)
+import effect/net as net
+import effect/throw (Throw, throw, try-throw)
+import effect/tls as effect-tls
 import live/harness
 import numbers
-import relation/eq
 import text/scan (string-contains, string-split-on)
 
 export since, with-socket, write-socket, reply-status
@@ -25,83 +20,83 @@ export trusting, dial-tls, write-tls, tls-status, upgrade-request, get-request
 -- | The milliseconds since a reading of the monotonic clock.
 since: U64 -> [IO] U64
 since start = do
-  now <- clock-monotonic-ns
+  now <- monotonic-ns
   div-u64 (wrapping-sub-u64 now start) 1000000
 
 -- | Run an action with a plain connection to a loopback port.
 with-socket: forall a. U64 -> (Socket -> [IO, Throw String] a) -> [IO, Throw String] a
 with-socket port action = do
-  connected <- net-connect "127.0.0.1" port
-  sock <- need "the server accepts a connection" (result-to-option connected)
+  connected <- net/connect "127.0.0.1" port
+  sock <- need "the server accepts a connection" (to-option connected)
   outcome <- try-result (action sock)
-  ignore (net-close sock)
+  ignore (net/close sock)
   try-throw outcome
 
 write-socket: Socket -> String -> [IO, Throw String] Unit
 write-socket sock text = do
-  sent <- net-write sock (string-to-bytes text)
-  _ <- need "the server takes the request" (result-to-option sent)
+  sent <- net/write sock (string/to-bytes text)
+  _ <- need "the server takes the request" (to-option sent)
   ()
 
 -- | The status in the answer to a request.
 reply-status: Socket -> String -> [IO, Throw String] Nat
 reply-status sock request = do
   write-socket sock request
-  reply <- net-read-timeout sock 5000
-  head <- need "the server answers" (result-to-option reply)
+  reply <- net/read-timeout sock 5000
+  head <- need "the server answers" (to-option reply)
   status-in head
 
 status-in: Bytes -> [Throw String] Nat
 status-in head = need "an HTTP status" (do
-  text <-? string-from-bytes head
+  text <-? string/from-bytes head
   word <-? nth 1 (string-split-on " " text)
   parse-nat 16 word)
 
 get-request: String -> String -> String -> String
-get-request path host extra = string-concat-all ["GET ", path, " HTTP/1.1\r\nHost: ", host, "\r\n", extra, "\r\n"]
+get-request path host extra = string/concat-all ["GET ", path, " HTTP/1.1\r\nHost: ", host, "\r\n", extra, "\r\n"]
 
 -- | Open an event subscription, with any extra header lines.
 upgrade-request: String -> String -> String
-upgrade-request host extra = get-request "/xrpc/com.atproto.sync.subscribeRepos" host (string-concat-all [
+upgrade-request host extra = get-request "/xrpc/com.atproto.sync.subscribeRepos" host (string/concat-all [
   "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n",
   "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n", extra])
 
 -- | A TLS client for repository.test that trusts one certificate.
-trusting: String -> [IO, Throw String] TlsConfig
+trusting: String -> [IO, Throw String] crypto-tls/Config
 trusting file = do
   pem <- load-bytes file
   let (pool, added) = cert-pool-append-pem cert-pool-new pem
   expect "the test certificate is readable" added
-  tls-config-with-roots pool (tls-config-with-server-name "repository.test" tls-config-client-default)
+  crypto-tls/config-with-roots pool (crypto-tls/config-with-server-name "repository.test" crypto-tls/config-client-default)
 
-checked-tls: forall a. String -> Result TlsIoError a -> [Throw String] a
+checked-tls: forall a. String -> Result effect-tls/IoError a -> [Throw String] a
 checked-tls name result = case result of
   Ok value -> value
-  Err failure -> throw (string-concat-all [name, ": ", tls-io-error-message failure])
+  Err failure -> throw (string/concat-all [name, ": ", effect-tls/io-error-message failure])
 
-dial-tls: forall (r: Region). TlsConfig -> U64 -> [IO, Throw String] TlsConn r
+dial-tls: forall (r: Region). crypto-tls/Config -> U64 -> [IO, Throw String] effect-tls/Conn r
 dial-tls config port = do
-  dialled <- tls-dial "127.0.0.1" port config
+  dialled <- effect-tls/dial "127.0.0.1" port config
   checked-tls "connecting" dialled
 
-write-tls: forall (r: Region). TlsConn r -> Bytes -> [IO, Throw String] TlsConn r
+write-tls: forall (r: Region). effect-tls/Conn r -> Bytes -> [IO, Throw String] effect-tls/Conn r
 write-tls conn content = do
-  sent <- tls-write conn content
+  sent <- effect-tls/write conn content
   (_, next) <- checked-tls "writing" sent
   next
 
 -- | The status in an answer, read as far as the end of its header.
-tls-status: forall (r: Region). TlsConn r -> [IO, Throw String] (Nat, TlsConn r)
+tls-status: forall (r: Region). effect-tls/Conn r -> [IO, Throw String] (Nat, effect-tls/Conn r)
 tls-status conn = do
-  (head, next) <- read-head conn (bytes-new 0)
+  (head, next) <- read-head conn (bytes/new 0)
   status <- status-in head
   (status, next)
 
 #[diverges]
-read-head: forall (r: Region). TlsConn r -> Bytes -> [IO, Throw String] (Bytes, TlsConn r)
+read-head: forall (r: Region). effect-tls/Conn r -> Bytes -> [IO, Throw String] (Bytes, effect-tls/Conn r)
 read-head conn held = do
-  got <- tls-read conn 4096
+  got <- effect-tls/read conn 4096
   (more, next) <- checked-tls "reading" got
-  expect "the server answers" (bytes-len more > 0)
-  let all = bytes-concat [held, more]
-  if maybe False (string-contains "\r\n\r\n") (string-from-bytes all) then (all, next) else read-head next all
+  expect "the server answers" (bytes/len more > 0)
+  let all = build/concat [held, more]
+  if maybe False (string-contains "\r\n\r\n") (string/from-bytes all) then (all, next) else read-head next all

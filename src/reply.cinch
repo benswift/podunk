@@ -1,12 +1,10 @@
 -- HTTP responses, and the request checks that most handlers share.
-import data/json
-import data/list
-import data/option
-import data/result
-import data/string
-import json (object)
-import text/http
-import text/json (print-json)
+import data/result as result
+import data/string as string
+import raw-json (object)
+import text/http (req-header, req-header-values, req-headers, req-query-param, resp-with-header, WireRequest, WireResponse)
+import text/http as http
+import text/json as json
 import text/scan (string-downcase-ascii)
 
 export Answer, settle
@@ -14,52 +12,52 @@ export reply, private-reply, problem, invalid, not-found, unknown-method, intern
 export header-names-ok, require, single-header, is-json, json-input
 
 -- | What a handler returns. An error response stops it early.
-type Answer = Result HttpWireResponse HttpWireResponse
+type Answer = Result WireResponse WireResponse
 
-settle: Answer -> HttpWireResponse
+settle: Answer -> WireResponse
 settle answer = case answer of
   Ok response -> response
   Err response -> response
 
-reply: Nat -> Json -> HttpWireResponse
-reply code value = http-response-bytes code "application/json" (string-to-bytes (print-json value))
+reply: Nat -> Json -> WireResponse
+reply code value = http/response-bytes code "application/json" (string/to-bytes (json/print value))
 
 -- | JSON that no cache may keep.
-private-reply: Nat -> Json -> HttpWireResponse
+private-reply: Nat -> Json -> WireResponse
 private-reply code value = resp-with-header (reply code value) "Cache-Control" "no-store"
 
 -- | An XRPC error.
-problem: Nat -> String -> String -> HttpWireResponse
+problem: Nat -> String -> String -> WireResponse
 problem code name message = reply code (object [("error", JStr name), ("message", JStr message)])
 
-invalid: String -> HttpWireResponse
+invalid: String -> WireResponse
 invalid message = problem 400 "InvalidRequest" message
 
-not-found: HttpWireResponse
+not-found: WireResponse
 not-found = problem 400 "RepoNotFound" "Unknown repository"
 
-unknown-method: HttpWireResponse
+unknown-method: WireResponse
 unknown-method = invalid "Unknown method"
 
-internal: String -> HttpWireResponse
+internal: String -> WireResponse
 internal message = problem 500 "InternalServerError" message
 
-car: Bytes -> HttpWireResponse
-car bytes = http-response-bytes 200 "application/vnd.ipld.car" bytes
+car: Bytes -> WireResponse
+car bytes = http/response-bytes 200 "application/vnd.ipld.car" bytes
 
-with-headers: List (String, String) -> HttpWireResponse -> HttpWireResponse
+with-headers: List (String, String) -> WireResponse -> WireResponse
 with-headers headers response = foldl (\made (name, value) -> resp-with-header made name value) response headers
 
 -- | No header name can start with a space.
-header-names-ok: HttpWireRequest -> Bool
-header-names-ok request = not (any (string-has-prefix " ") (http-header-keys (req-headers request)))
+header-names-ok: WireRequest -> Bool
+header-names-ok request = not (any (string/has-prefix " ") (http/header-keys (req-headers request)))
 
 -- | A query parameter, or a 400 with the given message.
-require: HttpWireRequest -> String -> String -> Result HttpWireResponse String
-require request name message = option-to-result (invalid message) (req-query-param request name)
+require: WireRequest -> String -> String -> Result WireResponse String
+require request name message = result/from-option (invalid message) (req-query-param request name)
 
 -- | A header that appears exactly once.
-single-header: HttpWireRequest -> String -> Option String
+single-header: WireRequest -> String -> Option String
 single-header request name = case req-header-values request name of
   [value] -> Some value
   _ -> None
@@ -70,5 +68,5 @@ is-json media-type =
   let plain = string-downcase-ascii (pack (filter (_ /= ' ') (unpack media-type)))
   in elem plain ["application/json", "application/json;charset=utf-8"]
 
-json-input: HttpWireRequest -> Bool
+json-input: WireRequest -> Bool
 json-input request = maybe False is-json (req-header request "Content-Type")
