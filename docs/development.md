@@ -61,7 +61,7 @@ fixtures/storage-0.2.0.sql is the schema of that release, so that
 
 Run `mise run serve` to listen on an ephemeral loopback port. Append `/xrpc/com.atproto.server.describeServer` to the printed URL. The [endpoint matrix](specs/endpoints.md) records coverage.
 
-Run `mise run setup:integration` once, then `mise run test:integration` to launch both the official TypeScript app and the Cinch server. src/live.cinch is the test program and `.work/live SUITE` runs one of its suites from the repository root. Each scenario in src/live is one case, and its first failed check ends it. The suite provisions a disposable actor directly in the official PDS database. It does not register any public identity.
+Run `mise run setup:integration` once, then `mise run test:integration` to launch both the official TypeScript app and the Cinch server. src/live.cinch is the test program and `.work/live SUITE` runs one of its suites from the repository root. Each scenario in src/live is one case, and its first failed check ends it. A server that crashes fails its case, and a setting in the tests makes it crash as soon as it [uses freed memory](../CINCH.md#building). The suite provisions a disposable actor directly in the official PDS database. It does not register any public identity.
 
 ## Add an endpoint
 

@@ -233,6 +233,9 @@ live tests.
 tools/build-native.sh builds a copy of the source in which `data %1` is `data`, and
 `mise run check` checks the types as they are written.
 
+With `CINCH_RC_DEBUG=1` in its environment, a program ends with status 71 when it
+uses freed memory. The live tests set this for every program they start.
+
 Setup builds the seed in release mode, because a debug seed is several times
 slower. These are times in seconds on the development host with a warm base
 library. The six checks and builds ran at the same time.

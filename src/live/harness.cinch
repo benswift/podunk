@@ -126,23 +126,52 @@ with-folder action = do
 -- | Run an action beside a program, then stop the program.
 with-child: forall a. Launch -> (Child -> [IO, Throw String] a) -> [IO, Throw String] a
 with-child launch action = do
+  (outcome, _) <- beside launch action
+  try-throw outcome
+
+-- | Run an action beside a server that prints its address when it is ready. The
+-- test fails if the server crashes, even after its last answer.
+with-running: forall a. Launch -> (Running -> [IO, Throw String] a) -> [IO, Throw String] a
+with-running launch action = do
+  (outcome, crash) <- beside launch (\server -> do
+    address <- read-line server
+    expect (string/concat launch.program " prints an address") (address /= "")
+    action (Running { address, server }))
+  case crash of
+    Some report -> throw (string/concat-all [launch.program, " crashed: ", report])
+    None -> try-throw outcome
+
+-- | The outcome of an action beside a program, and a report if the program
+-- crashed. A Cinch program with this setting stops when it uses freed memory.
+beside: forall a. Launch -> (Child -> [IO, Throw String] a) -> [IO, Throw String] (Result String a, Option String)
+beside launch action = do
   let program = path/from-string launch.program
-  started <- process/spawn (path/from-string <$> launch.folder) (command-with-env program launch.args launch.env)
+  started <- process/spawn (path/from-string <$> launch.folder)
+    (command-with-env program launch.args (("CINCH_RC_DEBUG", "1") : launch.env))
   child <- need (string/concat "cannot start " launch.program) (to-option started)
   outcome <- try-result (action child)
   -- The reference servers stop at the end of their input.
   ignore (child-close-stdin child)
   ignore (if launch.program == "node" then Ok () else child-kill child 15)
-  ignore (child-wait child)
+  ended <- child-wait child
+  crash <- case ended of
+    Ok status -> if crashed status then crash-report child status else None
+    Err _ -> None
   ignore (child-close child)
-  try-throw outcome
+  (outcome, crash)
 
--- | Run an action beside a server that prints its address when it is ready.
-with-running: forall a. Launch -> (Running -> [IO, Throw String] a) -> [IO, Throw String] a
-with-running launch action = with-child launch (\server -> do
-  address <- read-line server
-  expect (string/concat launch.program " prints an address") (address /= "")
-  action (Running { address, server }))
+-- | Whether an exit status is a runtime trap or a signal. Podunk's own statuses
+-- are small, and 137 and 143 are the signals that the tests send.
+crashed: U64 -> Bool
+crashed status = status >= 64 && status /= 137 && status /= 143
+
+crash-report: Child -> U64 -> [IO] Option String
+crash-report child status = do
+  complained <- child-read child Stderr 4096
+  let said = option/from "" (do
+        raw <-? to-option complained
+        string/from-bytes raw)
+  Some (string/concat-all ["status ", number status, " ", string-strip said])
 
 with-server: forall a. Launch -> (String -> [IO, Throw String] a) -> [IO, Throw String] a
 with-server launch action = with-running launch (\running -> action running.address)
