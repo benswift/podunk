@@ -145,9 +145,10 @@ check-login owner name body = do
   _ <-? expect (bytes-len body <= max-login-bytes) BadLogin
   input <-? option-to-result BadLogin (parse body)
   user <-? option-to-result BadLogin (text-field "identifier" input)
+  let known = maybe False (names-account owner (Some name)) (parse-identifier user)
   password <-? option-to-result BadLogin (text-field "password" input)
   matched <-? option-to-result SessionUnavailable (matches-secret "app-password" password)
-  expect (matched && (user == render-handle name || user == render-did owner)) WrongCredentials
+  expect (matched && known) WrongCredentials
 
 -- | Carry out an action. The result is the JSON to answer with, if any.
 session-request: Parties -> SessionAction -> Credential -> Bytes -> [IO] Result SessionError (Option Json)

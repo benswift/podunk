@@ -25,7 +25,7 @@ max-header-bytes: Nat
 max-header-bytes = 16384
 
 max-body-bytes: Nat
-max-body-bytes = 1000000
+max-body-bytes = 2000000
 
 -- | The longest request before decoding, with 64 KiB for chunk sizes.
 max-request-bytes: Nat

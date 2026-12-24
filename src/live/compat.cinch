@@ -1,0 +1,141 @@
+-- Details of the protocol that clients rely on, as the official PDS has them.
+import data/bytes
+import data/bytes/build (bytes-concat)
+import data/json
+import data/list
+import data/machine
+import data/option
+import data/string
+import effect/http
+import effect/throw
+import json (array, field, items, object)
+import live/harness
+import live/local
+import live/web
+import relation/eq
+import text/scan (string-starts-with)
+
+export compatibility
+
+head-of: String -> [IO, Throw String] Json
+head-of address = query address "sync.getLatestCommit" [("did", test-did)] 200
+
+-- | Run an action that must not make a commit.
+commits-nothing: String -> String -> ([IO, Throw String] Unit) -> [IO, Throw String] Unit
+commits-nothing address name action = do
+  before <- head-of address
+  action
+  after <- head-of address
+  same name after before
+
+step: String -> List (String, Json) -> Json
+step action added = object (concat [
+  [("$type", JStr (string-concat "com.atproto.repo.applyWrites#" action)), ("collection", JStr "app.example.record")],
+  added])
+
+batch-of: List Json -> Json
+batch-of steps = object [("repo", JStr test-did), ("writes", array steps)]
+
+-- | Writes that change nothing succeed. A batch must find what it names.
+idle-writes: String -> String -> [IO, Throw String] Unit
+idle-writes address token = do
+  commits-nothing address "deleting nothing" (do
+    deleted <- post address "deleteRecord" token (object (target "absent")) 200
+    same "the answer" deleted (object []))
+  made <- post address "putRecord" token (note "self" "first") 200
+  cid <- text-at ["cid"] made
+  status <- text-at ["validationStatus"] made
+  expect "an unknown collection is not validated" (status == "unknown")
+  commits-nothing address "an unchanged record" (do
+    again <- post address "putRecord" token (note "self" "first") 200
+    kept <- text-at ["cid"] again
+    expect "an unchanged record keeps its CID" (kept == cid && is-none (field "commit" again)))
+  commits-nothing address "a batch that misses" (do
+    let value = ("value", text-record "first")
+    _ <- post address "applyWrites" token (batch-of [step "update" [("rkey", JStr "absent"), value]]) 400
+    _ <- post address "applyWrites" token (batch-of [step "delete" [("rkey", JStr "absent")]]) 400
+    ())
+
+-- | A batch says what became of each write, in order.
+described: String -> String -> [IO, Throw String] Unit
+described address token = do
+  let value = ("value", text-record "second")
+  answer <- post address "applyWrites" token (batch-of [
+    step "create" [("rkey", JStr "made"), value],
+    step "update" [("rkey", JStr "self"), value]]) 200
+  listed <- at ["results"] answer
+  results <- need "results is a list" (items listed)
+  case results of
+    [created, updated] -> do
+      each (result-is "create" "made") [created]
+      each (result-is "update" "self") [updated]
+    _ -> throw "expected two results"
+  last <- post address "applyWrites" token (batch-of [step "delete" [("rkey", JStr "made")]]) 200
+  removed <- at ["results"] last
+  same "a deletion" removed (array [object [("$type", JStr "com.atproto.repo.applyWrites#deleteResult")]])
+
+result-is: String -> String -> Json -> [IO, Throw String] Unit
+result-is action key result = do
+  kind <- text-at ["$type"] result
+  uri <- text-at ["uri"] result
+  _ <- text-at ["cid"] result
+  expect (string-concat "the result of the " action) (kind == string-concat-all ["com.atproto.repo.applyWrites#", action, "Result"]
+    && uri == string-concat-all ["at://", test-did, "/app.example.record/", key])
+
+-- | A client can name the account by its handle, in any case.
+by-name: String -> String -> Json -> [IO, Throw String] Unit
+by-name address token login = do
+  each (\name -> do
+    _ <- post address "putRecord" token (with-fields [("repo", JStr name)] (note "named" name)) 200
+    _ <- query address "repo.getRecord" [("repo", name), ("collection", "app.example.record"), ("rkey", "named")] 200
+    _ <- query address "repo.listRecords" [("repo", name), ("collection", "app.example.record")] 200
+    _ <- query address "repo.describeRepo" [("repo", name)] 200
+    _ <- query address "identity.resolveHandle" [("handle", name)] 200
+    _ <- procedure address "createSession" "" (with-fields [("identifier", JStr name)] login) 200
+    ()) ["repository.test", "Repository.TEST"]
+  _ <- post address "putRecord" token (with-fields [("repo", JStr "other.test")] (note "named" "other")) 400
+  _ <- query address "repo.getRecord" [("repo", "other.test"), ("collection", "app.example.record"), ("rkey", "named")] 400
+  ()
+
+-- | A JPEG header and enough zeros to pass the older limit of 1 MB.
+photo: Bytes
+photo = bytes-concat [bytes-from-list [255, 216, 255], bytes-new 1500000]
+
+-- | Upload an image without saying what it is, then read it back.
+large-image: String -> String -> [IO, Throw String] Unit
+large-image address token = do
+  sent <- send address (Call { method = "POST", path = "/xrpc/com.atproto.repo.uploadBlob",
+    headers = ("Content-Type", "*/*") : bearer token, body = Some photo })
+  expect "a large image is accepted" (http-status sent == 200)
+  answer <- body-json sent
+  blob <- at ["blob"] answer
+  cid <- text-at ["ref", "$link"] blob
+  _ <- post address "putRecord" token (with-fields [("record", with-fields [("image", blob)] (text-record "photo"))] (note "photo" "")) 200
+  let path = string-concat-all ["/xrpc/com.atproto.sync.getBlob?did=", test-did, "&cid=", cid]
+  got <- send address (Call { method = "GET", path, headers = [], body = None })
+  expect "the image comes back" (http-status got == 200 && http-body got == photo)
+  expect "a browser never renders it" (http-header got "Content-Security-Policy" == Some "default-src 'none'; sandbox"
+    && maybe False (string-starts-with "attachment;") (http-header got "Content-Disposition"))
+
+-- | JSON is JSON however the client spells its media type.
+media-types: String -> String -> [IO, Throw String] Unit
+media-types address token = each (\media -> do
+  sent <- send address (Call { method = "POST", path = "/xrpc/com.atproto.repo.deleteRecord",
+    headers = ("Content-Type", media) : bearer token,
+    body = Some (string-to-bytes (string-concat-all ["{\"repo\":\"", test-did, "\",\"collection\":\"app.example.record\",\"rkey\":\"absent\"}"])) })
+  expect (string-concat "accepts " media) (http-status sent == 200))
+  ["application/json", "application/json;charset=utf-8", "Application/JSON; charset=UTF-8"]
+
+compatibility: [IO, Throw String] Unit
+compatibility = with-account (\account -> do
+  token <- token-of account
+  login <- login-body account
+  serve account (\address -> do
+    idle-writes address token
+    described address token
+    by-name address token login
+    large-image address token
+    media-types address token
+    let long = string-repeat 200000 "a"
+    _ <- post address "putRecord" token (note "long" long) 200
+    ()))

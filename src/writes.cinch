@@ -4,18 +4,21 @@ import assemble
 import batch
 import blobs
 import category/functor ((<$>))
+import cbor (encode)
 import check
 import clock
+import config (local-handle)
 import content
 import data/bytes
 import data/json
 import data/list
+import data/option
 import data/result
 import diff
 import event (commit-slice)
 import head
 import identity
-import json (object, parse)
+import json (array, object, parse)
 import lexicon (Catalog)
 import listing (commit-json)
 import model
@@ -35,7 +38,7 @@ data Authority
   | CreateIn Nsid
 
 max-request-bytes: Nat
-max-request-bytes = 65536
+max-request-bytes = 1000000
 
 -- | Whether a caller may use a procedure at all. It lets the server answer
 -- before it reads the body. `permits` checks the request itself.
@@ -72,17 +75,39 @@ changed-blobs source items =
   let written = filter-map (\item -> repo/lookup-record (changed-path item) source) items
   in concat-map (\item -> blobs-in item.value) written
 
--- | The commit and, after a single create or put, the record it wrote.
-response: Changes -> VerifiedRepo -> Json
-response changes source =
-  let
-    metadata = [("commit", commit-json source)]
-    written = case changes of
-      One write _ -> repo/lookup-record (write-path write) source
-      Many _ -> None
-  in object (case written of
-    None -> metadata
-    Some item -> ("uri", JStr (repo/record-uri source item.path)) : ("cid", JStr (render-cid item.cid)) : metadata)
+-- | What a response says about one write. A deletion leaves no record to
+-- describe.
+written: Catalog -> Validation -> VerifiedRepo -> Write -> List (String, Json)
+written catalog validation source write = case repo/lookup-record (write-path write) source of
+  None -> []
+  Some item ->
+    let status = validation-status catalog validation item.path
+    in ("uri", JStr (repo/record-uri source item.path))
+      : ("cid", JStr (render-cid item.cid))
+      : maybe [] (\text -> [("validationStatus", JStr text)]) status
+
+result-type: Write -> String
+result-type write = case write of
+  Create _ _ -> "com.atproto.repo.applyWrites#createResult"
+  Update _ _ -> "com.atproto.repo.applyWrites#updateResult"
+  Put _ _ -> "com.atproto.repo.applyWrites#updateResult"
+  Delete _ -> "com.atproto.repo.applyWrites#deleteResult"
+
+-- | Describe the writes, whose results are in this repository.
+results: Catalog -> Request -> VerifiedRepo -> List (String, Json)
+results catalog request source =
+  let describe = written catalog request.validation source
+  in case request.changes of
+    One write _ -> describe write
+    Many items -> [("results", array (map (\write -> object (("$type", JStr (result-type write)) : describe write)) items))]
+
+-- | Whether the repository already holds what a single write asks for.
+settled: Changes -> List (RepoPath, Value) -> VerifiedRepo -> Bool
+settled changes records source = case changes of
+  One (Put path _) _ ->
+    let wanted = (\value -> identify DagCbor (encode value)) <$> lookup path records
+    in is-some wanted && wanted == ((.cid) <$> repo/lookup-record path source)
+  _ -> False
 
 -- Sign the new contents, verify the result as a reader would, then store it.
 persist: Identity -> Head -> Tid -> List (RepoPath, Value) -> [IO] Result WriteError VerifiedRepo
@@ -105,9 +130,15 @@ write-records catalog identity head authority procedure body = do
   rev <-? option-to-result WriteUnavailable revision-now
   request <-? option-to-result InvalidWrite (parse-request procedure rev input)
   _ <-? expect (permits authority request) OutsideGrant
-  _ <-? expect (request.actor == identity.did) InvalidWrite
+  alias <- local-handle
+  _ <-? expect (names-account identity.did alias request.actor) InvalidWrite
   _ <-? expect (unchanged request head.repo) SwapConflict
-  _ <-? expect (rev > repo/rev head.repo) WriteUnavailable
-  records <-? apply-writes catalog request.validation (repo/contents head.repo) (writes request.changes)
-  next <-? persist identity head rev records
-  Ok (response request.changes next)
+  case request.changes of
+    -- Deleting a record that is not there succeeds and commits nothing.
+    One (Delete path) _ | is-none (repo/lookup-record path head.repo) -> Ok (object [])
+    changes -> do
+      records <-? apply-writes catalog request.validation (repo/contents head.repo) (writes changes)
+      if settled changes records head.repo then Ok (object (results catalog request head.repo)) else do
+        _ <-? expect (rev > repo/rev head.repo) WriteUnavailable
+        next <-? persist identity head rev records
+        Ok (object (append-list (results catalog request next) [("commit", commit-json next)]))

@@ -26,16 +26,18 @@ import text/url (url-values-get-all)
 export RepoQuery (..), repository-query, blob-query, status-query
 export Lookup (..), identity-query, description-query
 
-expect-repo: VerifiedRepo -> String -> Result HttpWireResponse Unit
-expect-repo source actor = expect (actor == render-did (repo/owner source)) (invalid "Unknown repository")
+-- | A client can name the repository by its DID or by the account's handle.
+expect-repo: VerifiedRepo -> Option Handle -> String -> Result HttpWireResponse Unit
+expect-repo source alias actor =
+  expect (maybe False (names-account (repo/owner source) alias) (parse-identifier actor)) (invalid "Unknown repository")
 
-get-record: VerifiedRepo -> HttpWireRequest -> Answer
-get-record source request = do
+get-record: VerifiedRepo -> Option Handle -> HttpWireRequest -> Answer
+get-record source alias request = do
   let message = "Expected repo, collection and rkey"
   actor <-? require request "repo" message
   collection <-? require request "collection" message
   key <-? require request "rkey" message
-  _ <-? expect-repo source actor
+  _ <-? expect-repo source alias actor
   path <-? option-to-result (invalid "Invalid collection or record key") (repo-path collection key)
   let missing = problem 400 "RecordNotFound" "No matching record"
   item <-? option-to-result missing (repo/lookup-record path source)
@@ -50,11 +52,11 @@ parse-reverse text = case text of
   "false" -> Some Descending
   _ -> None
 
-get-records: VerifiedRepo -> HttpWireRequest -> Answer
-get-records source request = do
+get-records: VerifiedRepo -> Option Handle -> HttpWireRequest -> Answer
+get-records source alias request = do
   actor <-? require request "repo" "Expected repo and collection"
   name <-? require request "collection" "Expected repo and collection"
-  _ <-? expect-repo source actor
+  _ <-? expect-repo source alias actor
   let bad = invalid "Invalid listing parameters"
   order <-? option-to-result bad (parse-reverse (from-option "false" (req-query-param request "reverse")))
   collection <-? option-to-result bad (parse-nsid name)
@@ -128,10 +130,10 @@ data RepoQuery
   | GetRepo
   | ListBlobs
 
-repository-query: RepoQuery -> VerifiedRepo -> HttpWireRequest -> Answer
-repository-query query source request = case query of
-  GetRecord -> get-record source request
-  ListRecords -> get-records source request
+repository-query: RepoQuery -> VerifiedRepo -> Option Handle -> HttpWireRequest -> Answer
+repository-query query source alias request = case query of
+  GetRecord -> get-record source alias request
+  ListRecords -> get-records source alias request
   GetBlocks -> get-blocks source request
   GetProof -> get-proof source request
   GetLatestCommit -> get-latest source request
@@ -145,7 +147,11 @@ blob-query source request = do
   let missing = problem 400 "BlobNotFound" "No linked blob"
   cid <-? option-to-result missing (parse-cid text)
   (mime, body) <-? option-to-result missing (retrieve source cid)
-  Ok (resp-with-header (http-response-bytes 200 mime body) "X-Content-Type-Options" "nosniff")
+  -- A browser must save the file, whatever it holds, and never render it.
+  Ok (with-headers [
+    ("X-Content-Type-Options", "nosniff"),
+    ("Content-Disposition", string-concat-all ["attachment; filename=\"", render-cid cid, "\""]),
+    ("Content-Security-Policy", "default-src 'none'; sandbox")] (http-response-bytes 200 mime body))
 
 status-query: Did -> Status -> HttpWireRequest -> Answer
 status-query owner status request = do
@@ -175,7 +181,8 @@ identity-query lookup identity request = do
     HandleDid -> Ok (http-response-bytes 200 "text/plain" (string-to-bytes did))
     DidDocument -> Ok (reply 200 document)
     ResolveHandle -> do
-      _ <-? expect (req-query-param request "handle" == Some (render-handle name)) (problem 400 "HandleNotFound" "Unknown handle")
+      let asked = req-query-param request "handle"
+      _ <-? expect (maybe False (\text -> parse-handle text == Some name) asked) (problem 400 "HandleNotFound" "Unknown handle")
       Ok (reply 200 (object [("did", JStr did)]))
     ResolveDid -> do
       _ <-? expect (req-query-param request "did" == Some did) (problem 400 "DidNotFound" "Unknown DID")
@@ -185,6 +192,6 @@ identity-query lookup identity request = do
 description-query: Identity -> VerifiedRepo -> HttpWireRequest -> [IO] Answer
 description-query identity source request = do
   (name, document) <-? published identity
-  let names = [render-did identity.did, render-handle name]
-  _ <-? expect (maybe False (\actor -> elem actor names) (req-query-param request "repo")) (invalid "Unknown repository")
+  actor <-? require request "repo" "Expected repo"
+  _ <-? expect-repo source (Some name) actor
   Ok (reply 200 (describe-repo source name document))

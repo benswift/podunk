@@ -112,6 +112,7 @@ server-metadata origin = object [
   ("pushed_authorization_request_endpoint", JStr (string-concat origin "/oauth/par")),
   ("dpop_signing_alg_values_supported", strings ["ES256"]),
   ("dpop_bound_access_tokens", JBool True),
+  ("client_id_metadata_document_supported", JBool True),
   ("token_endpoint_auth_methods_supported", strings ["none"]),
   ("code_challenge_methods_supported", strings ["S256"]),
   ("grant_types_supported", strings ["authorization_code", "refresh_token"]),

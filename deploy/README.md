@@ -78,7 +78,7 @@ Download both files at the same revision. This checks integrity, not freshness.
 
 ## Limits
 
-The latest signed snapshot must fit in 4 MiB. Images have a 1,000,000-byte
+The latest signed snapshot must fit in 4 MiB. Images have a 2,000,000-byte
 limit. The server recognises PNG, JPEG and GIF headers. It retains unlinked
 image files. WebSocket replay can disclose deleted records from retained
 snapshots. Only one subscription is supported on the local port. The test account

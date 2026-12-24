@@ -4,6 +4,7 @@ import appview (ViewMethod, view-query)
 import batch
 import blobs
 import check
+import config (local-handle)
 import credentials
 import data/bytes
 import data/json
@@ -54,7 +55,7 @@ respond server request = settle (case server.site of
     route <-? parse-route request
     case (route, source) of
       (DescribeServer, _) -> Ok (describe-server server.service)
-      (Read query, Some repo) -> repository-query query repo request
+      (Read query, Some repo) -> repository-query query repo None request
       _ -> Err unknown-method
   Local account -> do
     _ <-? expect (header-names-ok request) (invalid "Unexpected header")
@@ -85,7 +86,8 @@ account-response server account status route request =
       description-query identity head.repo request
     Read query -> do
       head <-? stored identity
-      repository-query query head.repo request
+      alias <- local-handle
+      repository-query query head.repo alias request
     Resolve lookup -> identity-query lookup identity request
     View method -> view-response owner method request
     Session action -> session-response (Parties { service = server.service, owner }) action request
@@ -180,7 +182,7 @@ upload-response allowed request = do
 
 upload-problem: UploadError -> HttpWireResponse
 upload-problem error = case error of
-  UnsupportedImage -> invalid "Expected a supported image up to 1000000 bytes"
+  UnsupportedImage -> invalid "Expected a supported image up to 2000000 bytes"
   StorageFailed -> internal "Cannot store image"
 
 write-response: Account -> Authority -> Procedure -> HttpWireRequest -> [IO] Answer

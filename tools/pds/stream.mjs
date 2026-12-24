@@ -147,7 +147,7 @@ if (phase === 'limits') {
     return res.json()
   }
   assert.equal((await batch(writes, 400)).error, 'InvalidRequest')
-  const oversized = { ...writes[0], value: { $type: collection, text: 'a'.repeat(65536) } }
+  const oversized = { ...writes[0], value: { $type: collection, text: 'a'.repeat(1000000) } }
   assert.equal((await batch([oversized], 400)).error, 'InvalidRequest')
   // Records are capped at 1024 entries per list or map and 65 levels.
   const members = n => Object.fromEntries(Array.from({ length: n }, (_, i) => ['k' + i, i]))

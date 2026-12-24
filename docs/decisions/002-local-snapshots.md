@@ -9,7 +9,7 @@ changes zero rows. A storage error returns an HTTP error.
 Cinch reconstructs and verifies the entire repository before each write and
 checks the new archive before storing it. This keeps the existing importer
 and exporter on the write path. Each write requires a full rebuild.
-Limit signed snapshots to 4 MiB and request bodies to 64 KiB at the
+Limit signed snapshots to 4 MiB and request bodies to 1,000,000 bytes at the
 write handler. The HTTP library reads the body before that check.
 
 A block table and a transactional event log will be needed for incremental

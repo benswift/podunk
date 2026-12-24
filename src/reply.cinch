@@ -7,6 +7,7 @@ import data/string
 import json (object)
 import text/http
 import text/json (print-json)
+import text/scan (string-downcase-ascii)
 
 export Answer, settle
 export reply, private-reply, problem, invalid, not-found, unknown-method, internal, car, with-headers
@@ -65,7 +66,9 @@ single-header request name = case req-header-values request name of
 
 -- | Whether a media type is JSON in UTF-8.
 is-json: String -> Bool
-is-json media-type = elem media-type ["application/json", "application/json; charset=utf-8"]
+is-json media-type =
+  let plain = string-downcase-ascii (pack (filter (_ /= ' ') (unpack media-type)))
+  in elem plain ["application/json", "application/json;charset=utf-8"]
 
 json-input: HttpWireRequest -> Bool
 json-input request = maybe False is-json (req-header request "Content-Type")

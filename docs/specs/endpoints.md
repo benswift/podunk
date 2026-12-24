@@ -3,9 +3,9 @@
 | Method | Status | Independent check |
 |---|---|---|
 | [com.atproto.server.describeServer](https://github.com/bluesky-social/atproto/blob/c359beb45a1565b88ccae524c5ba6215e45d2bff/lexicons/com/atproto/server/describeServer.json) | local service DID and empty signup domain list | @atproto/pds 0.7.2 |
-| com.atproto.repo.getRecord | local DID, collection, rkey and optional CID | TypeScript records and cidForLex |
-| com.atproto.repo.listRecords | local DID, cursor, limit, reverse | official client pagination in both directions |
-| com.atproto.repo.applyWrites | atomic batch, unique paths, commit metadata | official client rollback and stale swap tests |
+| com.atproto.repo.getRecord | local DID or handle, collection, rkey and optional CID | TypeScript records and cidForLex |
+| com.atproto.repo.listRecords | local DID or handle, cursor, limit, reverse | official client pagination in both directions |
+| com.atproto.repo.applyWrites | atomic batch, unique paths, commit metadata and a result for each write | official client rollback and stale swap tests |
 | com.atproto.sync.getLatestCommit | local DID | TypeScript commit CID and revision |
 | com.atproto.sync.listBlobs | linked CIDs in ascending order, cursor and limit, no since filter | shared image references and deletion compared with the official PDS |
 | com.atproto.sync.getRepoStatus | local DID only | official client |
@@ -19,15 +19,19 @@
 | com.atproto.sync.subscribeRepos | single local subscriber, commit and sync messages, cursor replay | Node ws client and isolated Indigo relay |
 | app.bsky.feed.getPosts, app.bsky.feed.getLikes, app.bsky.actor.getProfile, app.bsky.graph.getFollowers | authenticated GET to configured loopback AppView | SDK viewer state and independent service JWT verification |
 | com.atproto.repo.createRecord | local token or post-create DPoP scope, explicit or generated key, swapCommit | TypeScript CAR verification and scoped XRPC checks |
-| com.atproto.repo.putRecord | local token, swapRecord and swapCommit | TypeScript CAR verification |
-| com.atproto.repo.deleteRecord | local token and CID preconditions | rollback, restart and TypeScript CAR verification |
+| com.atproto.repo.putRecord | local token, swapRecord and swapCommit, no commit if nothing changes | TypeScript CAR verification |
+| com.atproto.repo.deleteRecord | local token and CID preconditions, no commit if there is no record | rollback, restart and TypeScript CAR verification |
 | OAuth metadata, PAR, authorisation, token, revocation, DPoP getSession | loopback and one pinned HTTPS client, browser consent and identity scope | Chromium, jose, @atproto/oauth-types and OAuthServerAgent |
 | com.atproto.server.createSession | local handle or DID and generated app password | @atproto/api login, HMAC checked with Node |
 | com.atproto.server.getSession | active access token | @atproto/api |
 | com.atproto.server.refreshSession | rotate both tokens | @atproto/api resume after restart |
 | com.atproto.server.deleteSession | revoke with refresh token | logout and replay checks |
-| com.atproto.repo.uploadBlob | PNG, JPEG or GIF up to 1,000,000 bytes | @atproto/api upload |
+| com.atproto.repo.uploadBlob | PNG, JPEG or GIF up to 2,000,000 bytes | @atproto/api upload |
 | com.atproto.sync.getBlob | only while referenced | exact byte comparison after restart |
+
+Two differences from the official PDS are deliberate. A stale swapRecord or
+swapCommit fails even when the write would change nothing. The server sends no
+CORS headers, because a website could otherwise read a server on loopback.
 
 All other XRPC methods remain unsupported. The [XRPC specification](https://atproto.com/specs/xrpc) defines the wire protocol. The HTTP harness checks status, media type, declared content length where present, required output fields and the official error shape for an incorrect verb and unknown query. It uses a disposable Express app from the official package, without background federation workers. The loopback service DIDs describe test configuration only.
 

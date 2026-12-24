@@ -18,7 +18,7 @@ import syntax
 
 export Procedure (..), Request (..), Changes (..), parse-request
 export Write (..), write-path, Expectation, holds
-export Validation (..), WriteError (..), apply-writes
+export Validation (..), validation-status, WriteError (..), apply-writes
 
 data Procedure
   | CreateRecord
@@ -29,8 +29,11 @@ data Procedure
 data Write
   -- | Fails if the path is taken.
   | Create RepoPath Json
+  -- | Fails if there is nothing to replace.
+  | Update RepoPath Json
   -- | Creates or replaces.
   | Put RepoPath Json
+  -- | Fails if there is nothing to delete.
   | Delete RepoPath
 
 -- | What a client believes is at a path before its write.
@@ -52,7 +55,7 @@ data Changes
   | Many (List Write)
 
 -- | `commit` is the head that the client expects, if it named one.
-data Request = { actor: Did, validation: Validation, commit: Option Cid, changes: Changes }
+data Request = { actor: AtIdentifier, validation: Validation, commit: Option Cid, changes: Changes }
 
 data WriteError
   | InvalidWrite
@@ -67,6 +70,7 @@ max-writes = 200
 write-path: Write -> RepoPath
 write-path write = case write of
   Create path _ -> path
+  Update path _ -> path
   Put path _ -> path
   Delete path -> path
 
@@ -101,13 +105,13 @@ parse-validation input = case field "validate" input of
 parse-request: Procedure -> Tid -> Json -> Option Request
 parse-request procedure rev input = do
   name <-? text-field "repo" input
-  actor <-? parse-did name
+  actor <-? parse-identifier name
   validation <-? parse-validation input
   commit <-? optional "swapCommit" cid-text input
   changes <-? case procedure of
     CreateRecord -> (\write -> One write Anything) <$> parse-create rev 0 "record" input
     PutRecord -> do
-      write <-? parse-put "record" input
+      write <-? parse-replacement Put "record" input
       One write <$> parse-previous input
     DeleteRecord -> do
       write <-? parse-delete input
@@ -131,10 +135,11 @@ parse-create rev position member item = do
 new-key: Tid -> Nat -> Option RecordKey
 new-key rev position = if position < 1024 then tid-key <$> tid-beside rev position else None
 
-parse-put: String -> Json -> Option Write
-parse-put member item = do
+-- | A write that replaces a record: `Put` or `Update`.
+parse-replacement: (RepoPath -> Json -> Write) -> String -> Json -> Option Write
+parse-replacement write member item = do
   path <-? parse-target item
-  Put path <$> field member item
+  write path <$> field member item
 
 parse-delete: Json -> Option Write
 parse-delete item = Delete <$> parse-target item
@@ -164,7 +169,7 @@ parse-write rev position item = do
   kind <-? text-field "$type" item
   case kind of
     "com.atproto.repo.applyWrites#create" -> parse-create rev position "value" item
-    "com.atproto.repo.applyWrites#update" -> parse-put "value" item
+    "com.atproto.repo.applyWrites#update" -> parse-replacement Update "value" item
     "com.atproto.repo.applyWrites#delete" -> parse-delete item
     _ -> None
 
@@ -176,6 +181,12 @@ validate catalog validation path record = case validation of
   _ -> do
     fits <-? option-to-result WriteUnavailable (record-ok catalog path record)
     expect fits InvalidWrite
+
+-- | What a response says about the Lexicon checks on a record it wrote.
+validation-status: Catalog -> Validation -> RepoPath -> Option String
+validation-status catalog validation path =
+  if validation == Skip then None
+  else Some (if describes path.collection catalog then "valid" else "unknown")
 
 -- | The value to store for a record that suits its collection.
 accept: Catalog -> Validation -> RepoPath -> Json -> [IO] Result WriteError Value
@@ -190,16 +201,23 @@ accept catalog validation path record = do
 
 apply-write: Catalog -> Validation -> List (RepoPath, Value) -> Write -> [IO] Result WriteError (List (RepoPath, Value))
 apply-write catalog validation records write =
-  let others = filter (\(path, _) -> path /= write-path write) records
+  let
+    others = filter (\(path, _) -> path /= write-path write) records
+    taken = is-some (lookup (write-path write) records)
+    replace = \path record -> do
+      value <-? accept catalog validation path record
+      Ok ((path, value) : others)
   in case write of
-    Delete _ -> Ok others
-    Put path record -> do
-      value <-? accept catalog validation path record
-      Ok ((path, value) : others)
+    Put path record -> replace path record
     Create path record -> do
-      _ <-? expect (is-none (lookup path records)) InvalidWrite
-      value <-? accept catalog validation path record
-      Ok ((path, value) : others)
+      _ <-? expect (not taken) InvalidWrite
+      replace path record
+    Update path record -> do
+      _ <-? expect taken InvalidWrite
+      replace path record
+    Delete _ -> do
+      _ <-? expect taken InvalidWrite
+      Ok others
 
 -- | Apply every write or none of them.
 apply-writes: Catalog -> Validation -> List (RepoPath, Value) -> List Write -> [IO] Result WriteError (List (RepoPath, Value))

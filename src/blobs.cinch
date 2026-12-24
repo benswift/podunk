@@ -26,7 +26,7 @@ data UploadError
   | StorageFailed
 
 max-image-bytes: Nat
-max-image-bytes = 1000000
+max-image-bytes = 2000000
 
 media-type: Bytes -> Option String
 media-type body = snd <$> find (\(magic, _) -> bytes-has-prefix body magic) [
@@ -43,7 +43,7 @@ upload: String -> Bytes -> [IO] Result UploadError Blob
 upload declared body = do
   _ <-? expect (bytes-len body <= max-image-bytes) UnsupportedImage
   mime <-? option-to-result UnsupportedImage (media-type body)
-  _ <-? expect (declared == mime || declared == "application/octet-stream") UnsupportedImage
+  _ <-? expect (elem declared [mime, "application/octet-stream", "*/*"]) UnsupportedImage
   let cid = identify Raw body
   nonce <- random-hex 16
   let pending = path-from-string (string-concat "blobs/.pending-" nonce)

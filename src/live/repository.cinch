@@ -20,6 +20,7 @@ import event
 import formats (parse-datetime)
 import identity
 import json (array, items, members, object, text-field)
+import live/compat
 import live/database
 import live/harness
 import live/local
@@ -641,4 +642,5 @@ repository-cases = do
   e <- scenario "the official client" client
   f <- scenario "DID and handle discovery" discovery
   g <- scenario "live and replayed subscriptions" (subscriptions ".work/server" "tools/init-local.sh")
-  [a, b, c, h, d, e, f, g]
+  i <- scenario "details that clients rely on" compatibility
+  [a, b, c, h, d, e, f, g, i]
