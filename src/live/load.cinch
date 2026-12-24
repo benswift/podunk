@@ -16,7 +16,7 @@ import live/workload
 import numbers
 import text/strconv (parse-uint)
 
-export load-cases, trickle
+export cases, trickle
 
 head-path: String
 head-path = "/xrpc/com.atproto.sync.getLatestCommit?did=" <> test-did
@@ -196,8 +196,8 @@ many-records = do
   expect "reads take less than 2.5 seconds" (timing.read < 2500000)
   expect "writes take less than 5 seconds" (timing.write < 5000000)
 
-load-cases: [IO] List test/Case
-load-cases = do
+cases: [IO] List test/Case
+cases = do
   a <- scenario "withheld bodies and unread downloads" slow-clients
   b <- scenario "a trickled WebSocket frame" trickled-frame
   c <- scenario "only the relay can subscribe" relay-allowlist

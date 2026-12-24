@@ -23,10 +23,10 @@ import signatures
 import strings (cut, decode-base64)
 import text/json as json
 import text/scan (
-  string-contains, string-ends-with, string-split-on, string-starts-with, string-strip
+  string-ends-with, string-split-on, string-starts-with, string-strip
 )
 
-export write-conformance
+export write-report
 
 root: String
 root = "vendor/interop/"
@@ -288,7 +288,7 @@ load-references names = do
 -- The report.
 
 all-cases: List File -> List Case
-all-cases files = concat (map (\(_, cases) -> cases) files)
+all-cases files = concat-map snd files
 
 tally: String -> List Case -> Nat
 tally state cases = length-nat (filter (\(_, found) -> found == state) cases)
@@ -401,8 +401,8 @@ say-all lines = say-text (string/concat-all (map (\line -> string/concat line "\
 say-text: String -> [IO] Unit
 say-text text = ioWrite (string/to-bytes text)
 
-write-conformance: [IO] Int
-write-conformance = do
+write-report: [IO] Int
+write-report = do
   listed <- fs/list (path/from-string "vendor/interop")
   names <- walk "" (result/from [] listed)
   references <- load-references names

@@ -18,7 +18,7 @@ import jwt
 import raw-json (object, parse, text-field)
 
 export Parties (..), SessionAction (..), SessionError (..)
-export session-request, check-live
+export perform, check-live
 
 -- | The server that issues a token and the account it is for.
 data Parties = { service: Did, owner: Did }
@@ -148,8 +148,8 @@ check-login owner name body = do
   expect (matched && known) WrongCredentials
 
 -- | Carry out an action. The result is the JSON to answer with, if any.
-session-request: Parties -> SessionAction -> Credential -> Bytes -> [IO] Result SessionError (Option Json)
-session-request parties action presented body = do
+perform: Parties -> SessionAction -> Credential -> Bytes -> [IO] Result SessionError (Option Json)
+perform parties action presented body = do
   name <-? result/from-option SessionUnavailable local-handle
   now <-? result/from-option SessionUnavailable now-seconds
   case action of

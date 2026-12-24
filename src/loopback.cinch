@@ -10,7 +10,7 @@ import text/http (WireResponse, req-with-header, req-with-host)
 import text/http as http
 import text/strconv (parse-uint)
 
-export Port, parse-port, loopback-get
+export Port, parse-port, get
 
 -- | A TCP port that something can listen on, so never zero.
 data Port
@@ -50,8 +50,8 @@ exchange sock deadline request = do
 
 -- | One GET to a port on this host, within three seconds. The token, if
 -- any, becomes the Authorization header.
-loopback-get: Port -> String -> Option String -> [IO] Option WireResponse
-loopback-get (Port port) target token = do
+get: Port -> String -> Option String -> [IO] Option WireResponse
+get (Port port) target token = do
   deadline <- deadline-in 3000
   let host = string/concat "127.0.0.1:" (string/from-u64 port)
   let request = req-with-header (req-with-host (http/new-request "GET" target (bytes/new 0)) host) "Connection" "close"

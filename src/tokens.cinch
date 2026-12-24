@@ -96,8 +96,9 @@ revoke-grant context key client table name grant =
 granted-permissions: Context -> WireRequest -> [IO] Result Failure Permissions
 granted-permissions context request = do
   token <-? case credential request of
-    DPoP token | is-unreserved 64 64 token -> Ok token
-    _ -> Err InvalidToken
+    DPoP token -> if is-unreserved 64 64 token then Ok token else Err InvalidToken
+    Bearer _ -> Err InvalidToken
+    Anonymous -> Err InvalidToken
   grant <-? find-issued context (.issuer) InvalidToken accesses (url-hash token)
   key <-? bound-key context ResourceServer request (Some token)
   _ <-? expect (key == grant.key && grant.sub == context.owner) InvalidToken

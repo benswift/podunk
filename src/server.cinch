@@ -129,7 +129,7 @@ run-local transport did port = do
   usable <- settings-ok
   _ <-? expect usable InvalidData
   (identity, first) <-? result/from-option InvalidData (startup Serve owner)
-  schemas <-? result/from-option InvalidData (parse (string/to-bytes catalog-text))
+  schemas <-? result/from-option InvalidData (parse (string/to-bytes catalog/text))
   catalog <-? result/from-option InvalidData (parse-catalog schemas)
   listen (Local (Account { identity, transport, catalog })) (Some first) port
 

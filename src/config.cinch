@@ -35,12 +35,14 @@ both join first second = case (first, second) of
 value-of: forall a. Setting a -> Option a
 value-of found = case found of
   Set value -> Some value
-  _ -> None
+  Unset -> None
+  Malformed -> None
 
 usable: forall a. Setting a -> Bool
 usable found = case found of
   Malformed -> False
-  _ -> True
+  Unset -> True
+  Set _ -> True
 
 handle-setting: [IO] Setting Handle
 handle-setting = setting parse-handle "account.handle"

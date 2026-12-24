@@ -6,18 +6,18 @@ import numbers
 export now-seconds, revision-now, revision-after, Deadline, deadline-in
 
 -- | Time since 1970 in units of the given number of nanoseconds.
-clock-in: { unit: U64 | unit /= 0 } -> [IO] Option Nat
-clock-in unit = do
+wall-clock: { unit: U64 | unit /= 0 } -> [IO] Option Nat
+wall-clock unit = do
   now <- wall-ns
   checked-u64-to-nat (div-u64 now unit)
 
 now-seconds: [IO] Option Nat
-now-seconds = clock-in 1000000000
+now-seconds = wall-clock 1000000000
 
 -- | A TID for the current microsecond with clock identifier zero.
 revision-now: [IO] Option Tid
 revision-now = do
-  micros <-? clock-in 1000
+  micros <-? wall-clock 1000
   tid-at micros 0
 
 -- | A revision for the commit that follows this one, even if the clock is

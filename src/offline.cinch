@@ -5,25 +5,25 @@ import data/string as string
 import effect/process as process
 import effect/test (render-report, report-ok, run-suite)
 import effect/test as test
-import offline/conformance
-import offline/encodings
-import offline/histories
-import offline/proofs
-import offline/properties
-import offline/repositories
-import offline/spellings
-import offline/trees
+import offline/conformance as conformance
+import offline/encodings as encodings
+import offline/histories as histories
+import offline/proofs as proofs
+import offline/properties as properties
+import offline/repositories as repositories
+import offline/spellings as spellings
+import offline/trees as trees
 
 all-cases: [IO] List test/Case
 all-cases = do
-  spellings <- spelling-cases
-  encodings <- encoding-cases
-  trees <- tree-cases
-  repositories <- repository-cases
-  proofs <- proof-cases
-  histories <- history-cases
-  writes <- write-cases
-  concat [spellings, encodings, trees, repositories, proofs, histories, property-cases, writes]
+  spellings <- spellings/cases
+  encodings <- encodings/cases
+  trees <- trees/cases
+  repositories <- repositories/cases
+  proofs <- proofs/cases
+  histories <- histories/cases
+  writes <- properties/write-cases
+  concat [spellings, encodings, trees, repositories, proofs, histories, properties/cases, writes]
 
 main: [IO] Int
 main = case process/args of
@@ -32,5 +32,5 @@ main = case process/args of
     report <- run-suite cases
     ioWrite (string/to-bytes (render-report report))
     if report-ok report then 0 else 1
-  Ok ["conformance"] -> write-conformance
+  Ok ["conformance"] -> conformance/write-report
   _ -> 2

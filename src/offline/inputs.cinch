@@ -81,7 +81,7 @@ entry parse-name (name, value) = do
   Some (key, cid)
 
 tree-entries: Json -> Option (List (TreeKey, Cid))
-tree-entries json = entries tree-key json
+tree-entries json = entries tree/key json
 
 repo-entries: Json -> Option (List (RepoPath, Cid))
 repo-entries json = entries parse-path json

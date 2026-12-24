@@ -24,11 +24,11 @@ import mst (key-height)
 import offline/inputs
 import raw-json (object)
 import repo-path
-import restore
+import restore as restore
 import tree hiding (entries)
 import undo
 
-export property-cases, write-cases
+export cases, write-cases
 
 -- | Sizes on both sides of each change in the length of a CBOR head.
 gen-size: Gen Nat
@@ -46,7 +46,7 @@ gen-value: Nat -> Gen Value
 gen-value depth = if depth == 0 then gen-scalar else gen-one-of [
   gen-scalar,
   gen-map (\items -> Items items) (gen-list 4 (gen-value (depth - 1))),
-  gen-map (\items -> named items) (gen-list 4 (gen-value (depth - 1)))]
+  gen-map named (gen-list 4 (gen-value (depth - 1)))]
 
 -- | A map whose keys differ in length and are out of order.
 named: List Value -> Value
@@ -65,7 +65,7 @@ gen-index: Gen (List (TreeKey, Cid))
 gen-index = gen-map (\drawn -> filter-map entry (unique drawn)) (gen-list 24 (gen-nat 400))
 
 entry: Nat -> Option (TreeKey, Cid)
-entry n = (\key -> (key, identify DagCbor (bytes/new (nat/rem n 7)))) <$> tree-key (string/concat "a.b.c/" (nat-to-string n))
+entry n = (\key -> (key, identify DagCbor (bytes/new (nat/rem n 7)))) <$> tree/key (string/concat "a.b.c/" (nat-to-string n))
 
 unique: List Nat -> List Nat
 unique numbers = foldl (\seen n -> if elem n seen then seen else n : seen) [] numbers
@@ -79,10 +79,10 @@ by-name (a, _) (b, _) = compare-text a b
 read-tree: Bytes -> Option (List (String, String))
 read-tree archive = do
   (root, blocks) <-? read-car archive
-  listed <$> restore-tree root blocks
+  listed <$> restore/tree root blocks
 
 tree-archive: List (TreeKey, Cid) -> Option Bytes
-tree-archive index = (\(root, nodes) -> write-car root nodes) <$> tree-blocks index
+tree-archive index = (\(root, nodes) -> write-car root nodes) <$> tree/blocks index
 
 -- | A tree holds exactly its records, whatever order they came in.
 restores: List (TreeKey, Cid) -> Bool
@@ -118,7 +118,7 @@ holds-for name gen property = test/Case name (\_ -> [assert "every trial" (is-ok
 repeats-fail: List (TreeKey, Cid) -> Bool
 repeats-fail index = case index of
   [] -> True
-  first : _ -> is-none (tree-blocks (append index [first]))
+  first : _ -> is-none (tree/blocks (append index [first]))
 
 -- | An index and some edits to it: a key and its new content, or None.
 gen-edits: Gen (List (TreeKey, Cid), List (Nat, Option Nat))
@@ -134,7 +134,7 @@ type Version = (List (TreeKey, Cid), (Tree, List Change))
 
 edit-both: Version -> (Nat, Option Nat) -> Option Version
 edit-both (index, (tree, done)) (n, wanted) = do
-  key <-? tree-key (string/concat "a.b.c/" (nat-to-string n))
+  key <-? tree/key (string/concat "a.b.c/" (nat-to-string n))
   path <-? repo-path "a.b.c" (nat-to-string n)
   let others = filter (\(other, _) -> render-tree-key other /= render-tree-key key) index
   let before = (\(_, cid) -> cid) <$> find (\(other, _) -> render-tree-key other == render-tree-key key) index
@@ -180,7 +180,7 @@ undoes (index, edits) = option/from False (do
 low-keys: Nat -> Nat -> List TreeKey
 low-keys count n = if count == 0 then [] else
   let name = string/concat "a.b.c/" (nat-to-string n)
-  in case tree-key name of
+  in case tree/key name of
     Some key | key-height (string/to-bytes name) == 0 -> key : low-keys (count - 1) (n + 1)
     _ -> low-keys count (n + 1)
 
@@ -198,8 +198,8 @@ full-node = test/Case "a tree node holds 1,024 entries" (\_ ->
       key <-? last keys
       insert key cid tree))])
 
-property-cases: List test/Case
-property-cases = [
+cases: List test/Case
+cases = [
   holds-for "a generated value survives its block" (gen-value 3) survives,
   holds-for "a generated tree gives back its records" gen-index restores,
   holds-for "a repeated key has no tree" gen-index repeats-fail,
@@ -259,7 +259,7 @@ trials gen holds seed left = if left == 0 then True else case gen-run-live seed 
   None -> False
   Some (value, _, next) -> do
     good <- holds value
-    if good then trials gen holds next (left - 1) else False
+    good && trials gen holds next (left - 1)
 
 write-cases: [IO] List test/Case
 write-cases = case parse-catalog (object []) of

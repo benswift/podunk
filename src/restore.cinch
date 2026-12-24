@@ -4,11 +4,11 @@ import check
 import content
 import tree
 
-export restore-tree, restore-index
+export tree, index
 
 -- | Read a complete tree and return the blocks it did not use.
-restore-index: Cid -> BlockSet -> Option (Tree, BlockSet)
-restore-index cid blocks = do
+index: Cid -> BlockSet -> Option (Tree, BlockSet)
+index cid blocks = do
   tree <-? open-tree cid blocks
   _ <-? entries tree
   others <-? take-all (nodes tree) blocks
@@ -22,7 +22,7 @@ take-all wanted blocks = case wanted of
     take-all rest others
 
 -- | Read an archive that contains tree nodes only.
-restore-tree: Cid -> List Block -> Option (List (TreeKey, Cid))
-restore-tree cid blocks = do
-  (tree, others) <-? restore-index cid (block-set blocks)
+tree: Cid -> List Block -> Option (List (TreeKey, Cid))
+tree cid blocks = do
+  (tree, others) <-? index cid (block-set blocks)
   if is-empty (block-cids others) then entries tree else None

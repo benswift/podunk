@@ -18,7 +18,7 @@ import live/repository (subscriptions)
 import live/web
 import text/scan (string-split-on, string-starts-with, string-strip)
 
-export package-cases, appview-cases
+export cases, appview-cases
 
 -- | Extract the archive and return its top folder.
 extract: String -> [IO, Throw String] String
@@ -178,8 +178,8 @@ appview = with-short-folder (\root -> do
   control ["-m", "immediate", "stop"]
   try-throw outcome)
 
-package-cases: [IO] List test/Case
-package-cases = do
+cases: [IO] List test/Case
+cases = do
   a <- scenario "the packaged approval script" packaged-consent
   b <- scenario "subscriptions to the packaged server" packaged-stream
   c <- scenario "restoring a backup with the packaged scripts" restored

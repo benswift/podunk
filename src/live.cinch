@@ -5,26 +5,26 @@ import effect/process as process
 import effect/test (render-report, report-ok, run-suite)
 import effect/test as test
 import effect/throw (Throw)
-import live/accounts
-import live/load
-import live/moves
-import live/oauth
-import live/package
-import live/relay
-import live/repository
-import live/workload
+import live/accounts as accounts
+import live/load as load
+import live/moves as moves
+import live/oauth as oauth
+import live/package as package
+import live/relay as relay
+import live/repository as repository
+import live/workload as workload
 
 suite-named: String -> [IO] Option (List test/Case)
 suite-named name = case name of
-  "accounts" -> Some account-cases
-  "repository" -> Some repository-cases
-  "moves" -> Some move-cases
-  "oauth" -> Some oauth-cases
-  "browser" -> Some browser-cases
-  "load" -> Some load-cases
-  "relay" -> Some relay-cases
-  "package" -> Some package-cases
-  "appview" -> Some appview-cases
+  "accounts" -> Some accounts/cases
+  "repository" -> Some repository/cases
+  "moves" -> Some moves/cases
+  "oauth" -> Some oauth/cases
+  "browser" -> Some oauth/browser-cases
+  "load" -> Some load/cases
+  "relay" -> Some relay/cases
+  "package" -> Some package/cases
+  "appview" -> Some package/appview-cases
   _ -> None
 
 finish: ([IO, Throw String] Unit) -> [IO] Int
@@ -39,8 +39,8 @@ finish action = do
 main: [IO] Int
 main = case process/args of
   -- A second process for the load suite.
-  Ok ["trickle", port, certificate] -> finish (trickle port certificate)
-  Ok ["measure"] -> finish (print-measurements [(1, 100), (200, 100), (1000, 100), (4000, 100), (8000, 100), (70, 59000)])
+  Ok ["trickle", port, certificate] -> finish (load/trickle port certificate)
+  Ok ["measure"] -> finish (workload/print-measurements [(1, 100), (200, 100), (1000, 100), (4000, 100), (8000, 100), (70, 59000)])
   Ok [name] -> do
     found <- suite-named name
     case found of

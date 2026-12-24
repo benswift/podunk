@@ -30,7 +30,7 @@ import repository as repository
 import signatures
 import text/binary (binary-read-uvarint)
 
-export repository-cases, signature-verdict
+export cases, signature-verdict
 
 -- | A signed repository with what the reference says is in it.
 data Example = { identity: Identity, algorithm: String, archive: Bytes, summary: Json, root: String }
@@ -285,8 +285,8 @@ signed = do
     Some cases -> signature-cases 0 cases
     None -> [broken "fixtures/signatures.json"]
 
-repository-cases: [IO] List test/Case
-repository-cases = do
+cases: [IO] List test/Case
+cases = do
   repositories <- imported
   limit <- limit-case
   signatures <- signed

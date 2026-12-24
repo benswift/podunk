@@ -37,6 +37,6 @@ recover-account did expected pin-file = do
   key <-? result/from-option BackupInvalid local-public
   source <-? result/from-option BackupInvalid (verify-repo (Identity { did, key }) snapshot.archive)
   _ <-? expect (repository/head-cid source == expected) BackupInvalid
-  stored <- blobs-valid (linked-blobs source)
+  stored <- blobs/all-valid (linked-blobs source)
   _ <-? expect stored BlobMissing
   result/from-option GrantsNotCleared (clear-restored-grants snapshot.packed)

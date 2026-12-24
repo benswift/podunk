@@ -2,7 +2,7 @@
 import check
 import model
 
-export Status (..), account-status, set-status, status-fields
+export Status (..), status, set-status, status-fields
 export Budget (..), Allowance (..), spend
 
 data Status
@@ -18,8 +18,8 @@ status-fields status = case status of
 
 foreign import ccall "pds_active" active-raw: I64 -> [IO] I64
 
-account-status: [IO] Option Status
-account-status = case active-raw 0 of
+status: [IO] Option Status
+status = case active-raw 0 of
   1 -> Some Active
   0 -> Some Deactivated
   _ -> None

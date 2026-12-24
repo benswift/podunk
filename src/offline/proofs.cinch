@@ -17,7 +17,7 @@ import offline/inputs
 import raw-json (field, integer, text-field)
 import text/scan (string-strip)
 
-export proof-cases
+export cases
 
 possession-check: Json -> Json -> Option Check
 possession-check fixture item = do
@@ -78,8 +78,8 @@ attestations = do
     assert "own context" (ours == Some True),
     assert "another context" (other == Some False)])
 
-proof-cases: [IO] List test/Case
-proof-cases = do
+cases: [IO] List test/Case
+cases = do
   proofs <- possession
   attestation <- attestations
   append proofs [attestation]

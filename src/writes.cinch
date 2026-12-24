@@ -111,7 +111,7 @@ settled changes next = case changes of
 persist: Identity -> Head -> Tid -> Draft -> [IO] Result WriteError Head
 persist identity head rev draft = do
   -- Unchanged records had their blobs checked when they were written.
-  stored <- blobs-valid (concat-map (\item -> blobs-in item.value) (draft-records draft))
+  stored <- blobs/all-valid (concat-map (\item -> blobs/references item.value) (draft-records draft))
   _ <-? expect stored InvalidWrite
   next <-? result/from-option WriteUnavailable (next-repo identity head.repo rev draft)
   slice <-? result/from-option InvalidWrite (slice-of next (draft-changes draft))

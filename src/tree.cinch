@@ -17,17 +17,17 @@ import mst
 import repo-path
 import strings (cut)
 
-export TreeKey, tree-key, record-key, render-tree-key
+export TreeKey, key, record-key, render-tree-key
 export Tree, Lookup (..), plant, open-tree, root, nodes, entries, lookup-key, insert, remove, prove
-export tree-root, tree-blocks, covering-proof
+export root-cid, blocks, covering-proof
 
 -- | A key in the grammar shared by the official MST fixtures. It is looser
 -- than a repository path.
 data TreeKey
   | TreeKey String
 
-tree-key: String -> Option TreeKey
-tree-key name = do
+key: String -> Option TreeKey
+key name = do
   _ <-? ensure (string/byte-length name <= 1024)
   (collection, key) <-? cut "/" name
   _ <-? ensure (part-ok collection && part-ok key)
@@ -99,7 +99,8 @@ node left items = case (left, items) of
 root: Tree -> Block
 root tree = case tree.top of
   Open block _ _ -> block
-  _ -> seal-node Bare []
+  Bare -> seal-node Bare []
+  Sealed _ -> seal-node Bare []
 
 -- | A node's contents: its leftmost child, then its entries.
 data Span = { left: Subtree, entries: List Entry }
@@ -173,7 +174,8 @@ nodes tree = case tree.top of
 below: Subtree -> List Block
 below subtree = case subtree of
   Open block left items -> block : append (below left) (below-items items)
-  _ -> []
+  Bare -> []
+  Sealed _ -> []
 
 below-items: List Entry -> List Block
 below-items items = case items of
@@ -184,7 +186,8 @@ below-items items = case items of
 listed: Subtree -> List (String, Cid)
 listed subtree = case subtree of
   Open _ left items -> append (listed left) (listed-items items)
-  _ -> []
+  Bare -> []
+  Sealed _ -> []
 
 listed-items: List Entry -> List (String, Cid)
 listed-items items = case items of
@@ -338,7 +341,8 @@ insert (TreeKey name) cid tree = do
   let level = key-height (string/to-bytes name)
   let height = case tree.top of
         Bare -> level
-        _ -> tree.height
+        Sealed _ -> tree.height
+        Open _ _ _ -> tree.height
   if height < level then do
       raised <-? raise (level - height) tree.top
       top <-? place 0 name cid raised
@@ -364,14 +368,16 @@ take-out name subtree = case subtree of
   Open _ left items -> do
     after <-? take-span name left items
     node after.left after.entries
-  _ -> None
+  Bare -> None
+  Sealed _ -> None
 
 -- | Drop levels above the highest key.
 trim: Nat -> Subtree -> Tree
 trim height top = case top of
   Open _ left [] | height > 0 -> trim (height - 1) left
   Bare -> empty
-  _ -> Tree { height, top }
+  Open _ _ _ -> Tree { height, top }
+  Sealed _ -> Tree { height, top }
 
 -- | Remove a key. None also means that it was not there.
 remove: TreeKey -> Tree -> Option Tree
@@ -443,18 +449,18 @@ expand-key previous shared suffix = do
   prefix <-? try-slice (string/to-bytes previous) 0 size
   start <-? string/from-bytes prefix
   end <-? string/from-bytes suffix
-  tree-key (string/concat start end)
+  key (string/concat start end)
 
 -- Trees that are built for one question.
 
 -- | The root block and every other node of the tree over an index.
-tree-blocks: List (TreeKey, Cid) -> Option (Block, List Block)
-tree-blocks index = do
+blocks: List (TreeKey, Cid) -> Option (Block, List Block)
+blocks index = do
   tree <-? plant index
   Some (root tree, drop 1 (nodes tree))
 
-tree-root: List (TreeKey, Cid) -> Option Cid
-tree-root index = (\tree -> block-cid (root tree)) <$> plant index
+root-cid: List (TreeKey, Cid) -> Option Cid
+root-cid index = (\tree -> block-cid (root tree)) <$> plant index
 
 -- | Only the nodes needed to prove the given keys.
 covering-proof: List (TreeKey, Cid) -> List TreeKey -> Option (Block, List Block)

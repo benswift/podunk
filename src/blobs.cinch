@@ -14,8 +14,8 @@ import model
 import repository (VerifiedRepo)
 import repository as repository
 
-export blobs-in, linked-blobs
-export UploadError (..), upload, retrieve, blobs-valid
+export references, linked-blobs
+export UploadError (..), upload, retrieve, all-valid
 
 data UploadError
   | UnsupportedImage
@@ -48,12 +48,12 @@ upload declared body = do
   Ok (Blob { cid, mime, size = bytes/len-i64 body })
 
 -- | Every blob a record refers to.
-blobs-in: Value -> List Blob
-blobs-in value = case value of
-  Items items -> concat-map blobs-in items
+references: Value -> List Blob
+references value = case value of
+  Items items -> concat-map references items
   Fields members -> case as-blob value of
     Some blob -> [blob]
-    None -> concat-map (\(_, item) -> blobs-in item) members
+    None -> concat-map (\(_, item) -> references item) members
   _ -> []
 
 read-blob: Cid -> [IO] Option (String, Bytes)
@@ -66,7 +66,7 @@ read-blob cid = do
 
 -- | Every blob in a repository, once for each reference to it.
 linked-blobs: VerifiedRepo -> List Blob
-linked-blobs source = concat-map (\item -> blobs-in item.value) (repository/records source)
+linked-blobs source = concat-map (\item -> references item.value) (repository/records source)
 
 -- | The type and bytes of an image that a record links to.
 retrieve: VerifiedRepo -> Cid -> [IO] Option (String, Bytes)
@@ -74,13 +74,13 @@ retrieve source cid = do
   _ <-? ensure (any (\blob -> blob.cid == cid) (linked-blobs source))
   read-blob cid
 
-blob-valid: Blob -> [IO] Bool
-blob-valid blob = case read-blob blob.cid of
+valid: Blob -> [IO] Bool
+valid blob = case read-blob blob.cid of
   Some (mime, body) -> mime == blob.mime && bytes/len-i64 body == blob.size
   None -> False
 
 -- | Check each reference against the stored file.
-blobs-valid: List Blob -> [IO] Bool
-blobs-valid blobs = case blobs of
+all-valid: List Blob -> [IO] Bool
+all-valid blobs = case blobs of
   [] -> True
-  blob : rest -> if blob-valid blob then blobs-valid rest else False
+  blob : rest -> valid blob && all-valid rest

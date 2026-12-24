@@ -19,17 +19,17 @@ undo change tree =
     (Deleted _ old, Missing) -> insert key old tree
     _ -> None
 
-undo-all: List Change -> Tree -> Option Tree
-undo-all items tree = case items of
+rewind: List Change -> Tree -> Option Tree
+rewind items tree = case items of
   [] -> Some tree
   change : rest -> do
     earlier <-? undo change tree
-    undo-all rest earlier
+    rewind rest earlier
 
 -- | Whether a commit's blocks prove that these changes, and no others at
 -- those paths, lead from one tree root to the next.
 inverts: Cid -> Cid -> List Change -> BlockSet -> Bool
 inverts before after items blocks = option/from False (do
   tree <-? open-tree after blocks
-  earlier <-? undo-all items tree
+  earlier <-? rewind items tree
   Some (block-cid (root earlier) == before))

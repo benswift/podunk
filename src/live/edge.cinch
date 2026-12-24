@@ -13,12 +13,12 @@ import numbers
 import strings (strip-prefix)
 import text/strconv (parse-uint)
 
-export Edge (..), with-edge, fetch, edge-certificate
+export Edge (..), with-edge, fetch
 
 data Edge = { port: U64, config: tls/Config, certificate: String }
 
-edge-certificate: String -> [IO, Throw String] (String, String)
-edge-certificate root = do
+certificate: String -> [IO, Throw String] (String, String)
+certificate root = do
   let cert = root <> "/edge.crt"
   let key = root <> "/edge.key"
   run "sh" ["-c", "exec openssl \"$@\" 2>/dev/null", "sh", "req", "-x509", "-newkey", "ec",
@@ -39,7 +39,7 @@ free-port = do
 -- | Run an action beside Caddy. Only the relay's addresses can subscribe.
 with-edge: forall a. String -> String -> String -> (Edge -> [IO, Throw String] a) -> [IO, Throw String] a
 with-edge root address relay action = do
-  (certificate, key) <- edge-certificate root
+  (certificate, key) <- certificate root
   upstream <- need "an HTTP address" (strip-prefix "http://127.0.0.1:" address)
   chosen <- free-port
   port <- need "a port number" (to-option (parse-uint chosen 10 16))

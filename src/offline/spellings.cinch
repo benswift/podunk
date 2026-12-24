@@ -12,7 +12,7 @@ import raw-json (items, text-field)
 import repo-path
 import scopes
 
-export reader, spelling-cases
+export reader, cases
 
 -- | Whether a parser accepts a text. None if it gives back another spelling.
 accepts: forall a. (String -> Option a) -> (a -> String) -> String -> Option Bool
@@ -80,7 +80,7 @@ refused: String -> Check
 refused text = assert (string/concat "refused: " text) (is-none (parse-permissions text))
 
 -- | What a grant allows for posts and for likes.
-grants: String -> List Action -> Bool -> Bool -> Check
+grants: String -> List Action -> (posts: Bool) -> (likes: Bool) -> Check
 grants text actions posts likes = holds (string/concat text " grants") (do
   found <-? parse-permissions (string/concat "atproto " text)
   post <-? parse-nsid "app.bsky.feed.post"
@@ -160,8 +160,8 @@ revision-cases = [
     -- There is no TID after the last one.
     follows "jzzzzzzzzzz22" "3jzfcijpj2z22" None])]
 
-spelling-cases: [IO] List test/Case
-spelling-cases = do
+cases: [IO] List test/Case
+cases = do
   generated <- compared
   concat [permission-cases, revision-cases, generated, [
     test/Case "an NSID authority has at most 253 characters" (\_ -> append (boundary 253 True) (boundary 254 False)),

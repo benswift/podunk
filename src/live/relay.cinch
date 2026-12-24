@@ -18,7 +18,7 @@ import strings (strip-prefix)
 import text/json as json
 import text/scan (string-strip)
 
-export relay-cases
+export cases
 
 -- | Subscribe a relay to a server, write twice and compare what an
 -- independent subscriber gets from the relay. The options are the port for
@@ -141,8 +141,8 @@ active-is edge wanted = do
   active <- at ["active"] status
   same "active" active (JBool wanted)
 
-relay-cases: [IO] List test/Case
-relay-cases = do
+cases: [IO] List test/Case
+cases = do
   a <- scenario "a relay for the official PDS" official
   b <- scenario "a relay for Podunk" direct
   c <- scenario "a relay over HTTPS, and what the edge exposes" secure

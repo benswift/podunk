@@ -171,8 +171,8 @@ follow service sock held last = case serve-pending service held of
     None -> next
 
 -- | Accept a subscription and follow it.
-stream-events: Service -> Socket -> Option Head -> Subscription -> [IO] Option Head
-stream-events service sock held subscription = do
+run-subscription: Service -> Socket -> Option Head -> Subscription -> [IO] Option Head
+run-subscription service sock held subscription = do
   ready <- open-stream sock subscription
   case ready of
     Some last -> follow service sock held last
@@ -196,7 +196,7 @@ serve-local service held = case accept service.listener Block of
   Client sock -> do
     (opened, next) <- request-once service sock Free held
     last <- case opened of
-      Some subscription -> stream-events service sock next subscription
+      Some subscription -> run-subscription service sock next subscription
       None -> next
     _ <- ignore (net/close sock)
     serve-local service last

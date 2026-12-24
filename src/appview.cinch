@@ -6,7 +6,7 @@ import data/string as string
 import effect/random as random
 import identifiers
 import jwt
-import loopback (loopback-get)
+import loopback as loopback
 import raw-json (object)
 import signatures (signature-bytes)
 import signer (sign-local)
@@ -51,7 +51,7 @@ view-query: Did -> ViewMethod -> String -> [IO] Option WireResponse
 view-query owner method query = do
   service <-? appview
   token <-? service-token owner service.did method
-  upstream <-? loopback-get service.port (string/concat-all ["/xrpc/", method-name method, "?", query]) (Some (string/concat "Bearer " token))
+  upstream <-? loopback/get service.port (string/concat-all ["/xrpc/", method-name method, "?", query]) (Some (string/concat "Bearer " token))
   let status = resp-status upstream
   _ <-? ensure (status == 200 || (status >= 400 && status < 600))
   Some (http/response-bytes status "application/json" (resp-body upstream))

@@ -18,7 +18,7 @@ import text/http (WireRequest, WireResponse, req-method)
 import text/url as url
 import tokens
 
-export Endpoint (..), oauth-request, granted
+export Endpoint (..), respond, granted
 
 data Endpoint
   | ServerMetadata
@@ -30,8 +30,8 @@ data Endpoint
   -- | The one session method that takes an OAuth token.
   | Profile
 
-oauth-request: String -> Did -> Endpoint -> WireRequest -> [IO] WireResponse
-oauth-request origin owner endpoint request = case now-seconds of
+respond: String -> Did -> Endpoint -> WireRequest -> [IO] WireResponse
+respond origin owner endpoint request = case now-seconds of
   None -> unavailable
   Some now ->
     let context = Context { origin, owner, now }

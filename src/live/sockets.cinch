@@ -1,5 +1,4 @@
 -- Connections that no HTTP client would make, and how long they take.
-import buffer (try-slice)
 import crypto/tls as crypto-tls
 import crypto/x509 (cert-pool-append-pem, cert-pool-new)
 import data/bytes as bytes

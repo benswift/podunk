@@ -33,7 +33,7 @@ import-archive signer expected archive = do
   _ <-? expect (repository/head-cid source == expected) BadArchive
   rev <-? result/from-option ImportFailed revision-now
   _ <-? expect (rev > repository/rev source) ClockBehind
-  stored <- blobs-valid (linked-blobs source)
+  stored <- blobs/all-valid (linked-blobs source)
   _ <-? expect stored MissingBlob
   built <-? result/from-option ImportFailed (local-repo signer.did rev (repository/contents source))
   target <-? result/from-option ImportFailed (verify-repo (Identity { ..signer, key = built.public }) built.archive)

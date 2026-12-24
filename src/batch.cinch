@@ -171,10 +171,12 @@ parse-write rev position item = do
 
 -- | Run the Lexicon checks that the client asked for.
 validate: Catalog -> Validation -> RepoPath -> Json -> [IO] Result WriteError Unit
-validate catalog validation path record = case validation of
-  Skip -> Ok ()
-  KnownOnly | not (describes path.collection catalog) -> Ok ()
-  _ -> do
+validate catalog validation path record = do
+  let wanted = case validation of
+        Skip -> False
+        KnownOnly -> describes path.collection catalog
+        Required -> True
+  if not wanted then Ok () else do
     fits <-? result/from-option WriteUnavailable (record-ok catalog path record)
     expect fits InvalidWrite
 

@@ -20,7 +20,7 @@ data Assembled = { public: PublicKey, archive: Bytes }
 assemble: (Bytes -> [IO] Option Signed) -> Did -> Tid -> List (RepoPath, Value) -> [IO] Option Assembled
 assemble sign owner rev records = do
   let blocks = map (\(path, value) -> (path, seal DagCbor (encode value))) records
-  (root, nodes) <-? tree-blocks (map (\(path, block) -> (record-key path, block-cid block)) blocks)
+  (root, nodes) <-? tree/blocks (map (\(path, block) -> (record-key path, block-cid block)) blocks)
   let commit = Commit { owner, rev, root = block-cid root }
   signed <-? sign (signed-bytes commit)
   let payloads = map snd blocks

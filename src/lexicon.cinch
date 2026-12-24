@@ -250,8 +250,12 @@ check-record: Catalog -> RepoPath -> Json -> Option (List Count)
 check-record catalog path record = do
   definition <-? find-definition (Reference { document = path.collection, part = "main" }) catalog
   case definition of
-    Record rule rules | key-ok rule path.key -> check-object catalog max-depth rules record
-    _ -> None
+    Record rule rules -> do
+      _ <-? ensure (key-ok rule path.key)
+      check-object catalog max-depth rules record
+    Data _ -> None
+    Token -> None
+    Interface -> None
 
 counts-ok: List Count -> [IO] Option Bool
 counts-ok counts = case counts of

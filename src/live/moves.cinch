@@ -8,7 +8,7 @@ import live/harness
 import live/local
 import live/web
 
-export move-cases
+export cases
 
 client: String -> String -> String -> [IO, Throw String] Unit
 client address root phase = node ["tools/pds/migration.mjs", address, root, phase]
@@ -135,8 +135,8 @@ rotation = with-folder (\root -> do
   ends-with 4 fresh program ["import", test-did, before, last, second]
   ends-with 0 fresh program ["import", test-did, after, last, second])
 
-move-cases: [IO] List test/Case
-move-cases = do
+cases: [IO] List test/Case
+cases = do
   moved <- scenario "import from the official PDS" migration
   rotated <- scenario "a new signing key for a did:web account" rotation
   [moved, rotated]

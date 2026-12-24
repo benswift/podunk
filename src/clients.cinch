@@ -5,7 +5,8 @@ import config (oauth-client)
 import data/bytes as bytes
 import data/string as string
 import identifiers
-import loopback (loopback-get, parse-port)
+import loopback (parse-port)
+import loopback as loopback
 import model (record-from-json)
 import raw-json (field, from-text, parse, text-field, texts)
 import reply (is-json)
@@ -60,7 +61,7 @@ is-registered client callback scope = is-some (do
   known <-? oauth-client
   let base = string/concat "https://" (render-handle known.host)
   _ <-? ensure (client == string/concat base "/oauth-client-metadata.json" && callback == string/concat base "/callback")
-  response <-? loopback-get known.port "/oauth-client-metadata.json" None
+  response <-? loopback/get known.port "/oauth-client-metadata.json" None
   _ <-? ensure (resp-status response == 200 && bytes/len (resp-body response) <= max-metadata-bytes)
   _ <-? ensure (case resp-header-values response "Content-Type" of
     [value] -> is-json value

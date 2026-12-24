@@ -6,7 +6,7 @@ import effect/throw (Throw)
 import live/harness
 import live/local
 
-export oauth-cases, browser-cases, consent
+export cases, browser-cases, consent
 
 -- | Both servers handle a pushed authorisation request in the same way. The
 -- public client then signs in, refreshes and revokes on Podunk.
@@ -36,8 +36,8 @@ consent server scripts proxy options = with-folder (\root -> do
 built-consent: List String -> [IO, Throw String] Unit
 built-consent = consent ".work/server" "tools" "deploy/ClientCaddyfile"
 
-oauth-cases: [IO] List test/Case
-oauth-cases = do
+cases: [IO] List test/Case
+cases = do
   client <- scenario "a public client" public-client
   approval <- scenario "consent and scoped writes" (built-consent [])
   [client, approval]

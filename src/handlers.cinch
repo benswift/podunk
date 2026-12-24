@@ -74,7 +74,7 @@ admit request = do
   _ <-? expect trusted (invalid "Unrecognised host")
   route <-? parse-route request
   _ <-? charge (budget route request)
-  status <-? result/from-option (internal "Account state unavailable") account-status
+  status <-? result/from-option (internal "Account state unavailable") account/status
   _ <-? expect (status == Active || stays-open route) (problem 400 "RepoDeactivated" "Account is deactivated")
   Ok (status, route)
 
@@ -124,7 +124,7 @@ other-response server account status route held request =
     View method -> view-response owner method request
     Session action -> session-response (Parties { service = server.service, owner }) action request
     OAuth endpoint -> case account.transport of
-      Plain -> Ok (oauth-request server.origin owner endpoint request)
+      Plain -> Ok (oauth/respond server.origin owner endpoint request)
       Hybrid -> Err (invalid "Loopback OAuth only")
     UploadBlob -> do
       allowed <-? authority server account request
@@ -167,7 +167,7 @@ session-response parties action request = do
         Refresh -> True
         Logout -> True
   _ <-? expect typed (invalid "Expected JSON")
-  granted <-? map-err session-problem (session-request parties action (credential request) (req-body request))
+  granted <-? map-err session-problem (session/perform parties action (credential request) (req-body request))
   Ok (maybe empty (private-reply 200) granted)
 
 session-problem: SessionError -> WireResponse

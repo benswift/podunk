@@ -15,7 +15,7 @@ import live/sockets
 import live/web
 import raw-json (object, text-field)
 
-export account-cases
+export cases
 
 empty: Json
 empty = object []
@@ -161,8 +161,8 @@ list-blobs address did token = do
   let (code, _) = result
   expect "blob-list.mjs succeeds" (code == 0)
 
-account-cases: [IO] List test/Case
-account-cases = do
+cases: [IO] List test/Case
+cases = do
   images <- scenario "listing and reading blobs" blobs
   states <- scenario "account state, sessions and request limits" lifecycle
   crashes <- scenario "a server killed during a write" killed-writes

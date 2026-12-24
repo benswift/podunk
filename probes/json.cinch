@@ -2,7 +2,7 @@ import data/string as string
 import effect/process as process
 import text/json (parse-json)
 import text/json as json
-import text/parse (Failed, Outcome, Parsed)
+import text/parse (Failed, Parsed)
 
 #[diverges]
 main: [IO] Int

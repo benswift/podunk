@@ -15,13 +15,13 @@ import model
 import offline/inputs
 import raw-json (array, field, items, text-field, texts)
 import repo-path
-import restore
+import restore as restore
 import tree hiding (entries)
 
-export tree-cases, proof-verdict
+export cases, proof-verdict
 
 root-text: List (TreeKey, Cid) -> Option String
-root-text index = render-cid <$> tree-root index
+root-text index = render-cid <$> tree/root-cid index
 
 index-text: List (TreeKey, Cid) -> List (String, String)
 index-text index = map (\(key, cid) -> (render-tree-key key, render-cid cid)) index
@@ -33,7 +33,7 @@ by-key (a, _) (b, _) = compare-text (render-tree-key a) (render-tree-key b)
 restores: Bytes -> String -> List (TreeKey, Cid) -> Option Bool
 restores archive root index = do
   (found, blocks) <-? read-car archive
-  listed <-? restore-tree found blocks
+  listed <-? restore/tree found blocks
   Some (render-cid found == root && index-text listed == index-text (sort-by by-key index))
 
 tree-checks: Json -> Option (List Check)
@@ -42,7 +42,7 @@ tree-checks item = do
   root <-? text-field "root" item
   reference <-? bytes-field "archive" item
   index <-? tree-entries records
-  (top, children) <-? tree-blocks index
+  (top, children) <-? tree/blocks index
   (_, expected) <-? read-car reference
   Some [
     assert "root" (root-text index == Some root),
@@ -134,12 +134,14 @@ history-checks json = do
 is-replace: Edit -> Bool
 is-replace edit = case edit of
   Replace _ _ -> True
-  _ -> False
+  Insert _ _ -> False
+  Remove _ -> False
 
 is-remove: Edit -> Bool
 is-remove edit = case edit of
   Remove _ -> True
-  _ -> False
+  Insert _ _ -> False
+  Replace _ _ -> False
 
 texts-field: String -> Json -> Option (List String)
 texts-field name json = do
@@ -157,10 +159,10 @@ proof-verdict commit blocks = do
   dels <-? texts-field "dels" commit
   old-root <-? text-field "rootBeforeCommit" commit
   new-root <-? text-field "rootAfterCommit" commit
-  let index = \names -> traverse (\name -> (\key -> (key, cid)) <$> tree-key name) names
+  let index = \names -> traverse (\name -> (\key -> (key, cid)) <$> tree/key name) names
   old <-? index before
   new <-? index (append (filter (not-elem _ dels) before) adds)
-  edited <-? traverse tree-key (append adds dels)
+  edited <-? traverse tree/key (append adds dels)
   (root, children) <-? covering-proof new edited
   Some (root-text old == Some old-root && render-cid (block-cid root) == new-root &&
     sorted-cids (root : children) == blocks)
@@ -173,9 +175,9 @@ sparse-checks item = do
 proof-keys: test/Case
 proof-keys = test/Case "a covering proof needs valid keys" (\_ -> [
   assert "no keys" (is-none (covering-proof [] [])),
-  assert "1,024 bytes" (is-some (tree-key (string/concat "a.b.c/" (string/repeat 1018 "a")))),
-  assert "1,025 bytes" (is-none (tree-key (string/concat "a.b.c/" (string/repeat 1019 "a")))),
-  assert "no slash" (is-none (tree-key "missing-slash"))])
+  assert "1,024 bytes" (is-some (tree/key (string/concat "a.b.c/" (string/repeat 1018 "a")))),
+  assert "1,025 bytes" (is-none (tree/key (string/concat "a.b.c/" (string/repeat 1019 "a")))),
+  assert "no slash" (is-none (tree/key "missing-slash"))])
 
 by-path: Json -> Json -> Ordering
 by-path a b = compare-text (option/from "" (text-field "path" a)) (option/from "" (text-field "path" b))
@@ -195,8 +197,8 @@ bad-indexes = test/Case "a repository index needs paths and CIDs" (\_ -> [
   assert "path" (is-none (parse-path "bad")),
   assert "CID" (is-none (parse-cid "bad"))])
 
-tree-cases: [IO] List test/Case
-tree-cases = do
+cases: [IO] List test/Case
+cases = do
   trees <- suite "trees" (\json -> cases-for "tree" tree-checks <$> items json)
   history <- suite "history" (\json -> Some (cases-for "edit history" history-checks [json]))
   proofs <- suite "proofs" (\json -> cases-for "proof of sparse edits" sparse-checks <$> list-field "sparse" json)

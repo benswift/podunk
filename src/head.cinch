@@ -49,8 +49,10 @@ create-first did = do
   built <-? local-repo did rev []
   result <- create-head built.archive
   case result of
+    Saved _ -> Some ()
+    -- There is a head already.
+    Stale -> Some ()
     SaveFailed -> None
-    _ -> Some ()
 
 -- | An archive from before attestations is stored on its own.
 upgrade: Identity -> [IO] Option Unit
@@ -60,4 +62,5 @@ upgrade identity = do
   result <- replace-head stored stored None
   case result of
     Saved _ -> Some ()
-    _ -> None
+    Stale -> None
+    SaveFailed -> None

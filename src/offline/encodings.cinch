@@ -15,13 +15,13 @@ import effect/test/property (gen-int, gen-list, gen-u64, prop-check)
 import model
 import offline/inputs
 import raw-json (field, members, object, text-field)
-import restore
+import restore as restore
 import text/base32 as base32
 import text/hex as hex
 import text/scan (string-downcase-ascii, string-upcase-ascii)
 import tree hiding (entries)
 
-export encoding-cases
+export cases
 
 encoded: Json -> Option Bytes
 encoded json = encode <$> record-from-json json
@@ -139,7 +139,7 @@ passes: forall e a. String -> Result e a -> Check
 passes name result = assert name (is-ok result)
 
 empty-tree: Option Bytes
-empty-tree = (\(root, children) -> write-car root children) <$> tree-blocks []
+empty-tree = (\(root, children) -> write-car root children) <$> tree/blocks []
 
 corrupt-archives: test/Case
 corrupt-archives = test/Case "damaged archives" (\_ -> option/from [assert "empty tree" False] (do
@@ -164,7 +164,7 @@ corrupt-archives = test/Case "damaged archives" (\_ -> option/from [assert "empt
     assert "wide length" (is-none (read-car (build/concat [bytes-of (first + 128), bytes-of 0, tail]))),
     assert "header alone" (is-none (read-car header)),
     assert "repeated node keeps its root" (fst-cid doubled == root),
-    assert "repeated node is not a tree" (is-none (restore-tree root (snd-blocks doubled)))]))
+    assert "repeated node is not a tree" (is-none (restore/tree root (snd-blocks doubled)))]))
 
 fst-cid: (Cid, List Block) -> Cid
 fst-cid (cid, _) = cid
@@ -179,7 +179,7 @@ bytes-at bytes i = if i < bytes/len bytes then Some (bytes/get bytes i) else Non
 bytes-of: Nat -> Bytes
 bytes-of n = if n <= 255 then bytes/from-list (Cons n Nil) else bytes/new 1
 
-encoding-cases: [IO] List test/Case
-encoding-cases = do
+cases: [IO] List test/Case
+cases = do
   generated <- compared
   append generated [base64-spellings, invalid-links, malformed-cbor, integer-limits, round-trip, corrupt-archives]

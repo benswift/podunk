@@ -1,6 +1,5 @@
 -- What an OAuth client may do, as data. The permissions are those of
 -- https://atproto.com/specs/permission that concern records.
-import category/functor ((<$>))
 import category/traversable (traverse)
 import check
 import data/option as option

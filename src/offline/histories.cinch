@@ -13,11 +13,11 @@ import effect/test (Check, assert)
 import effect/test as test
 import model
 import offline/inputs
-import raw-json (field, items, parse, text, text-field)
+import raw-json (items, parse, text, text-field)
 import strings (split)
 import tree hiding (entries)
 
-export history-cases
+export cases
 
 type Index = List (TreeKey, Cid)
 
@@ -37,7 +37,7 @@ apply index json = do
     [action, path, n] -> do
       verb <-? text action
       name <-? text path
-      key <-? tree-key name
+      key <-? tree/key name
       let others = filter (\(other, _) -> render-tree-key other /= name) index
       if verb == "delete" then Some others else (\cid -> (key, cid) : others) <$> numbered n
     _ -> None
@@ -57,7 +57,7 @@ edit tree json = do
     [action, path, n] -> do
       verb <-? text action
       name <-? text path
-      key <-? tree-key name
+      key <-? tree/key name
       if verb == "delete" then remove key tree else do
         cid <-? numbered n
         insert key cid tree
@@ -81,7 +81,7 @@ follow (index, tree) commit = do
   next <-? apply-all index writes
   edited <-? edit-all tree writes
   recorded <-? text-field "root" commit
-  Some ((next, edited), (render-cid <$> tree-root next) == Some recorded && render-cid (block-cid (root edited)) == recorded)
+  Some ((next, edited), (render-cid <$> tree/root-cid next) == Some recorded && render-cid (block-cid (root edited)) == recorded)
 
 agrees: Version -> List Json -> Option Bool
 agrees version commits = case commits of
@@ -103,7 +103,7 @@ emptied json = do
   start <-? case before of
     [path, n] -> do
       name <-? text path
-      key <-? tree-key name
+      key <-? tree/key name
       cid <-? numbered n
       Some [(key, cid)]
     _ -> None
@@ -118,8 +118,8 @@ load-lines name = do
   whole <-? string/from-bytes raw
   traverse (\line -> parse (string/to-bytes line)) (filter (_ /= "") (map pack (split '\n' whole)))
 
-history-cases: [IO] List test/Case
-history-cases = do
+cases: [IO] List test/Case
+cases = do
   histories <- load-lines "vendor/diamondback/sequences.jsonl"
   single <- load "vendor/diamondback/emptied.json"
   concat [

@@ -14,9 +14,8 @@ trusted-host request =
   let
     authority = req-host request
     host = string-downcase-ascii (maybe authority fst (cut ":" authority))
-  in if elem host ["127.0.0.1", "localhost"] then True else case local-handle of
-    Some name -> host == string-downcase-ascii (render-handle name)
-    None -> False
+  in elem host ["127.0.0.1", "localhost"] ||
+    maybe False (\name -> host == string-downcase-ascii (render-handle name)) local-handle
 
 -- | Browsers always send Origin on a WebSocket upgrade. Relays do not.
 browser-request: WireRequest -> Bool

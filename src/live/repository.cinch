@@ -36,7 +36,7 @@ import text/json as json
 import text/scan (string-contains, string-ends-with, string-starts-with)
 import text/strconv (parse-int)
 
-export repository-cases, subscriptions
+export cases, subscriptions
 
 describe: String
 describe = "/xrpc/com.atproto.server.describeServer"
@@ -636,8 +636,8 @@ subscriptions server init = with-folder (\root -> do
   phase account "first"
   phase account "resume")
 
-repository-cases: [IO] List test/Case
-repository-cases = do
+cases: [IO] List test/Case
+cases = do
   a <- scenario "a server without an account" unconfigured
   b <- scenario "the same CIDs as the official PDS" compared
   c <- scenario "serving signed repositories" snapshots
