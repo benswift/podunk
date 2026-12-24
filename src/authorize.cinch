@@ -157,7 +157,7 @@ approve: Context -> String -> [IO] Result Failure WireResponse
 approve context uri = do
   item <-? spend context uri
   code <- random/hex 32
-  _ <-? store context codes code item
+  _ <-? store context codes code (Approved { request = item })
   Ok (redirect-back item (string/concat "?code=" code))
 
 redirect-back: Pending -> String -> WireResponse

@@ -8,7 +8,7 @@ import text/json/types (FromJSON, ToJSON)
 import tickets
 
 export Context (..), Failure (..), Role (..)
-export Pending (..), Grant (..), requests, approvals, codes, accesses, refreshes
+export Pending (..), Approved (..), Grant (..), requests, approvals, codes, accesses, refreshes
 export ticket-failure, store, find-issued
 
 -- | What every OAuth endpoint needs to know.
@@ -37,6 +37,9 @@ data Pending deriving (ToJSON, FromJSON) = {
   issuer: String, client: Client, scope: Permissions,
   key: Thumbprint, pkce: String, redirect: String, state: String }
 
+-- | A request that the account holder allowed.
+data Approved deriving (ToJSON, FromJSON) = { request: Pending }
+
 -- | What an access token and its refresh token share. `ref` is the hash of
 -- the access token, so no two grants are equal.
 data Grant deriving (ToJSON, FromJSON) = {
@@ -51,8 +54,8 @@ requests = Table { prefix = "par:", lifetime = 90 }
 approvals: Table String
 approvals = Table { prefix = "consent:", lifetime = 60 }
 
-codes: Table Pending
-codes = Table { prefix = "code:", lifetime = 60 }
+codes: Table Approved
+codes = Table { prefix = "code-v2:", lifetime = 60 }
 
 -- | Grants by the hash of their access token.
 accesses: Table Grant

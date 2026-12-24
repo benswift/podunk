@@ -149,7 +149,7 @@ check-login owner name body = do
   user <-? result/from-option BadLogin (text-field "identifier" input)
   let known = maybe False (names-account owner (Some name)) (parse-identifier user)
   password <-? result/from-option BadLogin (text-field "password" input)
-  matched <-? result/from-option SessionUnavailable (matches-secret "app-password" password)
+  matched <-? result/from-option SessionUnavailable (matches-secret AppPassword password)
   expect (matched && known) WrongCredentials
 
 -- | Carry out an action. The result is the JSON to answer with, if any.

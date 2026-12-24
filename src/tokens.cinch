@@ -47,7 +47,8 @@ exchange context key form = do
 exchange-code: Context -> Thumbprint -> Client -> url/Values -> [IO] Result Failure WireResponse
 exchange-code context key client form = do
   code <-? result/from-option InvalidGrant (param form "code")
-  item <-? find-issued context (.issuer) InvalidGrant codes code
+  approved <-? find-issued context (.request.issuer) InvalidGrant codes code
+  let item = approved.request
   let bound = item.client == client && item.key == key && param form "redirect_uri" == Some item.redirect
   _ <-? expect (bound && verifier-ok item form) InvalidGrant
   _ <-? map-err (ticket-failure InvalidGrant) (consume codes code context.now)
