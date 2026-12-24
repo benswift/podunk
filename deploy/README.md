@@ -138,7 +138,8 @@ must remain under operator control.
 
 The client ID and callback paths on that HTTPS host are
 `/oauth-client-metadata.json` and `/callback`. Use a public web client
-with DPoP, code and refresh grants, and the scope
-`atproto repo:app.bsky.feed.post?action=create` to allow new posts.
+with DPoP, code and refresh grants. The scope
+`atproto repo:app.bsky.feed.post?action=create` allows new posts. The
+client's metadata must declare each scope that it asks for.
 Use a local backend for OAuth requests. Browser consent is the only
 interactive step. Public OAuth hosting remains unsupported.

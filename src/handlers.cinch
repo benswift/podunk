@@ -195,21 +195,21 @@ authority server account request =
   in case (presented, account.transport) of
     (DPoP _, Hybrid) -> Err (problem 401 "InvalidToken" "Loopback OAuth only")
     (DPoP _, Plain) -> do
-      collection <-? granted-collection server.origin account.identity.did request
-      Ok (CreateIn collection)
+      permissions <-? granted server.origin account.identity.did request
+      Ok (Granted permissions)
     _ -> do
       operator <- is-operator presented
       _ <-? if operator then Ok () else live-session request "Expected access token"
       Ok FullAccess
 
 outside-grant: HttpWireResponse
-outside-grant = problem 403 "insufficient_scope" "Only post creation is allowed"
+outside-grant = problem 403 "insufficient_scope" "The granted permissions do not cover this"
 
 upload-response: Authority -> HttpWireRequest -> [IO] Answer
 upload-response allowed request = do
   _ <-? case allowed of
     FullAccess -> Ok ()
-    CreateIn _ -> Err outside-grant
+    Granted _ -> Err outside-grant
   mime <-? option-to-result (invalid "Expected media type") (req-header request "Content-Type")
   blob <-? map-err upload-problem (upload mime (req-body request))
   Ok (reply 200 (object [("blob", to-json (blob-value blob))]))

@@ -1,7 +1,6 @@
 -- OAuth for atproto clients (https://atproto.com/specs/oauth): metadata,
 -- routing and the response to each kind of failure.
 import authorize
-import clients
 import clock
 import config (local-handle)
 import data/json
@@ -15,12 +14,13 @@ import grants
 import json (object, strings)
 import possession
 import reply
+import scopes (Permissions)
 import syntax
 import text/http
 import text/url (UrlValues)
 import tokens
 
-export Endpoint (..), oauth-request, granted-collection
+export Endpoint (..), oauth-request, granted
 
 data Endpoint
   | ServerMetadata
@@ -47,7 +47,7 @@ handle-endpoint context endpoint request = case (req-method request, endpoint) o
   ("GET", ResourceMetadata) -> Ok (private-reply 200 (resource-metadata context.origin))
   ("GET", Authorize) -> show context request
   ("GET", Profile) -> do
-    _ <-? granted-scope context request
+    _ <-? granted-permissions context request
     name <-? option-to-result Unavailable local-handle
     Ok (private-reply 200 (object [("did", JStr (render-did context.owner)), ("handle", JStr (render-handle name))]))
   ("POST", Authorize) -> do
@@ -71,16 +71,14 @@ signed-form context request = do
   key <-? bound-key context AuthorizationServer request None
   Ok (key, form)
 
--- | The collection that a request's access token may create records in.
-granted-collection: String -> Did -> HttpWireRequest -> [IO] Result HttpWireResponse Nsid
-granted-collection origin owner request = do
+-- | What a request's access token allows.
+granted: String -> Did -> HttpWireRequest -> [IO] Result HttpWireResponse Permissions
+granted origin owner request = do
   now <-? option-to-result unavailable now-seconds
   let context = Context { origin, owner, now }
-  granted <- (do
-    scope <-? granted-scope context request
-    option-to-result InsufficientScope (scope-collection scope))
-  case granted of
-    Ok collection -> Ok collection
+  found <- granted-permissions context request
+  case found of
+    Ok permissions -> Ok permissions
     Err failure -> Err (failure-response context failure)
 
 unavailable: HttpWireResponse
@@ -117,7 +115,7 @@ server-metadata origin = object [
   ("code_challenge_methods_supported", strings ["S256"]),
   ("grant_types_supported", strings ["authorization_code", "refresh_token"]),
   ("response_types_supported", strings ["code"]),
-  ("scopes_supported", strings (permissions CreatePosts))]
+  ("scopes_supported", strings ["atproto", "repo:*"])]
 
 resource-metadata: String -> Json
 resource-metadata origin = object [("resource", JStr origin), ("authorization_servers", strings [origin])]

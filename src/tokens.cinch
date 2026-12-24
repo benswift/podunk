@@ -17,15 +17,16 @@ import jwt (url-hash)
 import possession
 import relation/eq
 import reply
+import scopes
 import syntax
 import text/http
 import text/url (UrlValues)
 import tickets
 
-export exchange, revoke, granted-scope
+export exchange, revoke, granted-permissions
 
 -- | Issue a token pair that only the holder of a key can use.
-mint: Context -> Client -> Scope -> Thumbprint -> [IO] Result Failure HttpWireResponse
+mint: Context -> Client -> Permissions -> Thumbprint -> [IO] Result Failure HttpWireResponse
 mint context client scope key = do
   access <- random-hex 32
   refresh <- random-hex 32
@@ -37,7 +38,7 @@ mint context client scope key = do
     ("access_token", JStr access),
     ("refresh_token", JStr refresh),
     ("sub", JStr (render-did context.owner)),
-    ("scope", JStr (render-scope scope)),
+    ("scope", JStr (render-permissions scope)),
     ("expires_in", JNum (nat-to-int accesses.lifetime))]))
 
 exchange: Context -> Thumbprint -> UrlValues -> [IO] Result Failure HttpWireResponse
@@ -95,10 +96,10 @@ revoke-grant context key client table name grant =
     then map-err (const Unavailable) (consume-pair table name grant context.now)
     else Ok ()
 
--- | The scope of the access token that a request presents, with proof that
+-- | The permissions of the access token that a request presents, with proof that
 -- the sender holds its key.
-granted-scope: Context -> HttpWireRequest -> [IO] Result Failure Scope
-granted-scope context request = do
+granted-permissions: Context -> HttpWireRequest -> [IO] Result Failure Permissions
+granted-permissions context request = do
   token <-? case credential request of
     DPoP token | is-unreserved 64 64 token -> Ok token
     _ -> Err InvalidToken

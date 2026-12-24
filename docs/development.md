@@ -345,9 +345,10 @@ the issuer stable across restarts.
 The default public client ID `http://localhost` accepts a callback on
 IPv4 loopback with an explicit port and root path. Its `atproto` scope
 allows getSession. A second, operator-pinned HTTPS client can also ask
-for `atproto repo:app.bsky.feed.post?action=create`. A DPoP proof with
-that scope permits createRecord for posts. Replacement, deletion, batch
-writes and blob uploads still require a separate session.
+for [record permissions](https://atproto.com/specs/permission), such as
+`atproto repo:app.bsky.feed.post?action=create`. Its metadata must declare
+each scope that it asks for. putRecord needs both `create` and `update`.
+Blob uploads still require a separate session.
 
 ### Browser consent
 

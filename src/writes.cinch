@@ -23,6 +23,8 @@ import model
 import relation/eq
 import repository (VerifiedRepo, Draft, draft-changes, draft-records)
 import repository as repo
+import scopes (Permissions, Action, allows, allows-some)
+import scopes as scopes
 import storage
 import syntax
 
@@ -31,8 +33,8 @@ export Authority (..), may-call, write-records
 -- | What a caller may do.
 data Authority
   | FullAccess
-  -- | Create records in one collection, with the Lexicon checks left on.
-  | CreateIn Nsid
+  -- | What an OAuth client was granted, with the Lexicon checks left on.
+  | Granted Permissions
 
 max-request-bytes: Nat
 max-request-bytes = 1000000
@@ -42,14 +44,25 @@ max-request-bytes = 1000000
 may-call: Authority -> Procedure -> Bool
 may-call authority procedure = case (authority, procedure) of
   (FullAccess, _) -> True
-  (CreateIn _, CreateRecord) -> True
-  _ -> False
+  (Granted permissions, _) -> allows-some permissions (case procedure of
+    CreateRecord -> [scopes/Create]
+    -- Whether this creates or replaces depends on the repository.
+    PutRecord -> [scopes/Create, scopes/Update]
+    DeleteRecord -> [scopes/Delete]
+    ApplyWrites -> [scopes/Create, scopes/Update, scopes/Delete])
+
+needs: Write -> List Action
+needs write = case write of
+  Create _ _ -> [scopes/Create]
+  Update _ _ -> [scopes/Update]
+  Put _ _ -> [scopes/Create, scopes/Update]
+  Delete _ -> [scopes/Delete]
 
 permits: Authority -> Request -> Bool
-permits authority request = case (authority, request.changes) of
-  (FullAccess, _) -> True
-  (CreateIn collection, One (Create path _) _) -> path.collection == collection && request.validation /= Skip
-  _ -> False
+permits authority request = case authority of
+  FullAccess -> True
+  Granted permissions -> request.validation /= Skip &&
+    all (\write -> allows permissions (needs write) (write-path write).collection) (writes request.changes)
 
 -- | Whether the repository is still as the client expects.
 unchanged: Request -> VerifiedRepo -> Bool

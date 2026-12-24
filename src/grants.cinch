@@ -6,6 +6,7 @@ import data/string
 import dpop (Thumbprint)
 import function/combinators (const)
 import relation/eq
+import scopes (Permissions)
 import syntax
 import text/json/types (ToJSON, FromJSON)
 import tickets
@@ -37,13 +38,13 @@ data Failure
 
 -- | An authorisation request, from push to code exchange.
 data Pending deriving (ToJSON, FromJSON) = {
-  issuer: String, client: Client, scope: Scope,
+  issuer: String, client: Client, scope: Permissions,
   key: Thumbprint, pkce: String, redirect: String, state: String }
 
 -- | What an access token and its refresh token share. `ref` is the hash of
 -- the access token, so no two grants are equal.
 data Grant deriving (ToJSON, FromJSON) = {
-  ref: String, client: Client, scope: Scope,
+  ref: String, client: Client, scope: Permissions,
   issuer: String, key: Thumbprint, sub: Did }
 
 -- | Pushed requests, by request URI.

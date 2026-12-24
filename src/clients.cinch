@@ -12,13 +12,13 @@ import loopback (loopback-get, parse-port)
 import model (record-from-json)
 import relation/eq
 import reply (is-json)
+import scopes
 import strings (cut, strip-prefix)
 import syntax
 import text/http
 import text/json/types (ToJSON, FromJSON, string-value)
 
 export Client, parse-client, render-client
-export Scope (..), parse-scope, render-scope, permissions, scope-collection
 export is-accepted
 
 -- | A client identifier, which is never empty.
@@ -38,41 +38,11 @@ instance ToJSON_Client: ToJSON Client
 instance FromJSON_Client: FromJSON Client
   parse-json value = from-text "client" parse-client value
 
--- | The OAuth scopes this server can grant.
-data Scope
-  | Identity
-  -- | This has every permission that the server knows.
-  | CreatePosts
-  deriving (Eq)
-
-permissions: Scope -> List String
-permissions scope = case scope of
-  Identity -> ["atproto"]
-  CreatePosts -> ["atproto", "repo:app.bsky.feed.post?action=create"]
-
-render-scope: Scope -> String
-render-scope scope = string-join (permissions scope) " "
-
-parse-scope: String -> Option Scope
-parse-scope text = find (\scope -> render-scope scope == text) [Identity, CreatePosts]
-
-instance ToJSON_Scope: ToJSON Scope
-  to-json scope = string-value (render-scope scope)
-
-instance FromJSON_Scope: FromJSON Scope
-  parse-json value = from-text "scope" parse-scope value
-
--- | The collection a scope may create records in.
-scope-collection: Scope -> Option Nsid
-scope-collection scope = case scope of
-  Identity -> None
-  CreatePosts -> parse-nsid "app.bsky.feed.post"
-
 -- | Whether a client may use this callback and scope. The development
 -- client can only read the account's identity.
-is-accepted: Client -> String -> Scope -> [IO] Bool
+is-accepted: Client -> String -> Permissions -> [IO] Bool
 is-accepted (Client client) callback scope =
-  if client == "http://localhost" then scope == Identity && is-loopback callback
+  if client == "http://localhost" then identity-only scope && is-loopback callback
   else is-registered client callback scope
 
 -- | The callback of a native client, `http://127.0.0.1:PORT/`.
@@ -89,7 +59,7 @@ max-metadata-bytes = 16384
 -- | Whether the one configured HTTPS client matches the request. The proxy
 -- pins the HTTPS authority. No client-controlled address, header or path is
 -- forwarded to it.
-is-registered: String -> String -> Scope -> [IO] Bool
+is-registered: String -> String -> Permissions -> [IO] Bool
 is-registered client callback scope = is-some (do
   host <-? setting "oauth.host"
   _ <-? parse-handle host
@@ -107,7 +77,7 @@ is-registered client callback scope = is-some (do
   _ <-? record-from-json json
   ensure (metadata-ok json client callback scope))
 
-metadata-ok: Json -> String -> String -> Scope -> Bool
+metadata-ok: Json -> String -> String -> Permissions -> Bool
 metadata-ok json client callback scope =
   let
     has = \name expected -> text-field name json == Some expected
@@ -116,8 +86,8 @@ metadata-ok json client callback scope =
       values <-? texts listed
       ensure (elem expected values))
   in has "client_id" client && has "application_type" "web" && has "token_endpoint_auth_method" "none" &&
-    -- A client registered for posts may ask for identity alone.
-    (has "scope" (render-scope CreatePosts) || has "scope" (render-scope scope)) &&
+    -- A client may ask for less than it declares.
+    maybe False (\declared -> within declared scope) (text-field "scope" json) &&
     (case field "dpop_bound_access_tokens" json of
       Some (JBool bound) -> bound
       _ -> False) &&

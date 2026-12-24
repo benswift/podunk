@@ -46,7 +46,8 @@
 - [x] 7. Exercise a loopback public client with PAR, operator approval, PKCE, DPoP getSession and rotating refresh tokens.
 - [x] 7. Revoke OAuth token pairs atomically and verify sign-out with the official OAuthServerAgent.
 - [x] 7. Verify browser consent, pinned HTTPS client metadata and post creation with a scoped DPoP credential.
-- [ ] 7. Support additional repository permissions and client discovery beyond one pinned upstream.
+- [x] 7. Grant any mix of record permissions, checked for each write.
+- [ ] 7. Support blob permissions, permission sets and client discovery beyond one pinned upstream.
 - [x] 7. Activate and deactivate accounts, revoke sessions and replay status changes across restarts.
 - [ ] 7. Exercise local account, session, OAuth and write workflows against both servers.
 - [x] 8. Resolve a matching local did:web and handle and verify the repository with the resulting key.

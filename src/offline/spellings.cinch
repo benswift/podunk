@@ -12,6 +12,7 @@ import language
 import offline/inputs
 import path
 import relation/eq
+import scopes
 import syntax
 
 export reader, spelling-cases
@@ -74,14 +75,83 @@ boundary size valid = [
   judge "path" (string-concat (authority size) ".x/self") valid,
   judge "aturi" (string-concat-all ["at://abc.test/", authority size, ".x/self"]) valid]
 
+-- | A scope and its one canonical spelling.
+respelt: String -> String -> Check
+respelt text canonical = holds text ((\found -> render-permissions found == string-concat "atproto " canonical) <$> parse-permissions (string-concat "atproto " text))
+
+refused: String -> Check
+refused text = assert (string-concat "refused: " text) (is-none (parse-permissions text))
+
+-- | What a grant allows for posts and for likes.
+grants: String -> List Action -> Bool -> Bool -> Check
+grants text actions posts likes = holds (string-concat text " grants") (do
+  found <-? parse-permissions (string-concat "atproto " text)
+  post <-? parse-nsid "app.bsky.feed.post"
+  like <-? parse-nsid "app.bsky.feed.like"
+  Some (allows found actions post == posts && allows found actions like == likes
+    && allows-some found actions == (posts || likes)))
+
+permission-cases: List TestCase
+permission-cases = [
+  TestCase "record permissions" (\_ -> [
+    respelt "repo:app.bsky.feed.post" "repo:app.bsky.feed.post",
+    respelt "repo:app.bsky.feed.post?action=create&action=update&action=delete" "repo:app.bsky.feed.post",
+    respelt "repo:app.bsky.feed.post?action=delete&action=create" "repo:app.bsky.feed.post?action=create&action=delete",
+    respelt "repo?collection=app.bsky.feed.post&collection=app.bsky.feed.like&action=create"
+      "repo?collection=app.bsky.feed.like&collection=app.bsky.feed.post&action=create",
+    respelt "repo?collection=app.bsky.feed.post" "repo:app.bsky.feed.post",
+    respelt "repo:*?action=delete" "repo:*?action=delete"]),
+  -- From the reference's repo-permission.test.ts.
+  TestCase "reference scope spellings" (\_ -> map (\(text, canonical) -> respelt text canonical) [
+    ("repo:com.example.foo", "repo:com.example.foo"),
+    ("repo:com.example.foo?action=create", "repo:com.example.foo?action=create"),
+    ("repo:com.example.foo?action=create&action=update", "repo:com.example.foo?action=create&action=update"),
+    ("repo:*?action=create&action=update&action=delete", "repo:*"),
+    ("repo:com.example.foo?action=create&action=update&action=delete", "repo:com.example.foo"),
+    ("repo:*?action=create", "repo:*?action=create"),
+    ("repo:*?action=update", "repo:*?action=update"),
+    ("repo?collection=*&action=update", "repo:*?action=update"),
+    ("repo?collection=*&collection=com.example.foo&action=update", "repo:*?action=update"),
+    ("repo?collection=*", "repo:*"),
+    ("repo?collection=*&action=create&action=update&action=delete", "repo:*"),
+    ("repo?collection=*&collection=com.example.foo", "repo:*"),
+    ("repo?action=create&collection=com.example.foo", "repo:com.example.foo?action=create"),
+    ("repo?collection=com.example.foo&action=create&action=update&action=delete", "repo:com.example.foo"),
+    ("repo?action=create&collection=com.example.foo&collection=com.example.bar",
+      "repo?collection=com.example.bar&collection=com.example.foo&action=create")]),
+  TestCase "reference scope refusals" (\_ -> map (\text -> refused (string-concat "atproto " text)) [
+    "repo:foo bar", "repo:.foo", "repo:bar.", "invalid", "scope", "repo:*?action=*", "repo:invalid",
+    "repo:com.example.foo?action=invalid", "repo?collection=invalid&action=invalid"]),
+  TestCase "scopes that are refused" (\_ -> map refused [
+    "", "repo:*", "atproto ", " atproto", "atproto  repo:*", "atproto repo", "atproto repo:", "atproto repo:post",
+    "atproto repo:app.bsky.feed.*", "atproto repo?collection=*&collection=bad", "atproto repo:*?action=read", "atproto repo:*?action=", "atproto repo:*?other=1",
+    "atproto repo:*?action", "atproto repo:app.bsky.feed.post?collection=app.bsky.feed.like", "atproto repos:*",
+    "atproto transition:generic", "atproto rpc:*?aud=*", string-concat "atproto" (string-repeat 32 " repo:*")]),
+  TestCase "what a grant allows" (\_ -> [
+    grants "repo:app.bsky.feed.post?action=create" [Create] True False,
+    grants "repo:app.bsky.feed.post?action=create" [Create, Update] False False,
+    grants "repo:app.bsky.feed.post?action=create repo:app.bsky.feed.post?action=update" [Create, Update] True False,
+    grants "repo:app.bsky.feed.post?action=create repo:app.bsky.feed.like?action=update" [Create, Update] False False,
+    grants "repo:*?action=create repo:app.bsky.feed.like?action=update" [Create, Update] False True,
+    grants "repo:*" [Create, Update, Delete] True True,
+    grants "atproto" [Create] False False]),
+  TestCase "a client gets no more than it declares" (\_ ->
+    let asks = \text declared -> maybe False (within declared) (parse-permissions text)
+    in [
+      assert "the same" (asks "atproto repo:*" "atproto repo:*"),
+      assert "less" (asks "atproto" "atproto repo:*"),
+      assert "beside an unknown scope" (asks "atproto repo:*" "atproto transition:generic repo:*"),
+      assert "more" (not (asks "atproto repo:*" "atproto repo:app.bsky.feed.post")),
+      assert "nothing declared" (not (asks "atproto" ""))])]
+
 spelling-cases: [IO] List TestCase
 spelling-cases = do
   generated <- compared
-  append-list generated [
+  concat [permission-cases, generated, [
     TestCase "an NSID authority has at most 253 characters" (\_ -> append-list (boundary 253 True) (boundary 254 False)),
     TestCase "the last day of 9999" (\_ -> [
       judge "datetime" "9999-12-31T23:59:59Z" True,
       judge "datetime" "9999-02-29T00:00:00Z" False]),
     TestCase "empty text is never valid" (\_ ->
       map (\kind -> judge kind "" False) ["recordkey", "tid", "handle", "did", "atidentifier", "nsid", "path", "aturi"]),
-    TestCase "an unknown format has no reader" (\_ -> [assert "reader" (is-none (reader "unknown"))])]
+    TestCase "an unknown format has no reader" (\_ -> [assert "reader" (is-none (reader "unknown"))])]]

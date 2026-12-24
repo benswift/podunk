@@ -291,7 +291,7 @@ SQLITE_INCLUDE and SQLITE_ARCHIVE for a local unpacked development package.
 
 - `nub` in `data/list` removes repeats of the first element only, so
   `nub ["a","b","b"]` has three elements ([issue 3](https://github.com/benswift/podunk/issues/3)).
-  `distinct` in src/listing.cinch sorts the input, then keeps the first of
+  `distinct` in src/strings.cinch sorts the input, then keeps the first of
   each group of equal strings.
 - `data/map` is an unbalanced tree, so sorted keys turn it into a list.
   `data/hash-map` balances on the digest. src/blockset.cinch uses it to find

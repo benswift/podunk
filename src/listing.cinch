@@ -13,6 +13,7 @@ import path
 import numbers
 import repository (VerifiedRepo, Record)
 import repository as repo
+import strings (distinct)
 import syntax
 import text/show (nat-to-string)
 
@@ -31,9 +32,6 @@ parse-limit most text = do
 
 with-cursor: Option String -> List (String, Json) -> Json
 with-cursor cursor members = object (append-list members (maybe [] (\key -> [("cursor", JStr key)]) cursor))
-
-distinct: List String -> List String
-distinct names = filter-map head (group-by (==) (sort names))
 
 -- | Whether a name comes after the cursor, if there is one.
 after: Order -> Option String -> String -> Bool

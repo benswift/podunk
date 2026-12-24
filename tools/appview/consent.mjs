@@ -357,6 +357,57 @@ async function workflow() {
   )
 }
 
+// A grant for two collections, with different actions in each.
+async function widerGrant() {
+  const wider =
+    'atproto repo:app.bsky.graph.follow repo:app.bsky.feed.post?action=delete'
+  const grant = await request({ scope: wider })
+  const allowed = await form(
+    approve,
+    { ...grant.data, approval: grant.approval, decision: 'allow' },
+    { Origin: origin },
+  )
+  assert.equal(allowed.status, 303)
+  const pair = await signed('/oauth/token', {
+    client_id,
+    redirect_uri,
+    code: new URL(allowed.headers.get('Location')).searchParams.get('code'),
+    code_verifier: verifier,
+    grant_type: 'authorization_code',
+  })
+  const { access_token, scope: granted } = await pair.json()
+  assert.equal(granted, wider)
+  const write = async (method, data, expected) => {
+    const res = await signed(
+      '/xrpc/com.atproto.repo.' + method,
+      { repo: did, ...data },
+      access_token,
+    )
+    assert.equal(res.status, expected, method + ' ' + (await res.text()))
+  }
+  const follow = 'app.bsky.graph.follow'
+  const post = 'app.bsky.feed.post'
+  const rkey = '3jzfcijpj2z2b'
+  const createdAt = new Date().toISOString()
+  const record = { $type: follow, subject: did, createdAt }
+  await write('createRecord', { collection: follow, rkey, record }, 200)
+  await write('putRecord', { collection: follow, rkey, record }, 200)
+  const text = { $type: post, text: 'No', createdAt }
+  await write('createRecord', { collection: post, record: text }, 403)
+  await write('putRecord', { collection: post, rkey, record: text }, 403)
+  // The post from the first grant.
+  await write('deleteRecord', { collection: post, rkey: '3jzfcijpj2z2a' }, 200)
+  const step = (kind, collection, value) => ({
+    $type: 'com.atproto.repo.applyWrites#' + kind,
+    collection,
+    rkey,
+    value,
+  })
+  const mixed = [step('update', follow, record), step('create', post, text)]
+  await write('applyWrites', { writes: mixed }, 403)
+  await write('applyWrites', { writes: [step('delete', follow)] }, 200)
+}
+
 async function checkRemote() {
   const key = join(dir, 'client.key')
   const cert = join(dir, 'client.crt')
@@ -464,6 +515,13 @@ async function checkRemote() {
     payload = metadata
     await bad({ scope: 'atproto repo:*' })
     await workflow()
+    payload = {
+      ...metadata,
+      scope:
+        'atproto transition:generic repo:app.bsky.graph.follow repo:app.bsky.feed.post?action=delete',
+    }
+    await bad({})
+    await widerGrant()
   } finally {
     client.close()
     child.kill()

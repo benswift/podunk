@@ -10,7 +10,7 @@ import text/base64 (base64-encode, base64-url-encode)
 import text/base64/encoding (base64-decode-bytes, base64-standard-encoding, base64-raw-standard-encoding, base64-raw-url-encoding)
 import text/scan (string-contains, string-take-while)
 
-export cut, split, strip-prefix
+export cut, split, strip-prefix, distinct
 export encode-base64, decode-base64, encode-base64url, decode-base64url
 
 -- | Split at the first separator. Unlike `string-split-on`, this keeps
@@ -64,3 +64,7 @@ decode-base64url text = do
   bytes <-? result-to-option (base64-decode-bytes base64-raw-url-encoding (string-to-bytes text))
   _ <-? ensure (encode-base64url bytes == text)
   Some bytes
+
+-- | Each string once, in sorted order.
+distinct: List String -> List String
+distinct names = filter-map head (group-by (==) (sort names))

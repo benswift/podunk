@@ -16,6 +16,7 @@ import grants
 import json (object)
 import relation/eq
 import reply
+import scopes
 import strings (strip-prefix)
 import syntax
 import text/html (html-escape)
@@ -41,7 +42,7 @@ parse-pushed context key form = do
   _ <-? ensure (param form "response_type" == Some "code" && param form "code_challenge_method" == Some "S256")
   client <-? client-param form
   scope-text <-? param form "scope"
-  scope <-? parse-scope scope-text
+  scope <-? parse-permissions scope-text
   redirect <-? param form "redirect_uri"
   pkce <-? param form "code_challenge"
   state <-? param form "state"
@@ -73,12 +74,7 @@ summary: Pending -> HttpWireResponse
 summary item = private-reply 200 (object [
   ("client_id", JStr (render-client item.client)),
   ("redirect_uri", JStr item.redirect),
-  ("scope", JStr (render-scope item.scope))])
-
-scope-label: Scope -> String
-scope-label scope = case scope of
-  Identity -> "Read account identity"
-  CreatePosts -> "Read account identity and create posts"
+  ("scope", JStr (render-permissions item.scope))])
 
 -- | A paragraph of text. The text is escaped here.
 paragraph: String -> String
@@ -98,7 +94,7 @@ consent-page context uri item =
       paragraph (string-concat "Account: " (render-did context.owner)),
       paragraph (string-concat "Client: " client),
       paragraph (string-concat "Callback: " item.redirect),
-      paragraph (scope-label item.scope),
+      paragraph (describe item.scope),
       "<form method=post action=/oauth/authorize>",
       hidden "request_uri" uri,
       hidden "client_id" client,
@@ -144,8 +140,8 @@ decide context request form = do
     (True, Prepare) -> do
       code <- random-hex 16
       _ <-? store context approvals code uri
-      Ok (private-reply 200 (object [("approval", JStr code), ("scope", JStr (render-scope item.scope))]))
-    (True, Unstated) | item.scope == Identity -> approve context uri
+      Ok (private-reply 200 (object [("approval", JStr code), ("scope", JStr (render-permissions item.scope))]))
+    (True, Unstated) | identity-only item.scope -> approve context uri
     (False, Allow) -> do
       code <-? option-to-result NotApproved (param form "approval")
       approved <-? map-err (ticket-failure NotApproved) (consume approvals code context.now)

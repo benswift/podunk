@@ -1,0 +1,166 @@
+-- What an OAuth client may do, as data. The permissions are those of
+-- https://atproto.com/specs/permission that concern records.
+import category/functor ((<$>))
+import category/traversable
+import check
+import data/list
+import data/option
+import data/string
+import json (from-text)
+import relation/eq
+import strings (cut, distinct, split)
+import syntax
+import text/json/types (ToJSON, FromJSON, string-value)
+
+export Action (..), Permissions, parse-permissions, render-permissions, identity-only
+export allows, allows-some, within, describe
+
+data Action
+  | Create
+  | Update
+  | Delete
+  deriving (Eq)
+
+data Collections
+  | Any
+  | Listed (List Nsid)
+  deriving (Eq)
+
+data Scope
+  -- | Read the account's identity. Every grant has this.
+  | Atproto
+  | Repo Collections (List Action)
+  deriving (Eq)
+
+-- | Scopes that a client asked for, or that the operator granted. Only
+-- `parse-permissions` makes them.
+data Permissions
+  | Permissions (List Scope)
+  deriving (Eq)
+
+every-action: List Action
+every-action = [Create, Update, Delete]
+
+action-name: Action -> String
+action-name action = case action of
+  Create -> "create"
+  Update -> "update"
+  Delete -> "delete"
+
+-- | The most scopes in one request.
+max-scopes: Nat
+max-scopes = 32
+
+-- | Every scope must be known, and `atproto` must be one of them.
+parse-permissions: String -> Option Permissions
+parse-permissions text = do
+  let words = map pack (split ' ' text)
+  _ <-? ensure (list-length words <= max-scopes)
+  scopes <-? traverse parse-scope words
+  _ <-? ensure (elem Atproto scopes)
+  Some (Permissions scopes)
+
+-- | `repo:COLLECTION?action=create` or `repo?collection=..&action=..`. A
+-- collection can be `*`. Without an action the scope has all three.
+parse-scope: String -> Option Scope
+parse-scope text = if text == "atproto" then Some Atproto else do
+  let (head, query) = from-option (text, "") (cut "?" text)
+  pairs <-? if query == "" then Some [] else traverse (\word -> cut "=" (pack word)) (split '&' query)
+  _ <-? ensure (all (\(name, _) -> name == "collection" || name == "action") pairs)
+  let named = values "collection" pairs
+  collections <-? case (cut ":" head, named) of
+    (Some ("repo", name), []) -> parse-collections [name]
+    (None, _ : _) | head == "repo" -> parse-collections named
+    _ -> None
+  actions <-? traverse parse-action (values "action" pairs)
+  -- Keep one order, so that equal scopes have one spelling.
+  Some (Repo collections (if is-empty actions then every-action else filter (\action -> elem action actions) every-action))
+
+values: String -> List (String, String) -> List String
+values name pairs = filter-map (\(key, value) -> if key == name then Some value else None) pairs
+
+parse-collections: List String -> Option Collections
+parse-collections names = do
+  listed <-? traverse parse-nsid (filter (_ /= "*") (distinct names))
+  Some (if elem "*" names then Any else Listed listed)
+
+parse-action: String -> Option Action
+parse-action text = find (\action -> action-name action == text) every-action
+
+render-permissions: Permissions -> String
+render-permissions (Permissions scopes) = string-join (map render-scope scopes) " "
+
+render-scope: Scope -> String
+render-scope scope = case scope of
+  Atproto -> "atproto"
+  Repo collections actions ->
+    let
+      chosen = if actions == every-action then [] else map (\action -> string-concat "action=" (action-name action)) actions
+      (head, named) = case collections of
+        Any -> ("repo:*", [])
+        Listed [one] -> (string-concat "repo:" (render-nsid one), [])
+        Listed several -> ("repo", map (\one -> string-concat "collection=" (render-nsid one)) several)
+      query = append-list named chosen
+    in if is-empty query then head else string-concat-all [head, "?", string-join query "&"]
+
+instance ToJSON_Permissions: ToJSON Permissions
+  to-json permissions = string-value (render-permissions permissions)
+
+instance FromJSON_Permissions: FromJSON Permissions
+  parse-json value = from-text "scope" parse-permissions value
+
+-- | Whether these permissions are nothing but the account's identity.
+identity-only: Permissions -> Bool
+identity-only (Permissions scopes) = all (_ == Atproto) scopes
+
+covers: Collections -> Nsid -> Bool
+covers collections wanted = case collections of
+  Any -> True
+  Listed names -> elem wanted names
+
+-- | Whether a record in a collection can have all of these actions.
+allows: Permissions -> List Action -> Nsid -> Bool
+allows (Permissions scopes) actions collection = all (\action -> any (\scope -> case scope of
+  Atproto -> False
+  Repo collections granted -> covers collections collection && elem action granted) scopes) actions
+
+-- | Whether some collection can have all of these actions, before it is
+-- known which one a request names.
+allows-some: Permissions -> List Action -> Bool
+allows-some (Permissions scopes) actions =
+  let named = concat-map (\scope -> case scope of
+        Repo (Listed names) _ -> names
+        _ -> []) scopes
+  in any (allows (Permissions scopes) actions) named || allows-everywhere (Permissions scopes) actions
+
+allows-everywhere: Permissions -> List Action -> Bool
+allows-everywhere (Permissions scopes) actions = all (\action -> any (\scope -> case scope of
+  Repo Any granted -> elem action granted
+  _ -> False) scopes) actions
+
+-- | Whether a client declared each scope that it asks for. A client may
+-- declare scopes that this server does not know.
+within: String -> Permissions -> Bool
+within declared (Permissions scopes) =
+  let known = filter-map (\word -> parse-scope (pack word)) (split ' ' declared)
+  in all (\scope -> elem scope known) scopes
+
+-- | One line for the consent page.
+describe: Permissions -> String
+describe (Permissions scopes) = string-join ("Read account identity" : filter-map describe-scope scopes) " and "
+
+describe-scope: Scope -> Option String
+describe-scope scope = case scope of
+  Atproto -> None
+  Repo collections actions -> Some (string-concat-all [
+    string-join (map action-name actions) ", ", " ", case collections of
+      Any -> "records of every kind"
+      Listed names -> string-join (map describe-collection names) ", "])
+
+describe-collection: Nsid -> String
+describe-collection collection = case render-nsid collection of
+  "app.bsky.feed.post" -> "posts"
+  "app.bsky.feed.like" -> "likes"
+  "app.bsky.graph.follow" -> "follows"
+  "app.bsky.actor.profile" -> "your profile"
+  name -> string-concat name " records"
