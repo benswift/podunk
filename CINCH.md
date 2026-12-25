@@ -191,6 +191,20 @@ To avoid the crash, put `#[inline(never)]` on the function that returns the enum
 The type checker cannot find the bug. Run `mise run test:integration` after
 changing a function that returns an enum.
 
+## Operands that can throw
+
+The seed runs an operand that uses `Throw` before the operands to its left. In
+this example `say 1` never runs, because `fail` throws first.
+
+```cinch
+sum: [IO, Throw String] Nat
+sum = say 1 + fail
+```
+
+The same happens to function arguments and tuples. Operands that only use `IO`
+run from left to right. Bind each effect with `<-` when another part of the
+expression can throw. The server, the bot, `plc` and `pq` don't use `Throw`.
+
 ## ELF text relocations on Linux x86_64
 
 The four executables set DT_TEXTREL. This small program reproduces it
