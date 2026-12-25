@@ -5,7 +5,7 @@ import buffer (split-bytes)
 import category/traversable (traverse)
 import data/bytes as bytes
 import data/bytes/build as build
-import data/list (concat, find-map)
+import data/list (find-map)
 import data/string as string
 import effect/clock (monotonic-ns)
 import effect/net (Socket)

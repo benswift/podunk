@@ -1,7 +1,6 @@
 -- Checking a commit as a relay does, by undoing its changes on the blocks
 -- that came with it.
 import blockset
-import check
 import content
 import data/option as option
 import diff

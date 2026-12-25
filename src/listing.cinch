@@ -7,7 +7,6 @@ import identifiers
 import model (to-json)
 import numbers
 import raw-json (array, object, strings)
-import repo-path
 import repository (Record, VerifiedRepo)
 import repository as repository
 import strings (distinct)

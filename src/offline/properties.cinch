@@ -137,7 +137,7 @@ edit-both (index, (tree, done)) (n, wanted) = do
   key <-? tree/key (string/concat "a.b.c/" (nat-to-string n))
   path <-? repo-path "a.b.c" (nat-to-string n)
   let others = filter (\(other, _) -> render-tree-key other /= render-tree-key key) index
-  let before = (\(_, cid) -> cid) <$> find (\(other, _) -> render-tree-key other == render-tree-key key) index
+  let before = snd <$> find (\(other, _) -> render-tree-key other == render-tree-key key) index
   let after = (\size -> identify DagCbor (bytes/new size)) <$> wanted
   case (before, after) of
     (None, None) -> Some (index, (tree, done))

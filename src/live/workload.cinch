@@ -119,8 +119,8 @@ measure env count size = with-folder (\root -> do
   rows <- with-database account (\db -> sql db "SELECT count(*) FROM history_v1")
   expect "three events for the import and one for each write" (rows == "9")
   final <- file-size database
-  read <- median (map (\(taken, _) -> taken) pairs)
-  write <- median (map (\(_, taken) -> taken) pairs)
+  read <- median (map fst pairs)
+  write <- median (map snd pairs)
   Timing { read, write, peak, car = imported, growth = saturating-sub final initial })
 
 -- | Print one line of JSON for each repository size.

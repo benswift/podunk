@@ -1,8 +1,7 @@
 -- The server's command line and its listening socket.
 import address
 import catalog
-import check
-import config (Settings, read-file, settings)
+import config (read-file, settings)
 import content
 import crypto/tls as tls
 import data/path as path
@@ -19,7 +18,6 @@ import identifiers
 import identity
 import lexicon (parse-catalog)
 import migration
-import origin
 import queries (public-document)
 import raw-json (parse)
 import recovery

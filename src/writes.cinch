@@ -17,7 +17,6 @@ import identifiers
 import identity
 import lexicon (Catalog)
 import listing (commit-json)
-import model
 import raw-json (array, object, parse)
 import repository (Draft, VerifiedRepo, draft-changes, draft-records)
 import repository as repository

@@ -3,8 +3,7 @@ import data/result as result
 import data/string as string
 import raw-json (object)
 import text/http (
-  WireRequest, WireResponse, req-header, req-header-values, req-headers, req-query-param,
-  resp-with-header
+  WireRequest, WireResponse, req-header, req-header-values, req-query-param, resp-with-header
 )
 import text/http as http
 import text/json as json

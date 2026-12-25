@@ -1,6 +1,5 @@
 -- Reading a complete record tree back out of an archive's blocks.
 import blockset
-import check
 import content
 import tree
 

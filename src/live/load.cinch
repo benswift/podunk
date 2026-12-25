@@ -1,6 +1,5 @@
 -- Slow, silent and foreign clients, and a large repository.
 import algebra/semigroup ((<>))
-import data/bytes as bytes
 import data/string as string
 import effect/clock (monotonic-ns)
 import effect/test as test
@@ -15,7 +14,6 @@ import live/subscribers as subscribers
 import live/web
 import live/workload
 import numbers
-import text/strconv (parse-uint)
 
 export cases
 

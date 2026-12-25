@@ -13,7 +13,6 @@ import effect/http/server as server
 import effect/net as net
 import effect/throw (Throw)
 import live/harness
-import live/web
 import raw-json (field, object, parse)
 import stream (http-limits)
 import text/http (WireRequest, WireResponse, req-body, req-header, req-method, req-request-uri)

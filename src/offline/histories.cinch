@@ -81,7 +81,7 @@ follow (index, tree) commit = do
   next <-? apply-all index writes
   edited <-? edit-all tree writes
   recorded <-? text-field "root" commit
-  Some ((next, edited), (render-cid <$> tree/root-cid next) == Some recorded && render-cid (block-cid (root edited)) == recorded)
+  Some ((next, edited), (render-cid <$> root-cid next) == Some recorded && render-cid (block-cid (root edited)) == recorded)
 
 agrees: Version -> List Json -> Option Bool
 agrees version commits = case commits of

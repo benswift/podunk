@@ -1,7 +1,6 @@
 -- DPoP proofs signed by jose, and ML-DSA signatures made by OpenSSL.
 import attestation
 import buffer
-import check
 import config (read-file)
 import data/bytes as bytes
 import data/nat as nat

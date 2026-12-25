@@ -11,7 +11,6 @@ import live/harness
 import live/local
 import live/sockets
 import live/web
-import numbers
 import raw-json (object, strings)
 import text/json as json
 import text/scan (string-starts-with)

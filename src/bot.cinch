@@ -6,7 +6,7 @@ import algebra/semigroup ((<>))
 import check
 import config (read-file, settings)
 import console
-import data/list (concat)
+import data/option as option
 import data/path as path
 import data/result as result
 import data/string as string
@@ -249,13 +249,8 @@ run args = case args of
 
 main: [IO] Int
 main = do
-  outcomes <- run (option-args process/args)
+  outcomes <- run (option/from [] (to-option process/args))
   report 0 outcomes
-
-option-args: Result process/Error (List String) -> List String
-option-args found = case found of
-  Ok args -> args
-  Err _ -> []
 
 -- | Print every failure. The exit status is 2 for bad arguments and 1 for
 -- anything else.

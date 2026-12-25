@@ -19,7 +19,7 @@ import strings (cut)
 
 export TreeKey, key, record-key, render-tree-key
 export Tree, Lookup (..), plant, open-tree, root, nodes, entries, lookup-key, insert, remove, prove
-export root-cid, blocks, covering-proof
+export blocks
 
 -- | A key in the grammar shared by the official MST fixtures. It is looser
 -- than a repository path.
@@ -396,7 +396,7 @@ open-tree cid blocks = do
   height <-? height-of blocks max-height cid
   top <-? load-node blocks height cid
   let tree = trim height top
-  _ <-? ensure (block-cid (root tree) == cid && rising (map (\(name, _) -> name) (listed top)))
+  _ <-? ensure (block-cid (root tree) == cid && rising (map fst (listed top)))
   Some tree
 
 -- | The height of a node: that of its first key, or one above its child.
@@ -451,20 +451,8 @@ expand-key previous shared suffix = do
   end <-? string/from-bytes suffix
   key (string/concat start end)
 
--- Trees that are built for one question.
-
 -- | The root block and every other node of the tree over an index.
 blocks: List (TreeKey, Cid) -> Option (Block, List Block)
 blocks index = do
   tree <-? plant index
   Some (root tree, drop 1 (nodes tree))
-
-root-cid: List (TreeKey, Cid) -> Option Cid
-root-cid index = (\tree -> block-cid (root tree)) <$> plant index
-
--- | Only the nodes needed to prove the given keys.
-covering-proof: List (TreeKey, Cid) -> List TreeKey -> Option (Block, List Block)
-covering-proof index keys = do
-  tree <-? plant index
-  found <-? prove keys tree
-  Some (root tree, drop 1 found)

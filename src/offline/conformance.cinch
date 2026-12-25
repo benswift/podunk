@@ -4,7 +4,7 @@ import category/functor ((<$>))
 import cbor (decode, encode)
 import config (read-file)
 import content
-import data/list (concat)
+import data/list (concat, nub)
 import data/option as option
 import data/path as path
 import data/result as result
@@ -305,15 +305,11 @@ table heading rows =
     (map (\(label, cases) -> row label cases) rows)
 
 area: String -> String
-area name = maybe name (\(first, _) -> first) (cut "/" name)
-
--- `nub` in the pinned library keeps some repeats.
-add-new: List String -> String -> List String
-add-new seen name = if elem name seen then seen else name : seen
+area name = maybe name fst (cut "/" name)
 
 area-rows: List File -> List (String, List Case)
 area-rows files =
-  let names = reverse (foldl add-new [] (map (\(name, _) -> area name) files))
+  let names = nub (map (\(name, _) -> area name) files)
   in append
     (map (\part -> (part, all-cases (filter (\(name, _) -> area name == part) files))) names)
     [("Total", all-cases files)]
@@ -428,7 +424,7 @@ no-report name = do
 report: String -> List File -> List String -> [IO] Int
 report revision files nsids = do
   let discrepancies = append (long-authorities files nsids) [tree-discrepancy]
-  let failures = map (\(_, at) -> at) (positions ["FAIL", "ERROR"] files)
+  let failures = map snd (positions ["FAIL", "ERROR"] files)
   let known = filter (elem _ failures) known-discrepancies
   let unexpected = append (filter (not-elem _ known-discrepancies) failures) (filter (not-elem _ failures) known-discrepancies)
   text <- save "CONFORMANCE.md" (markdown revision files discrepancies)

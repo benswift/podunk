@@ -3,6 +3,7 @@
 -- a program that runs unattended needs a limit from outside.
 import address
 import algebra/semigroup ((<>))
+import category/functor ((<$>))
 import check
 import crypto/tls as tls
 import crypto/x509 (cert-pool-append-pem, cert-pool-new)
@@ -53,7 +54,7 @@ send: Client -> Address -> (method: String) -> (path: String) -> List (String, S
 send client address method path headers content = do
   -- GitHub rejects a request that doesn't name its client.
   let named = ("User-Agent", "cinch-http") : headers
-  let body = maybe None (\json -> Some (string/to-bytes (json/print json))) content
+  let body = (\json -> string/to-bytes (json/print json)) <$> content
   response <-? http/send-url (options client address) method (base-url address <> path) named body
   Ok (Answer { status = http/status response, body = http/body response })
 

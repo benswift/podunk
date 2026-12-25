@@ -1,4 +1,5 @@
 -- Reading test inputs, and comparing what the tests get from them.
+import category/functor ((<$>))
 import category/traversable (traverse)
 import config (read-file)
 import content
@@ -14,7 +15,7 @@ import tree
 
 export load, suite, cases-for, broken, holds
 export list-field, bytes-field, bool-field, entries, tree-entries, repo-entries
-export compare-text, canonical, same-json, sorted-cids
+export compare-text, canonical, same-json, sorted-cids, root-cid
 
 -- | A JSON file, read from the repository root.
 load: String -> [IO] Option Json
@@ -108,3 +109,7 @@ same-json a b = json/print (canonical a) == json/print (canonical b)
 
 sorted-cids: List Block -> List String
 sorted-cids blocks = sort (map (\block -> render-cid (block-cid block)) blocks)
+
+-- | The root of a new tree over an index.
+root-cid: List (TreeKey, Cid) -> Option Cid
+root-cid index = (\tree -> block-cid (root tree)) <$> plant index

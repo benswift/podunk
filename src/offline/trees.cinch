@@ -3,7 +3,6 @@
 import car
 import category/functor ((<$>))
 import category/traversable (traverse)
-import check
 import content
 import data/list (concat)
 import data/option as option
@@ -21,7 +20,7 @@ import tree hiding (entries)
 export cases, proof-verdict
 
 root-text: List (TreeKey, Cid) -> Option String
-root-text index = render-cid <$> tree/root-cid index
+root-text index = render-cid <$> root-cid index
 
 index-text: List (TreeKey, Cid) -> List (String, String)
 index-text index = map (\(key, cid) -> (render-tree-key key, render-cid cid)) index
@@ -166,6 +165,13 @@ proof-verdict commit blocks = do
   (root, children) <-? covering-proof new edited
   Some (root-text old == Some old-root && render-cid (block-cid root) == new-root &&
     sorted-cids (root : children) == blocks)
+
+-- | The root and the other nodes that prove whether an index has these keys.
+covering-proof: List (TreeKey, Cid) -> List TreeKey -> Option (Block, List Block)
+covering-proof index keys = do
+  tree <-? plant index
+  found <-? prove keys tree
+  Some (root tree, drop 1 found)
 
 sparse-checks: Json -> Option (List Check)
 sparse-checks item = do

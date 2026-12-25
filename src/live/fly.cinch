@@ -2,7 +2,6 @@
 -- `podman exec` for `fly ssh console` and an anonymous volume for Fly's.
 import algebra/semigroup ((<>))
 import data/bytes as bytes
-import data/list (concat)
 import data/string as string
 import effect/http as http
 import effect/net (Socket)

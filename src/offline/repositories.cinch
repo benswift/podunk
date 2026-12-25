@@ -6,7 +6,6 @@ import car
 import category/functor ((<$>))
 import category/traversable (traverse)
 import cbor (decode, encode)
-import check
 import content
 import data/bytes as bytes
 import data/bytes/build as build
@@ -101,12 +100,12 @@ import-case other example = do
   owner <- attempt "wrong owner" False wrong-owner example.archive
   key <- attempt "wrong key" False wrong-key example.archive
   let parts = drop 1 (option/from [] (sections example.archive 0 []))
-  let blocks = maybe [] (\(_, listed) -> listed) (read-car example.archive)
+  let blocks = maybe [] snd (read-car example.archive)
   let cids = record-cids accepted.found
   let (records, nodes) = partition (\(_, block) -> elem (block-cid block) cids) (zip parts blocks)
   let foreign-block = take 1 (drop 1 (option/from [] (sections other.archive 0 [])))
-  repeated <- extended "repeated record" True example (map (\(part, _) -> part) records)
-  structure <- extended "repeated commit or node" False example (map (\(part, _) -> part) nodes)
+  repeated <- extended "repeated record" True example (map fst records)
+  structure <- extended "repeated commit or node" False example (map fst nodes)
   unrelated <- extended "unrelated block" False example foreign-block
   test/Case (string/concat-all ["signed repository, ", example.algorithm, ", ", nat-to-string (length-nat cids), " records"]) (\_ -> concat [
     map expected (concat [[accepted, owner, key], repeated, structure, unrelated]),
