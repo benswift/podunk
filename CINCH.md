@@ -251,6 +251,13 @@ tools/build-native.sh therefore builds a copy of the source in which `data %1`
 is `data`, and `mise run check` checks the types as they are written. Once the
 seed is fixed, `mise run probes` fails and the copy can go.
 
+Build at the default optimisation level. With `--opt-level 1` or higher, the
+seed can free a value twice. If a function calls only the precompiled library,
+the seed tells LLVM that it has no side effects, and LLVM then merges two calls
+that should each return a value of their own. A program that looks up two
+characters in the `alphabet` of src/base58.cinch gets a wrong answer this way.
+`CINCH_BASE_ARTIFACT=0` avoids it at any level.
+
 With `CINCH_RC_DEBUG=1` in its environment, a program ends with status 71 when
 it uses freed memory. The live tests set this for every program they start.
 
