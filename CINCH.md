@@ -251,7 +251,11 @@ seed can free a value twice. If a function calls only the precompiled library,
 the seed tells LLVM that it has no side effects, and LLVM then merges two calls
 that should each return a value of their own. A program that looks up two
 characters in the `alphabet` of src/base58.cinch gets a wrong answer this way.
-`CINCH_BASE_ARTIFACT=0` avoids it at any level.
+`CINCH_BASE_ARTIFACT=0` avoids it at any level. With that setting,
+`--opt-level 3` and `--no-specialise-arguments`, a write to a small account
+takes 2.8 ms instead of 4.1 to 4.7, and the server builds in 122 seconds instead
+of 71. Without the last flag, the seed can also read a closure with the wrong
+layout. Try these settings again once the pin has fixes for both bugs.
 
 With `CINCH_RC_DEBUG=1` in its environment, a program overwrites the memory that
 it frees, and keeps it. A later use of that memory ends the program with status
