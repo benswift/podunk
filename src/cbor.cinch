@@ -47,14 +47,14 @@ write-head head = case head of
   Simple n -> shortest 224 n
 
 -- | A major type, already shifted into the top three bits, and its argument
--- in the shortest form.
-shortest: InRange 0 224 Nat -> Nat -> Bytes
+-- in the shortest form. The two make one big-endian number.
+shortest: Nat -> Nat -> Bytes
 shortest major n = case n of
-  _ | n < 24 -> bytes/from-list [major + nat/rem n 24]
-  _ | n < 256 -> build/concat [bytes/from-list [major + 24], big-endian 1 n]
-  _ | n < 65536 -> build/concat [bytes/from-list [major + 25], big-endian 2 n]
-  _ | n < 4294967296 -> build/concat [bytes/from-list [major + 26], big-endian 4 n]
-  _ -> build/concat [bytes/from-list [major + 27], big-endian 8 n]
+  _ | n < 24 -> big-endian 1 (major + n)
+  _ | n < 256 -> big-endian 2 ((major + 24) * 256 + n)
+  _ | n < 65536 -> big-endian 3 ((major + 25) * 65536 + n)
+  _ | n < 4294967296 -> big-endian 5 ((major + 26) * 4294967296 + n)
+  _ -> big-endian 9 ((major + 27) * 18446744073709551616 + n)
 
 -- | The head at a position and the position after it.
 read-head: Bytes -> Nat -> Option (Head, Nat)
@@ -95,8 +95,8 @@ wide input pos width = do
 link-prefix: Bytes
 link-prefix = bytes/from-list [88, 37, 0]
 
-text: String -> Bytes
-text value = build/concat [write-head (TextString (string/byte-length value)), string/to-bytes value]
+text: String -> List Bytes
+text value = [write-head (TextString (string/byte-length value)), string/to-bytes value]
 
 integer: I64 -> Head
 integer n = if 0 <= n then Unsigned (nat/from-i64 n) else Negative (nat/from-int (-1 - int/from-i64 n))
@@ -110,19 +110,23 @@ compare-keys (a, _) (b, _) =
   in if m < n || (m == n && a < b) then LT else if a == b then EQ else GT
 
 encode: Value -> Bytes
-encode value = case value of
-  Null -> write-head (Simple 22)
-  Boolean flag -> write-head (Simple (if flag then 21 else 20))
-  Integer n -> write-head (integer n)
+encode value = build/concat (pieces value)
+
+-- | The parts of a value's encoding, in order.
+pieces: Value -> List Bytes
+pieces value = case value of
+  Null -> [write-head (Simple 22)]
+  Boolean flag -> [write-head (Simple (if flag then 21 else 20))]
+  Integer n -> [write-head (integer n)]
   Text body -> text body
-  Binary bytes -> build/concat [write-head (ByteString (bytes/len bytes)), bytes]
-  Link cid -> build/concat [write-head (Tag 42), link-prefix, cid-bytes cid]
-  Items items -> build/concat (write-head (ArrayOf (length-nat items)) : map encode items)
+  Binary bytes -> [write-head (ByteString (bytes/len bytes)), bytes]
+  Link cid -> [write-head (Tag 42), link-prefix, cid-bytes cid]
+  Items items -> write-head (ArrayOf (length-nat items)) : concat-map pieces items
   Fields members ->
     -- Encode before sorting. The checker cannot see that sorted members are
     -- still part of `value`.
-    let encoded = sort-by compare-keys (map (\(key, item) -> (key, encode item)) members)
-    in build/concat (write-head (MapOf (length-nat members)) : concat-map (\(key, item) -> [text key, item]) encoded)
+    let encoded = sort-by compare-keys (map (\(key, item) -> (key, pieces item)) members)
+    in write-head (MapOf (length-nat members)) : concat-map (\(key, item) -> append (text key) item) encoded
 
 -- | Decode one canonical top-level map and nothing after it.
 decode: Bytes -> Option Value
