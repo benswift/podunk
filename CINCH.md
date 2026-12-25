@@ -79,10 +79,12 @@ These points add to the guide or say how podunk applies it.
   and compare it.
 - In a `do` block an `else` in the same column as its `if` starts a new
   statement. Indent it further.
-- A `let` in a `do` block takes no type annotation and must be pure. Bind the
-  result of an effectful block with `name <- (do …)`.
-- `_` as a placeholder works in an operator section such as `(x : _)`. In a
-  tuple it gives "typed holes are not supported in the bootstrap slice".
+- A `let` in a `do` block must be pure. Bind the result of an effectful block
+  with `name <- (do …)`. A type goes on a line of its own in the `let`, as
+  `n: Int` above `n = 0`.
+- `_` as a placeholder works in an operator section such as `(x : _)` and in a
+  call such as `(add _ 1)`. In a tuple it gives "typed holes are not supported
+  in the bootstrap slice".
 - `<-?` binds a name, or a pattern that always matches. A pattern that can fail,
   such as `Some a <-? …`, gives "non-exhaustive patterns".
 - `x : xs` infers the element type before it checks a refinement, and rejects a
@@ -220,9 +222,10 @@ Save it as `.work/textrel.cinch`. Run
 `readelf -d .work/textrel`. The program exits successfully and readelf reports
 PIE and TEXTREL. seed/src/codegen.rs documents absolute addresses in ELF apply
 stubs for indirect tail calls. Its shared-library path disables this
-optimisation. Linking with `-no-pie` avoids the relocations and gives the
-executable a fixed address. See
-[issue 4](https://github.com/benswift/podunk/issues/4).
+optimisation. The self-hosted compiler builds this program without the
+relocations. A program that calls `list/nub` still gets them, from the compiled
+library. Linking with `-no-pie` avoids them and gives the executable a fixed
+address. See [issue 4](https://github.com/benswift/podunk/issues/4).
 
 ## Building
 
@@ -258,8 +261,10 @@ that should each return a value of their own. A program that looks up two
 characters in the `alphabet` of src/base58.cinch gets a wrong answer this way.
 `CINCH_BASE_ARTIFACT=0` avoids it at any level.
 
-With `CINCH_RC_DEBUG=1` in its environment, a program ends with status 71 when
-it uses freed memory. The live tests set this for every program they start.
+With `CINCH_RC_DEBUG=1` in its environment, a program overwrites the memory that
+it frees, and keeps it. A later use of that memory ends the program with status
+71 or a crash, or gives a wrong result. The live tests set this for every
+program they start, except when they measure memory.
 
 Setup builds the seed in release mode, because a debug seed is several times
 slower. These are times in seconds on the development host with a warm base
@@ -354,9 +359,9 @@ unpacked development package.
 - `text/json` cannot run at compile time. The evaluator stops at
   `bytesLoadU128`, so a `meta rule` cannot check the bundled Lexicons with
   src/lexicon.cinch. The server parses them at startup instead.
-- Strings count bytes. Lexicon `maxGraphemes` needs Unicode grapheme boundaries,
-  which native/graphemes.c takes from ICU. The results depend on the installed
-  ICU version.
+- `string/length` counts Unicode scalars, and `string/byte-length` bytes.
+  Lexicon `maxGraphemes` needs grapheme boundaries, which native/graphemes.c
+  takes from ICU. The results depend on the installed ICU version.
 
 ### Cryptography
 

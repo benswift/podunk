@@ -7,8 +7,11 @@ Upstream recommends its self-hosted compiler and keeps the seed as the first ste
 in building that compiler. The self-hosted compiler can't build podunk yet. At
 970e0380, checking the server with it stops for these reasons:
 
-- `deriving (Eq)`, `ToJSON` and `FromJSON` fail with E-META-UNHANDLED-DERIVE. The
-  seed loads the library's derivers by itself.
+- `deriving` fails with E-META-UNHANDLED-DERIVE unless the program imports the
+  library's deriver, such as `meta/derive/eq`, and has its source in the file.
+  The seed loads the derivers by itself. With the deriver, `Eq` works, but
+  `ToJSON` and `FromJSON` stop in `text/json/types` with "unknown type" for
+  `NonEmpty`.
 - Its base package leaves out 65 of the library modules that the server needs,
   such as `text/http`, `crypto/tls` and `effect/http/server`. The program and the
   source of those modules have to go into one file.
