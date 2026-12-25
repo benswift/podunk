@@ -223,9 +223,9 @@ Save it as `.work/textrel.cinch`. Run
 PIE and TEXTREL. seed/src/codegen.rs documents absolute addresses in ELF apply
 stubs for indirect tail calls. Its shared-library path disables this
 optimisation. The self-hosted compiler builds this program without the
-relocations. A program that calls `list/nub` still gets them, from the compiled
-library. Linking with `-no-pie` avoids them and gives the executable a fixed
-address. See [issue 4](https://github.com/benswift/podunk/issues/4).
+relocations. Programs that use more of the library can still get them, from its
+compiled code. Linking with `-no-pie` avoids them and gives the executable a
+fixed address. See [issue 4](https://github.com/benswift/podunk/issues/4).
 
 ## Building
 
@@ -245,14 +245,6 @@ which the precompiled object doesn't export. Clang then reports
 import can bring this on or make it go away. With `CINCH_BASE_ARTIFACT=0` the
 seed compiles the library into the program, which takes as long.
 tools/build-native.sh does that for the live tests.
-
-In a function that holds a linear value, the seed can free another value that is
-still in use. The program then crashes or gives a wrong result. The seed lists
-each function's linear variables by number, and later passes renumber the
-variables without updating the list. probes/linear.cinch is an example.
-tools/build-native.sh therefore builds a copy of the source in which `data %1`
-is `data`, and `mise run check` checks the types as they are written. Once the
-seed is fixed, `mise run probes` fails and the copy can go.
 
 Build at the default optimisation level. With `--opt-level 1` or higher, the
 seed can free a value twice. If a function calls only the precompiled library,
@@ -332,11 +324,6 @@ unpacked development package.
 
 ### Data
 
-- `nub` in `data/list` removes repeats of the first element only, so
-  `nub ["a","b","b"]` has three elements
-  ([issue 3](https://github.com/benswift/podunk/issues/3)). `distinct` in
-  src/strings.cinch sorts the input, then keeps the first of each group of equal
-  strings.
 - `data/map` is an unbalanced tree, so sorted keys turn it into a list.
   `data/hash-map` balances on the digest. src/blockset.cinch uses it to find
   blocks by CID.

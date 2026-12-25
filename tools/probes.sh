@@ -30,12 +30,6 @@ clang -Wall -Wextra -Werror -I"$headers" probes/storage.c native/storage.c \
 )
 cinch build probes/websocket.cinch -o .work/ws-probe
 .work/ws-probe
-# The seed frees a value too early here. See "Building" in CINCH.md.
-cinch build probes/linear.cinch -o .work/linear
-if .work/linear; then
-    echo "The seed handles linear types now, so tools/build-native.sh can keep them" >&2
-    exit 1
-fi
 cinch build probes/workers.cinch -o .work/workers
 cinch build probes/stall.cinch -o .work/stall
 .work/stall
