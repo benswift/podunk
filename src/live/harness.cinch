@@ -25,8 +25,8 @@ import text/scan (string-ends-with, string-split-on, string-strip)
 export Launch (..), Running (..)
 export scenario, expect, need, each, gather, times
 export status-of, output-of, run, ends-with, status-with
-export with-folder, with-server, with-running, with-child, read-line, read-lines, read-rest,
-  absolute, server-path
+export with-folder, with-server, with-running, with-child, without-checks
+export read-line, read-lines, read-rest, absolute, server-path
 export load-bytes, load-text, store, absent, without-last, with-first-changed, with-last-changed
 
 -- | A program, its arguments, its folder and changes to its environment.
@@ -159,6 +159,11 @@ beside launch action = do
     Err _ -> None
   ignore (child-close child)
   (outcome, crash)
+
+-- | Settings for a server that is being measured. The checks that `beside` turns
+-- on keep freed memory, and a deployed server runs without them.
+without-checks: List (String, String)
+without-checks = [("CINCH_RC_DEBUG", "0")]
 
 -- | Whether an exit status is a runtime trap or a signal. Podunk's own statuses
 -- are small, and 137 and 143 are the signals that the tests send.

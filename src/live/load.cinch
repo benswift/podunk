@@ -163,7 +163,7 @@ silent-tls = with-account (\account -> do
 
 many-records: [IO, Throw String] Unit
 many-records = do
-  timing <- measure 4000 100
+  timing <- measure [] 4000 100
   -- A quadratic verifier needs over 20 seconds for this repository.
   expect "reads take less than 2.5 seconds" (timing.read < 2500000)
   expect "writes take less than 5 seconds" (timing.write < 5000000)

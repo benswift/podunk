@@ -92,10 +92,10 @@ bind-nat found = do
   word <-? found
   checked-u64-to-nat word
 
--- | Import records of one size, then time five writes and reads. The first
--- of each is a warm-up.
-measure: Nat -> Nat -> [IO, Throw String] Timing
-measure count size = with-folder (\root -> do
+-- | Import records of one size, then time five writes and reads by a server with
+-- these settings. The first of each is a warm-up.
+measure: List (String, String) -> (count: Nat) -> (size: Nat) -> [IO, Throw String] Timing
+measure env count size = with-folder (\root -> do
   let account = root <> "/account"
   let car = root <> "/initial.car"
   new-account account
@@ -109,7 +109,7 @@ measure count size = with-folder (\root -> do
   let database = account <> "/repo.sqlite"
   initial <- file-size database
   imported <- file-size car
-  launch <- launch-local account ["local", test-did]
+  let launch = Launch { program, args = ["local", test-did], folder = Some account, env }
   timed <- with-running launch (\running -> do
     all <- samples running.address token count size [0, 1, 2, 3, 4, 5]
     if imported > 4100000 then overflow running.address token else ()
@@ -128,7 +128,7 @@ print-measurements: List (Nat, Nat) -> [IO, Throw String] Unit
 print-measurements sizes = case sizes of
   [] -> ()
   (count, size) : rest -> do
-    timing <- measure count size
+    timing <- measure without-checks count size
     let figure name value = (name, JNum (to-int value))
     ioWrite (string/to-bytes (json/print (object [
       figure "records" count, figure "text_bytes" size, figure "source_car_bytes" timing.car,
