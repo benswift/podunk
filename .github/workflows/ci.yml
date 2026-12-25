@@ -122,5 +122,7 @@ jobs:
         with:
           name: package
           path: .work/podunk-*.tar.gz
+          # The action skips folders like .work without this.
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 90
