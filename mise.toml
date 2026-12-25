@@ -23,7 +23,7 @@ sources = ["src/*.cinch", "src/offline/*.cinch", "native/*.c", "tools/build-nati
 outputs = [".work/offline"]
 
 [tasks.check]
-run = ["cinch check src/server.cinch", "cinch check src/plc.cinch", "cinch check src/bot.cinch", "cinch check src/offline.cinch", "cinch check src/live.cinch"]
+run = 'printf "%s\n" server plc bot offline live | xargs -P 5 -I% cinch check src/%.cinch'
 
 [tasks.test]
 depends = ["offline-build"]
