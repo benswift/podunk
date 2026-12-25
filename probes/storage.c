@@ -1,6 +1,7 @@
 #include <assert.h>
 #include <stdint.h>
 #include <string.h>
+#include <unistd.h>
 
 int64_t pds_create(uintptr_t, int64_t, int64_t);
 int64_t pds_replace(uintptr_t, int64_t, uintptr_t, int64_t, uintptr_t, int64_t);
@@ -64,5 +65,9 @@ int main(void) {
     assert(pds_ticket(2, key, 32, next, 3, 105, 120) == 0);
     assert(pds_active(1) == 1);
     assert(pds_ticket(0, key, 32, (uintptr_t)buf, 3, 106, 0) == 0);
+    // Without its file, the store fails and doesn't start again from nothing.
+    assert(unlink("repo.sqlite") == 0);
+    assert(pds_read(0, 0) == -1 && pds_active(0) == -1);
+    assert(access("repo.sqlite", F_OK) != 0);
     return 0;
 }
