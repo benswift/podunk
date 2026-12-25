@@ -35,10 +35,8 @@ against it once a day. When that fails, moving the pin comes before other work.
 ## Format the source
 
 Run `cinch fmt src probes` with the self-hosted compiler. The seed has no
-formatter. Download a [nightly](https://github.com/iand675/cinch/releases) from
-after 24 December 2026. If there is none, run `tooling/bootstrap.sh build
---stage 1 --no-pgo` in .work/cinch, which takes more than ten minutes and writes
-build/bootstrap/stage1/cinch. `cinch lint` gives useful hints and many false
+formatter. Download a [nightly](https://github.com/iand675/cinch/releases) of
+24 December 2026 or later. `cinch lint` gives useful hints and many false
 ones. It reads each `&&` and `||` as an `if`, and most of the imports that it
 calls unused are in use.
 
