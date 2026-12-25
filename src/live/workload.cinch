@@ -14,12 +14,13 @@ import live/harness
 import live/local
 import live/web
 import numbers
+import offline/inputs (gather)
 import raw-json (object, text-field)
 import text/json as json
 import text/scan (string-split-on, string-starts-with, string-strip)
 
 export Timing (..), measure, print-measurements
-export filled, micros, median
+export micros, median
 
 -- | Median times in microseconds, sizes in bytes and memory in KiB.
 data Timing = { read: Nat, write: Nat, peak: Nat, car: Nat, growth: Nat }
@@ -33,19 +34,15 @@ file-size name = do
 micros: U64 -> U64 -> [Throw String] Nat
 micros start end = need "a duration" (checked-u64-to-nat (div-u64 (wrapping-sub-u64 end start) 1000))
 
--- | Text of a chosen length.
-filled: Nat -> String -> String
-filled size letter = string/concat-all (map (\_ -> letter) (iterate size (_ + 1) 0))
-
 -- | Replace the first record and read it back.
 sample: String -> String -> Nat -> Nat -> Nat -> [IO, Throw String] (Nat, Nat)
 sample address token count size index = do
-  let record = object [("$type", JStr "app.example.record"), ("index", JNum (to-int (index + count))), ("text", JStr (filled size "y"))]
+  let record = object [("$type", JStr "app.example.record"), ("index", JNum (to-int (index + count))), ("text", JStr (string/repeat size "y"))]
   let body = object (concat [target "0", [("record", record)]])
   start <- monotonic-ns
   receipt <- post address "putRecord" token body 200
   written <- monotonic-ns
-  found <- query address "repo.getRecord" [("repo", test-did), ("collection", "app.example.record"), ("rkey", "0")] 200
+  found <- query address "repo.getRecord" (record-at test-did "0") 200
   end <- monotonic-ns
   value <- at ["value"] found
   same "the record" value record
@@ -54,31 +51,25 @@ sample address token count size index = do
   read <- micros written end
   (read, write)
 
-samples: String -> String -> Nat -> Nat -> List Nat -> [IO, Throw String] (List (Nat, Nat))
-samples address token count size indexes = case indexes of
-  [] -> []
-  index : rest -> do
-    one <- sample address token count size index
-    others <- samples address token count size rest
-    one : others
-
 median: List Nat -> [Throw String] Nat
 median values = need "a median" (nth (nat/div (length-nat values) 2) (sort values))
 
 -- | A valid request can still overflow the signed snapshot limit.
 overflow: String -> String -> [IO, Throw String] Unit
 overflow address token = do
-  before <- query address "sync.getLatestCommit" [("did", test-did)] 200
-  answer <- post address "createRecord" token (note "overflow" (filled 62000 "x")) 500
+  before <- query address "sync.getLatestCommit" owner 200
+  answer <- post address "createRecord" token (note "overflow" (string/repeat 62000 "x")) 500
   error <- text-at ["error"] answer
   expect "a snapshot past the limit fails" (error == "InternalServerError")
-  after <- query address "sync.getLatestCommit" [("did", test-did)] 200
+  after <- query address "sync.getLatestCommit" owner 200
   same "the head" after before
 
 peak-memory: Child -> [IO, Throw String] Nat
 peak-memory child = do
   found <- child-pid child
-  pid <- need "a process number" (bind-nat (to-option found))
+  pid <- need "a process number" (do
+    number <-? to-option found
+    checked-u64-to-nat number)
   raw <- output-of "cat" [string/concat-all ["/proc/", nat-to-string pid, "/status"]] ""
   need "the peak memory of the server" (do
     text <-? string/from-bytes raw
@@ -86,11 +77,6 @@ peak-memory child = do
     figure <-? nth 1 (string-split-on ":" line)
     word <-? nth 0 (string-split-on " " (string-strip figure))
     parse-nat 54 word)
-
-bind-nat: Option U64 -> Option Nat
-bind-nat found = do
-  word <-? found
-  checked-u64-to-nat word
 
 -- | Import records of one size, then time five writes and reads by a server with
 -- these settings. The first of each is a warm-up.
@@ -104,18 +90,17 @@ measure env count size = with-folder (\root -> do
   key <- text-at ["key"] pins
   cid <- text-at ["cid"] pins
   program <- server-path
-  ends-with 0 account program ["import", test-did, key, cid, car]
+  exits-with 0 account program ["import", test-did, key, cid, car]
   token <- token-of account
   let database = account <> "/repo.sqlite"
   initial <- file-size database
   imported <- file-size car
   let launch = Launch { program, args = ["local", test-did], folder = Some account, env }
-  timed <- with-running launch (\running -> do
-    all <- samples running.address token count size [0, 1, 2, 3, 4, 5]
+  (pairs, peak) <- with-running launch (\running -> do
+    all <- gather (sample running.address token count size) [0 ..5]
     if imported > 4100000 then overflow running.address token else ()
     peak <- peak-memory running.server
     (drop 1 all, peak))
-  let (pairs, peak) = timed
   rows <- with-database account (\db -> sql db "SELECT count(*) FROM history_v1")
   expect "three events for the import and one for each write" (rows == "9")
   final <- file-size database

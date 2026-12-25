@@ -15,8 +15,8 @@ import text/scan (string-starts-with)
 import text/strconv (parse-uint)
 import text/uri as uri
 
-export Call (..), port-of, send, send-to, bearer, json-type
-export query, query-as, post, procedure
+export Call (..), port-of, port-text, send, send-to, bearer, json-type
+export get, query, query-as, post, procedure
 export body-json, load-json, first-item, at, text-at, same, read-json, with-fields, car-type
 
 -- | A request. The path includes any query.
@@ -31,13 +31,13 @@ json-type = ("Content-Type", "application/json")
 -- | The port of a loopback address. Any other address ends the scenario.
 port-of: String -> [Throw String] U64
 port-of address = need ("not a loopback address: " <> address) (do
-  port <-? first-of (strip-prefix "http://127.0.0.1:" address) (strip-prefix "https://127.0.0.1:" address)
+  port <-? or-else (strip-prefix "http://127.0.0.1:" address) (strip-prefix "https://127.0.0.1:" address)
   to-option (parse-uint port 10 16))
 
-first-of: forall a. Option a -> Option a -> Option a
-first-of a b = case a of
-  Some _ -> a
-  None -> b
+port-text: String -> [Throw String] String
+port-text address = do
+  port <- port-of address
+  string/from-u64 port
 
 bearer: String -> List (String, String)
 bearer token = if token == "" then [] else [("Authorization", "Bearer " <> token)]
@@ -56,6 +56,10 @@ send-to host port request = do
     Ok response -> response
     Err failure -> throw (string/concat-all [request.method, " ", request.path, ": ", http/render-error failure])
 
+-- | A GET without credentials.
+get: String -> String -> [IO, Throw String] http/Response
+get address path = send address (Call { method = "GET", path, headers = [], body = None })
+
 -- | Check a response's status and media type.
 checked: String -> Nat -> String -> http/Response -> [Throw String] Bytes
 checked name status media response = do
@@ -69,7 +73,7 @@ checked name status media response = do
 query-as: String -> String -> String -> List (String, String) -> Nat -> [IO, Throw String] Bytes
 query-as media address method params status = do
   let path = string/concat-all ["/xrpc/com.atproto.", method, "?", form params]
-  response <- send address (Call { method = "GET", path, headers = [], body = None })
+  response <- get address path
   checked method status media response
 
 form: List (String, String) -> String

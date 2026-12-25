@@ -55,9 +55,6 @@ card-of post name = do
   external <-? field "external" embed
   text-field name external
 
-times: Nat -> String -> String
-times count text = string/repeat count text
-
 -- | A post must have this text and pass the Lexicon's own checks.
 says: Catalog -> Json -> String -> [IO] Check
 says catalog json expected = do
@@ -73,15 +70,15 @@ digest-checks catalog saved = do
   real <- says catalog saved real-digest
   one <- says catalog (found 1 ["Fix a typo"]) "1 pull request was merged into Cinch on 23 December.\n\n• Fix a typo"
   -- A long title gives way to a shorter one after it.
-  long <- says catalog (found 2 [times 256 "x", "Fix a typo"])
+  long <- says catalog (found 2 [string/repeat 256 "x", "Fix a typo"])
     "2 pull requests were merged into Cinch on 23 December.\n\n• Fix a typo\nand 1 more"
-  longest <- says catalog (found 1 [times 256 "x"]) "1 pull request was merged into Cinch on 23 December."
+  longest <- says catalog (found 1 [string/repeat 256 "x"]) "1 pull request was merged into Cinch on 23 December."
   -- One grapheme of seven characters, and 25 bytes.
   let family = "👨‍👩‍👧‍👦"
-  emoji <- says catalog (found 1 [times 30 family])
-    ("1 pull request was merged into Cinch on 23 December.\n\n• " <> times 30 family)
-  many <- says catalog (found 500 (map (\_ -> "Tidy") (iterate 100 (_ + 1) 0)))
-    (string/concat-all ["500 pull requests were merged into Cinch on 23 December.\n", times 32 "\n• Tidy", "\nand 468 more"])
+  emoji <- says catalog (found 1 [string/repeat 30 family])
+    ("1 pull request was merged into Cinch on 23 December.\n\n• " <> string/repeat 30 family)
+  many <- says catalog (found 500 (replicate 100 "Tidy"))
+    (string/concat-all ["500 pull requests were merged into Cinch on 23 December.\n", string/repeat 32 "\n• Tidy", "\nand 468 more"])
   [real, one, long, longest, emoji, many]
 
 real-digest: String
@@ -129,7 +126,7 @@ release-checks nightlies =
     assert "no nightly is announced" (announced "2026-12-24" nightlies == Some []),
     assert "a day has the releases of its own hours" (announced "2026-12-23" listed == Some ["New Cinch release: v0.2.0", "New Cinch release: v0.1.0"]),
     assert "the next day begins at midnight" (announced "2026-12-24" listed == Some ["New Cinch release: Cinch 0.3.0"]),
-    assert "a long name is cut" ((map string/length <$> announced "2026-12-23" (array [release "2026-12-23T12:00:00Z" "v1" (JStr (times 400 "x")) False])) == Some [300])]
+    assert "a long name is cut" ((map string/length <$> announced "2026-12-23" (array [release "2026-12-23T12:00:00Z" "v1" (JStr (string/repeat 400 "x")) False])) == Some [300])]
 
 key-of: Option Post -> Option String
 key-of post = (\made -> render-tid made.key) <$> post
@@ -217,7 +214,7 @@ chosen posts = do
 -- | How many posts one query asks for, when this many likes have no repost.
 queried: Nat -> Option Nat
 queried count = do
-  likes <-? likes-in (map (\n -> liked "3n5cb4u5k3333" ("post" <> nat-to-string n) first-cid) (iterate count (_ + 1) 0))
+  likes <-? likes-in (map (\n -> liked "3n5cb4u5k3333" ("post" <> nat-to-string n) first-cid) [1 ..count])
   Some (length-nat (string-split-on "&" (views-of likes)))
 
 tag-checks: List Check

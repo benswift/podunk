@@ -17,7 +17,7 @@ client address root phase = node ["tools/pds/migration.mjs", address, root, phas
 -- | Import a repository and an image that the official PDS exported.
 migration: [IO, Throw String] Unit
 migration = with-folder (\root -> do
-  let reference = Launch { program = "node", args = ["tools/pds/start.mjs", root, "relay"], folder = None, env = [("LOG_ENABLED", "false")] }
+  let reference = official-pds root ["relay"]
   with-server reference (\address -> client address root "source")
   source <- load-json (root <> "/session.json")
   details <- load-json (root <> "/metadata.json")
@@ -30,7 +30,7 @@ migration = with-folder (\root -> do
   new-account account
   program <- server-path
   let archive = root <> "/source.car"
-  let importing status args = ends-with status account program ("import" : args)
+  let importing status args = exits-with status account program ("import" : args)
   importing 4 ["did:web:other.test", signing, head, archive]
   importing 4 [did, unrelated, head, archive]
   importing 4 [did, signing, cid, archive]
@@ -71,9 +71,6 @@ migration = with-folder (\root -> do
   with-server launch (\address -> client address root "restart")
   importing 6 good)
 
-record-one: List (String, String)
-record-one = [("repo", test-did), ("collection", "app.example.record"), ("rkey", "one")]
-
 -- | Replace the signing key of a did:web account through an offline import.
 rotation: [IO, Throw String] Unit
 rotation = with-folder (\root -> do
@@ -88,19 +85,18 @@ rotation = with-folder (\root -> do
   current <- token-of new
   let first = root <> "/repo.car"
   let second = root <> "/rotated.car"
-  exported <- serve old (\address -> do
+  (made, before, head) <- serve old (\address -> do
     made <- post address "putRecord" retired (note "one" "kept") 200
     key <- signing-key web-subject address
     head <- export-to web-subject first address
     (made, key, head))
-  let (made, before, head) = exported
   cid <- text-at ["cid"] head
   seen <- with-database old (\db -> sql db "SELECT max(seq) FROM history_v1")
-  ends-with 0 new program ["import", test-did, before, cid, first]
-  rotated <- serve new (\address -> do
+  exits-with 0 new program ["import", test-did, before, cid, first]
+  (after, latest) <- serve new (\address -> do
     key <- signing-key web-subject address
     expect "the signing key is new" (key /= before)
-    kept <- query address "repo.getRecord" record-one 200
+    kept <- query address "repo.getRecord" (record-at test-did "one") 200
     was <- at ["cid"] made
     is <- at ["cid"] kept
     same "the record's CID" is was
@@ -116,10 +112,9 @@ rotation = with-folder (\root -> do
     _ <- post address "putRecord" current (with-fields [("record", with-fields [("n", JNum 1)] (text-record "kept"))] (note "one" "kept")) 200
     latest <- export-to web-subject second address
     (key, latest))
-  let (after, latest) = rotated
   last <- text-at ["cid"] latest
-  ends-with 4 fresh program ["import", test-did, before, last, second]
-  ends-with 0 fresh program ["import", test-did, after, last, second])
+  exits-with 4 fresh program ["import", test-did, before, last, second]
+  exits-with 0 fresh program ["import", test-did, after, last, second])
 
 -- | Rebuild the history of an account with the tables and triggers of 0.2.0.
 -- The account then keeps its numbers.
@@ -144,8 +139,7 @@ upgrade = with-account (\account -> do
   serve account (\address -> stream address account "older" []))
 
 cases: [IO] List test/Case
-cases = do
-  moved <- scenario "import from the official PDS" migration
-  rotated <- scenario "a new signing key for a did:web account" rotation
-  upgraded <- scenario "a database from 0.2.0" upgrade
-  [moved, rotated, upgraded]
+cases = scenarios [
+  ("import from the official PDS", \_ -> migration),
+  ("a new signing key for a did:web account", \_ -> rotation),
+  ("a database from 0.2.0", \_ -> upgrade)]

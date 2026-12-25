@@ -102,9 +102,6 @@ differences at left right = case (left, right) of
     in if a == b then rest else at : rest
   _ -> []
 
-range: Nat -> Nat -> List Nat
-range start count = map (_ + start) (iterate count (_ + 1) 0)
-
 history-checks: Json -> Option (List Check)
 history-checks json = do
   steps <-? list-field "edits" json
@@ -121,7 +118,7 @@ history-checks json = do
     -- Edit 59 empties the tree. The bug in docs/specs/README.md then affects
     -- every root until edit 79 completes the full tree.
     assert "the @atproto/repo discrepancy covers edits 60 to 78 only"
-      (length-nat incremental == length-nat actual && differences 0 actual incremental == range 60 19),
+      (length-nat incremental == length-nat actual && differences 0 actual incremental == [60 ..78]),
     assert "a full tree has one root" (nth 19 actual == nth 79 actual),
     assert "an empty tree has one root" (nth 59 actual == nth 99 actual),
     assert "removal retraces insertion" (take 19 (drop 60 actual) == reverse (take 19 (drop 80 actual))),
@@ -141,11 +138,6 @@ is-remove edit = case edit of
   Remove _ -> True
   Insert _ _ -> False
   Replace _ _ -> False
-
-texts-field: String -> Json -> Option (List String)
-texts-field name json = do
-  value <-? field name json
-  texts value
 
 -- | Whether the covering proof of a commit has the blocks of the reference.
 -- The generator has undone the commit in every order with those blocks.

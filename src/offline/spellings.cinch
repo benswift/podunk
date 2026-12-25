@@ -161,7 +161,7 @@ cases = do
   generated <- compared
   concat [permission-cases, revision-cases, generated, [
     test/Case "an NSID authority has at most 253 characters" (\_ -> append (boundary 253 True) (boundary 254 False)),
-    test/Case "the last day of 9999" (\_ -> [
+    test/Case "dates in 9999" (\_ -> [
       judge "datetime" "9999-12-31T23:59:59Z" True,
       judge "datetime" "9999-02-29T00:00:00Z" False]),
     test/Case "empty text is never valid" (\_ ->

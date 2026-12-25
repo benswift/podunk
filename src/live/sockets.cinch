@@ -20,7 +20,7 @@ import text/scan (string-contains, string-ends-with, string-split-on, string-sta
 
 export since, with-socket, write-socket, read-within, reply-status, drained
 export trusting, dial-tls, write-tls, tls-status, upgrade-request, get-request
-export with-subscriber, with-subscriber-from, Frame (..), read-frame, event-number, ping,
+export with-subscriber, with-subscriber-from, Frame (..), read-frame, events, event-number, ping,
   write-bytes, answers, answers-ping
 
 -- | The milliseconds since a reading of the monotonic clock.
@@ -141,6 +141,14 @@ read-frame sock = do
   size <- if short == 126 then read-number sock 2 else if short == 127 then read-number sock 8 else short
   payload <- read-exactly sock size
   Frame { kind, payload }
+
+-- | The payloads of the next events.
+events: Nat -> Socket -> [IO, Throw String] List Bytes
+events count sock = if count == 0 then [] else do
+  frame <- read-frame sock
+  expect "the server sends an event" (frame.kind == 130)
+  others <- events (count - 1) sock
+  frame.payload : others
 
 read-number: Socket -> Nat -> [IO, Throw String] Nat
 read-number sock width = do

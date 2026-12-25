@@ -11,9 +11,6 @@ import text/json as json
 
 export killed-writes
 
-record-query: String -> List (String, String)
-record-query key = [("repo", test-did), ("collection", "app.example.record"), ("rkey", key)]
-
 -- | Kill the server this many milliseconds after a write is sent. The write
 -- may be lost or kept, but an earlier one must still be there and the
 -- repository must verify. The server checks it before it answers.
@@ -34,8 +31,8 @@ killed account delay = do
       pause wait
       ignore (child-kill running.server 9)))
   with-server launch (\address -> do
-    _ <- query address "repo.getRecord" (record-query safe) 200
-    _ <- query-as car-type address "sync.getRepo" [("did", test-did)] 200
+    _ <- query address "repo.getRecord" (record-at test-did safe) 200
+    _ <- query-as car-type address "sync.getRepo" owner 200
     ())
   with-database account (\db -> do
     current <- sql db "SELECT (SELECT archive FROM history_v1 ORDER BY seq DESC LIMIT 1) = (SELECT archive FROM head_v1)"

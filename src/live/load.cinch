@@ -57,7 +57,7 @@ slow-clients: [IO, Throw String] Unit
 slow-clients = behind-edge "127.0.0.1/32" (\account address edge -> do
   token <- token-of account
   -- An archive of 3.6 MB.
-  fill address token (string/concat-all (map (\_ -> "x") (iterate 60000 (_ + 1) 0))) 60
+  fill address token (string/repeat 60000 "x") 60
   each (\path -> beside 4 edge (get-request path host "Content-Length: 1000\r\n") (do
     pause 300
     prompt ("bodies withheld from " <> path) edge)) [head-path, events-path]
@@ -168,11 +168,12 @@ many-records = do
 
 cases: [IO] List test/Case
 cases = do
-  a <- scenario "withheld bodies and unread downloads" slow-clients
-  c <- scenario "only the relay can subscribe" relay-allowlist
-  d <- scenario "foreign hosts, origins and form posts" foreign-origins
-  named <- scenario "the names of a server" named-hosts
-  e <- scenario "a silent TLS connection" silent-tls
-  f <- scenario "4,000 records" many-records
+  alone <- scenarios [
+    ("withheld bodies and unread downloads", \_ -> slow-clients),
+    ("only the relay can subscribe", \_ -> relay-allowlist),
+    ("foreign hosts, origins and form posts", \_ -> foreign-origins),
+    ("the names of a server", \_ -> named-hosts),
+    ("a silent TLS connection", \_ -> silent-tls),
+    ("4,000 records", \_ -> many-records)]
   crowded <- subscribers/cases
-  append [a, c, d, named, e, f] crowded
+  append alone crowded

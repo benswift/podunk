@@ -73,7 +73,7 @@ deactivated account login admin address = do
     _ <- sql db "DROP TRIGGER fail_event"
     ())
   stream address account "deactivate" []
-  hidden <- query address "sync.getRepo" [("did", test-did)] 400
+  hidden <- query address "sync.getRepo" owner 400
   named "RepoDeactivated" hidden
   refused <- post address "deleteRecord" admin empty 400
   named "RepoDeactivated" refused
@@ -90,14 +90,14 @@ reactivated account login (access, refresh) address = do
 
 metadata: Nat -> String -> [IO, Throw String] Unit
 metadata status address = do
-  response <- send address (Call { method = "GET", path = "/.well-known/oauth-authorization-server", headers = [], body = None })
+  response <- get address "/.well-known/oauth-authorization-server"
   let got = http/status response
   expect (string/concat-all ["server metadata: status ", nat-to-string got]) (got == status)
 
 -- | Sign in with the wrong password and with the right one until neither works.
 limited: String -> Json -> String -> String -> String -> [IO, Throw String] Unit
 limited account login admin access address = do
-  status <- query address "sync.getRepoStatus" [("did", test-did)] 200
+  status <- query address "sync.getRepoStatus" owner 200
   active <- at ["active"] status
   same "active" active (JBool True)
   -- The earlier requests must not count towards the limits.
@@ -138,7 +138,7 @@ lifecycle = with-account (\account -> do
 -- | The same script lists and reads images on the official PDS and on Podunk.
 blobs: [IO, Throw String] Unit
 blobs = with-folder (\root -> do
-  let reference = Launch { program = "node", args = ["tools/pds/start.mjs", root, "relay"], folder = None, env = [] }
+  let reference = official-pds root ["relay"]
   did <- with-server reference (\address -> do
     session <- load-json (root <> "/session.json")
     did <- text-at ["did"] session
@@ -152,14 +152,10 @@ blobs = with-folder (\root -> do
   with-server launch (\address -> list-blobs address did token))
 
 list-blobs: String -> String -> String -> [IO, Throw String] Unit
-list-blobs address did token = do
-  result <- status-with "node" ["tools/pds/blob-list.mjs", address, did] [("TEST_ACCESS", token)] ""
-  let (code, _) = result
-  expect "blob-list.mjs succeeds" (code == 0)
+list-blobs address did token = run-with "node" ["tools/pds/blob-list.mjs", address, did] [("TEST_ACCESS", token)]
 
 cases: [IO] List test/Case
-cases = do
-  images <- scenario "listing and reading blobs" blobs
-  states <- scenario "account state, sessions and request limits" lifecycle
-  crashes <- scenario "a server killed during a write" killed-writes
-  [images, states, crashes]
+cases = scenarios [
+  ("listing and reading blobs", \_ -> blobs),
+  ("account state, sessions and request limits", \_ -> lifecycle),
+  ("a server killed during a write", \_ -> killed-writes)]

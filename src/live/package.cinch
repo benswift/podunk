@@ -75,7 +75,7 @@ recovery binaries account root = do
   trusted <- load-bytes (account <> "/mldsa.pub")
   store pin trusted
   head <- serve-with server account (\address -> do
-    head <- query address "sync.getLatestCommit" [("did", test-did)] 200
+    head <- query address "sync.getLatestCommit" owner 200
     -- A real challenge gives the recovery a ticket to delete.
     response <- send address (Call { method = "POST", path = "/oauth/par",
       headers = [("Content-Type", "application/x-www-form-urlencoded")], body = Some (string/to-bytes "") })
@@ -90,7 +90,7 @@ recovery binaries account root = do
   rolled-back server copy (string/concat-all [copy, "/blobs/", cid]) older latest pin
   replaced-secrets binaries account copy older latest pin
   serve-with server copy (\address -> do
-    kept <- query address "sync.getLatestCommit" [("did", test-did)] 200
+    kept <- query address "sync.getLatestCommit" owner 200
     same "the head" kept head
     login <- login-body account
     _ <- procedure address "createSession" "" login 401
@@ -102,7 +102,7 @@ recovery binaries account root = do
 rolled-back: String -> String -> String -> String -> String -> String -> [IO, Throw String] Unit
 rolled-back server copy blob older latest pin = with-database copy (\db -> do
   let counts = "SELECT (SELECT count(*) FROM session_v1), (SELECT count(*) FROM ticket_v1)"
-  let recovers status did cid key = ends-with status copy server ["recover", did, cid, key]
+  let recovers status did cid key = exits-with status copy server ["recover", did, cid, key]
   some <- sql db "SELECT (SELECT count(*) FROM session_v1) > 0 AND (SELECT count(*) FROM ticket_v1) > 0"
   expect "the backup has sessions and tickets" (some == "1")
   initial <- sql db counts
@@ -129,8 +129,7 @@ replaced-secrets: String -> String -> String -> String -> String -> String -> [I
 replaced-secrets binaries account copy older latest pin = do
   let script = binaries <> "/recover.sh"
   let secrets = ["access.token", "app-password", "session.key"]
-  refused <- status-of script [copy, test-did, older, pin] ""
-  let (code, _) = refused
+  (code, _) <- status-of script [copy, test-did, older, pin] ""
   expect "the script refuses an older head" (code == 4)
   each (\name -> do
     before <- load-bytes (string/concat-all [account, "/", name])
@@ -171,10 +170,8 @@ appview = with-short-folder (\root -> do
   run "sh" ["-c", "exec pg_ctl -D \"$1\" -w -s -l \"$2\" -o \"$3\" start >/dev/null", "sh", db, root <> "/log",
     string/concat-all ["-k ", root, " -c listen_addresses='' -F"]]
   outcome <- try-result (do
-    result <- status-with "node" ["--no-experimental-webstorage", "--dns-result-order=ipv4first", "tools/appview/social.mjs"]
-      [("PGHOST", root), ("PDS_BIN", top <> "/bin"), ("LOG_ENABLED", "false")] ""
-    let (code, _) = result
-    expect "social.mjs succeeds" (code == 0))
+    run-with "node" ["--no-experimental-webstorage", "--dns-result-order=ipv4first", "tools/appview/social.mjs"]
+      [("PGHOST", root), ("PDS_BIN", top <> "/bin"), ("LOG_ENABLED", "false")])
   control ["-m", "immediate", "stop"]
   try-throw outcome)
 
@@ -182,20 +179,15 @@ appview = with-short-folder (\root -> do
 packaged-proxy: [IO, Throw String] Unit
 packaged-proxy = with-folder (\root -> do
   top <- extract root
-  adapted <- status-with "caddy" ["adapt", "--adapter", "caddyfile", "--config", top <> "/Caddyfile"]
-    [("PDS_HOST", "repository.test"), ("PDS_CERT", "edge.crt"), ("PDS_KEY", "edge.key")] ""
-  let (code, _) = adapted
-  expect "Caddy reads the packaged settings" (code == 0))
+  run-with "caddy" ["adapt", "--adapter", "caddyfile", "--config", top <> "/Caddyfile"]
+    [("PDS_HOST", "repository.test"), ("PDS_CERT", "edge.crt"), ("PDS_KEY", "edge.key")])
 
 cases: [IO] List test/Case
-cases = do
-  a <- scenario "the packaged approval script" packaged-consent
-  b <- scenario "subscriptions to the packaged server" packaged-stream
-  c <- scenario "restoring a backup with the packaged scripts" restored
-  d <- scenario "the packaged proxy settings" packaged-proxy
-  [a, b, c, d]
+cases = scenarios [
+  ("the packaged approval script", \_ -> packaged-consent),
+  ("subscriptions to the packaged server", \_ -> packaged-stream),
+  ("restoring a backup with the packaged scripts", \_ -> restored),
+  ("the packaged proxy settings", \_ -> packaged-proxy)]
 
 appview-cases: [IO] List test/Case
-appview-cases = do
-  indexed <- scenario "the official AppView and PLC directory" appview
-  [indexed]
+appview-cases = scenarios [("the official AppView and PLC directory", \_ -> appview)]

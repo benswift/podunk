@@ -4,11 +4,12 @@
 -- exporting it. That would let every module skip the check behind the type.
 import category/functor ((<$>))
 import config (read-file)
-import data/list (break)
+import data/list (break, concat)
 import data/option as option
 import data/string as string
 import effect/test (Check, assert)
 import effect/test as test
+import offline/inputs (gather)
 import strings (strip-prefix)
 import text/scan (string-split-on, string-starts-with, string-strip)
 
@@ -61,15 +62,7 @@ keeps (name, types) = do
   found <- exported name
   map (\item -> assert (string/concat-all [name, " keeps the constructor of ", item]) (elem item (option/from [] found))) types
 
-each: List (String, List String) -> [IO] List Check
-each modules = case modules of
-  [] -> []
-  first : rest -> do
-    checks <- keeps first
-    others <- each rest
-    append checks others
-
 cases: [IO] List test/Case
 cases = do
-  checks <- each sealed
-  [test/Case "only its own module makes a checked type" (\_ -> checks)]
+  checks <- gather keeps sealed
+  [test/Case "only its own module makes a checked type" (\_ -> concat checks)]

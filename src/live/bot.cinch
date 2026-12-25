@@ -1,6 +1,7 @@
 -- The bot against a real server for its account, another for the curator's
 -- likes, and fixed answers from GitHub, the AppView and the relay.
 import algebra/semigroup ((<>))
+import data/list (count)
 import data/string as string
 import data/time/date (Date)
 import data/time/date as date
@@ -12,6 +13,7 @@ import live/local
 import live/stub
 import live/web
 import news (due, merged-on)
+import offline/inputs (gather)
 import raw-json (array, items, object)
 import text/json as json
 import text/scan (string-contains, string-split-on, string-starts-with)
@@ -28,19 +30,17 @@ bot = hosted-subject
 
 -- | Run the bot in its account's folder. Gives the exit status and the lines
 -- that it printed.
-run-bot: Scene -> List String -> [IO, Throw String] (U64, List String)
-run-bot scene args = do
+run-bot: (folder: String) -> List String -> [IO, Throw String] (U64, List String)
+run-bot folder args = do
   program <- absolute ".work/bot"
-  answer <- status-of "sh" (append ["-c", "cd \"$1\" && shift && exec \"$@\" 2>complaints", "sh", scene.folder, program] args) ""
-  let (code, output) = answer
+  (code, output) <- status-of "sh" (append ["-c", "cd \"$1\" && shift && exec \"$@\" 2>complaints", "sh", folder, program] args) ""
   text <- need "the bot prints text" (string/from-bytes output)
   (code, filter (_ /= "") (string-split-on "\n" text))
 
 -- | One run, which must end well.
 hourly: Scene -> [IO, Throw String] List String
 hourly scene = do
-  answer <- run-bot scene ["run", bot.did, scene.port]
-  let (code, lines) = answer
+  (code, lines) <- run-bot scene.folder ["run", bot.did, scene.port]
   complaints <- load-text (scene.folder <> "/complaints")
   expect ("the bot succeeds: " <> complaints) (code == 0)
   lines
@@ -57,8 +57,8 @@ settings likes github appview relay = json/print (object [
 
 with-scene: (Scene -> [IO, Throw String] Unit) -> [IO, Throw String] Unit
 with-scene action = with-subject bot (\folder -> serve-subject bot folder (\address -> with-stub (\answers stub -> do
-  number <- port-of address
-  let scene = Scene { folder, address, port = string/from-u64 number, answers, stub }
+  port <- port-text address
+  let scene = Scene { folder, address, port, answers, stub }
   configure scene stub
   action scene)))
 
@@ -122,7 +122,7 @@ daily = with-scene (\scene -> do
   merged <- saved-merged
   answer-with scene.answers (append quiet (about days merged))
   first <- hourly scene
-  expect "the bot writes two posts" (length-nat (filter (string-starts-with "putRecord app.bsky.feed.post/" _) first) == 2)
+  expect "the bot writes two posts" (count (string-starts-with "putRecord app.bsky.feed.post/" _) first == 2)
   texts <- texts-in scene
   expect "one is about the release" (any (_ == "New Cinch release: Cinch 1.0.0") texts)
   expect "one is about the pull requests" (any (string-starts-with "6 pull requests were merged into Cinch on " _) texts)
@@ -170,8 +170,7 @@ failures = with-scene (\scene -> do
   let fails name answers = do
         answer-with scene.answers (append quiet answers)
         clear-asked scene.answers
-        result <- run-bot scene ["run", bot.did, scene.port]
-        let (code, lines) = result
+        (code, lines) <- run-bot scene.folder ["run", bot.did, scene.port]
         requests <- asked scene.answers
         expect (name <> " is a failure") (code == 1 && lines == [])
         expect (name <> " doesn't stop the other parts")
@@ -187,14 +186,12 @@ failures = with-scene (\scene -> do
   complaints <- load-text (scene.folder <> "/complaints")
   expect ("the bot names the server: " <> complaints) (complaints == scene.stub <> " answered 500")
   answer-with scene.answers (append quiet good)
-  silent <- run-bot scene ["run", bot.did, "1"]
-  let (unreachable, _) = silent
+  (unreachable, _) <- run-bot scene.folder ["run", bot.did, "1"]
   expect "the account's server must answer" (unreachable == 1)
   absent (scene.folder <> "/bot.day")
   recovered <- hourly scene
   expect "the next run posts the news" (length-nat recovered == 2)
-  confused <- run-bot scene ["run", "nobody", scene.port]
-  let (misused, _) = confused
+  (misused, _) <- run-bot scene.folder ["run", "nobody", scene.port]
   expect "a bad DID is a bad argument" (misused == 2))
 
 maker: String -> String
@@ -271,29 +268,25 @@ showcase = with-account (\curator -> serve curator (\likes -> with-scene (\scene
 
 previewed: [IO, Throw String] Unit
 previewed = with-stub (\answers stub -> with-folder (\folder -> do
-  let scene = Scene { folder, address = "", port = "", answers, stub }
   -- The addresses that preview doesn't use are public ones.
   store (folder <> "/bot.json") (string/to-bytes (settings "https://pds.example.com" stub "https://public.api.bsky.app" "https://bsky.network"))
   merged <- saved-merged
   answer-with answers [
     ("GET /search/issues?q=repo%3Aiand675%2Fcinch%20is%3Apr%20is%3Amerged%20merged%3A2026-12-23&sort=created&order=asc&per_page=100", merged),
     (releases-request, array [])]
-  result <- run-bot scene ["preview", "2026-12-23"]
-  let (code, lines) = result
+  (code, lines) <- run-bot folder ["preview", "2026-12-23"]
   expect "preview succeeds" (code == 0)
   only <- need "one post" (head lines)
   record <- read-json "the post" (string/to-bytes only)
   text <- text-at ["text"] record
   expect "preview prints the digest" (length-nat lines == 1 && string-starts-with "6 pull requests were merged into Cinch on 23 December." text)
   absent (folder <> "/bot.day")
-  wrong <- run-bot scene ["preview", "yesterday"]
-  let (misused, _) = wrong
+  (misused, _) <- run-bot folder ["preview", "yesterday"]
   expect "a day must be a date" (misused == 2)))
 
 cases: [IO] List test/Case
-cases = do
-  a <- scenario "a day's news, once" daily
-  b <- scenario "answers that the bot can't use" failures
-  c <- scenario "reposts that follow the curator's likes" showcase
-  d <- scenario "a preview" previewed
-  [a, b, c, d]
+cases = scenarios [
+  ("a day's news, once", \_ -> daily),
+  ("answers that the bot can't use", \_ -> failures),
+  ("reposts that follow the curator's likes", \_ -> showcase),
+  ("a preview", \_ -> previewed)]

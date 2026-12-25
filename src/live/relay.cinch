@@ -76,12 +76,9 @@ reference-document session = do
       ("id", JStr "#atproto_pds"), ("type", JStr "AtprotoPersonalDataServer"),
       ("serviceEndpoint", JStr "https://repository.test")]])]
 
-port-text: String -> [Throw String] String
-port-text address = need "a loopback address" (strip-prefix "http://127.0.0.1:" address)
-
 official: [IO, Throw String] Unit
 official = with-folder (\root -> do
-  let reference = Launch { program = "node", args = ["tools/pds/start.mjs", root, "relay"], folder = None, env = [("LOG_ENABLED", "false")] }
+  let reference = official-pds root ["relay"]
   with-server reference (\address -> do
     session <- load-json (root <> "/session.json")
     document <- reference-document session
@@ -119,7 +116,7 @@ restored = with-account (\old -> with-folder (\root -> do
       seen <- read-line child
       expect "the relay forwards both commits" (seen == lines [first, lost])
       ignore (child-kill running.server 9)
-      ends-with 0 new program ["import", test-did, key, cid, backup]
+      exits-with 0 new program ["import", test-did, key, cid, backup]
       serve new (after-restore new child)))))
 
 after-restore: String -> Child -> String -> [IO, Throw String] Unit
@@ -186,10 +183,9 @@ active-is subject edge wanted = do
   same "active" active (JBool wanted)
 
 cases: [IO] List test/Case
-cases = do
-  a <- scenario "a relay for the official PDS" official
-  b <- scenario "a relay for Podunk" direct
-  c <- scenario "a relay over HTTPS, and what the edge exposes" (secure web-subject)
-  d <- scenario "a relay that follows a restored account" restored
-  e <- scenario "a relay over HTTPS for a did:plc account" (secure plc-subject)
-  [a, b, c, d, e]
+cases = scenarios [
+  ("a relay for the official PDS", \_ -> official),
+  ("a relay for Podunk", \_ -> direct),
+  ("a relay over HTTPS, and what the edge exposes", \_ -> secure web-subject),
+  ("a relay that follows a restored account", \_ -> restored),
+  ("a relay over HTTPS for a did:plc account", \_ -> secure plc-subject)]

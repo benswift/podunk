@@ -3,18 +3,19 @@ import category/functor ((<$>))
 import category/traversable (traverse)
 import config (read-file)
 import content
+import data/list (indexed)
 import data/option as option
 import data/string as string
 import effect/test (Check, assert)
 import effect/test as test
-import raw-json (field, items, members, object, parse, text, text-field)
+import raw-json (boolean, items, member, members, object, parse, text, text-field, texts)
 import repo-path
 import text/base64 as base64
 import text/json as json
 import tree
 
-export load, suite, cases-for, broken, holds
-export list-field, bytes-field, bool-field, entries, tree-entries, repo-entries
+export load, suite, cases-for, broken, holds, gather
+export list-field, texts-field, bytes-field, bool-field, entries, tree-entries, repo-entries
 export compare-text, canonical, same-json, sorted-cids, root-cid
 
 -- | A JSON file, read from the repository root.
@@ -32,30 +33,37 @@ suite: String -> (Json -> Option (List test/Case)) -> [IO] List test/Case
 suite name cases = do
   let file = string/concat-all ["fixtures/", name, ".json"]
   found <- load file
-  option/from [broken file] (bind found cases)
+  option/from [broken file] (do
+    json <-? found
+    cases json)
 
 -- | One case for each item of a fixture, numbered from zero. The checks are
 -- None if the item has the wrong shape.
 cases-for: String -> (Json -> Option (List Check)) -> List Json -> List test/Case
-cases-for name checks listed = zip-with (item-case name checks) (iterate (length-nat listed) (_ + 1) 0) listed
+cases-for name checks listed = map (item-case name checks) (indexed listed)
 
-item-case: String -> (Json -> Option (List Check)) -> Nat -> Json -> test/Case
-item-case name checks at item = test/Case (string/concat-all [name, " ", nat-to-string at])
+item-case: String -> (Json -> Option (List Check)) -> (Nat, Json) -> test/Case
+item-case name checks (at, item) = test/Case (string/concat-all [name, " ", nat-to-string at])
   (\_ -> option/from [assert "fixture shape" False] (checks item))
 
-bind: forall a b. Option a -> (a -> Option b) -> Option b
-bind found next = do
-  value <-? found
-  next value
+-- | The results of an action on each item in order.
+gather: forall a b e. (a -> [..e] b) -> List a -> [..e] List b
+gather action listed = case listed of
+  [] -> []
+  item : rest -> do
+    result <- action item
+    others <- gather action rest
+    result : others
 
 -- | A named check of an optional result. None fails.
 holds: String -> Option Bool -> Check
 holds name result = assert name (option/from False result)
 
 list-field: String -> Json -> Option (List Json)
-list-field name json = do
-  value <-? field name json
-  items value
+list-field name json = member name items json
+
+texts-field: String -> Json -> Option (List String)
+texts-field name json = member name texts json
 
 -- | A member that holds padded Base64.
 bytes-field: String -> Json -> Option Bytes
@@ -64,9 +72,7 @@ bytes-field name json = do
   to-option (base64/decode encoded)
 
 bool-field: String -> Json -> Option Bool
-bool-field name json = case field name json of
-  Some (JBool value) -> Some value
-  _ -> None
+bool-field name json = member name boolean json
 
 -- | An object of record CIDs, with keys read by the given parser.
 entries: forall k. (String -> Option k) -> Json -> Option (List (k, Cid))

@@ -11,7 +11,7 @@ import live/harness
 import live/local
 import live/sockets
 import live/web
-import raw-json (object, strings)
+import raw-json (object, strings, text)
 import text/json as json
 import text/scan (string-starts-with)
 
@@ -52,15 +52,14 @@ save file json = store file (string/to-bytes (json/print json))
 -- | Every operation that the directory holds, one to a line.
 exported: String -> [IO, Throw String] Bytes
 exported directory = do
-  response <- send directory (Call { method = "GET", path = "/export", headers = [], body = None })
+  response <- get directory "/export"
   expect "the directory lists its operations" (http/status response == 200)
   http/body response
 
 refused: String -> String -> String -> Json -> [IO, Throw String] Unit
 refused directory file name json = do
   save file json
-  answer <- status-of ".work/plc" ["submit", file, directory] ""
-  let (code, output) = answer
+  (code, output) <- status-of ".work/plc" ["submit", file, directory] ""
   expect (name <> " is refused") (code == 4 && output == string/to-bytes "")
   held <- exported directory
   expect (name <> " never reaches the directory") (held == string/to-bytes "")
@@ -108,7 +107,7 @@ with-entry action = with-directory (\directory -> with-subject person (\folder -
 agrees: Subject -> (directory: String) -> (address: String) -> [IO, Throw String] Unit
 agrees subject directory address = do
   ours <- document-of subject address
-  response <- send directory (Call { method = "GET", path = "/" <> subject.did, headers = [], body = None })
+  response <- get directory ("/" <> subject.did)
   theirs <- body-json response
   each (\name -> do
     here <- at [name] ours
@@ -134,11 +133,10 @@ creation = do
     -- The server must not hold the rotation key, so the two keys differ.
     operation <- at ["operation"] signed
     keys <- at ["rotationKeys"] operation
-    public <- need "a rotation key" (first-item keys)
-    same-key <- case public of
-      JStr text -> status-of ".work/plc" ["sign", "person.test", "repository.test", text, rotation] ""
-      _ -> status-of ".work/plc" [] ""
-    let (code, _) = same-key
+    public <- need "a rotation key" (do
+      key <-? first-item keys
+      text key)
+    (code, _) <- status-of ".work/plc" ["sign", "person.test", "repository.test", public, rotation] ""
     expect "one key can't do both jobs" (code == 4)))
   with-entry (\entry -> do
     -- Submitting again is safe, because it finds the DID first.
@@ -154,8 +152,7 @@ amend: Entry -> List String -> [IO, Throw String] Unit
 amend entry changes = do
   secret <- load-text entry.rotation
   let goat args input = do
-        answer <- status-with "goat" ("plc" : args) [("ATP_PLC_HOST", entry.directory), ("PLC_SIGNING_KEY", secret)] input
-        let (code, output) = answer
+        (code, output) <- status-with "goat" ("plc" : args) [("ATP_PLC_HOST", entry.directory), ("PLC_SIGNING_KEY", secret)] input
         expect (string/join ("goat plc" : args) " ") (code == 0)
         need "goat prints text" (string/from-bytes output)
   draft <- goat (concat [["update"], changes, [entry.subject.did]]) ""
@@ -189,8 +186,7 @@ renamed = with-entry (\entry -> do
   final <- newest entry.folder
   expect "it is announced once" (final == last)
   -- The directory's entry has moved on from the first operation.
-  answer <- status-of ".work/plc" ["submit", entry.folder <> "/../genesis.json", entry.directory] ""
-  let (code, _) = answer
+  (code, _) <- status-of ".work/plc" ["submit", entry.folder <> "/../genesis.json", entry.directory] ""
   expect "submit doesn't take the new entry for the old one" (code == 1))
 
 -- | A new signing key takes one operation and an import under that key.
@@ -199,24 +195,22 @@ rekeyed = with-entry (\entry -> with-folder (\root -> do
   let fresh = root <> "/account"
   let archive = root <> "/repo.car"
   create-account entry.subject fresh
-  exported-head <- serve-subject entry.subject entry.folder (\address -> do
+  (retired, head) <- serve-subject entry.subject entry.folder (\address -> do
     key <- signing-key entry.subject address
     head <- export-to entry.subject archive address
     (key, head))
-  let (retired, head) = exported-head
   cid <- text-at ["cid"] head
   current <- told fresh ["key"]
   amend entry ["--atproto-key", current]
   program <- server-path
-  ends-with 0 fresh program ["import", entry.subject.did, retired, cid, archive]
+  exits-with 0 fresh program ["import", entry.subject.did, retired, cid, archive]
   serve-subject entry.subject fresh (\address -> do
     key <- signing-key entry.subject address
     expect "the server uses the new key" (key == current && key /= retired)
     agrees entry.subject entry.directory address)))
 
 cases: [IO] List test/Case
-cases = do
-  created <- scenario "a DID from Cinch in the official directory" creation
-  moved <- scenario "a new handle" renamed
-  changed <- scenario "a new signing key" rekeyed
-  [created, moved, changed]
+cases = scenarios [
+  ("a DID from Cinch in the official directory", \_ -> creation),
+  ("a new handle", \_ -> renamed),
+  ("a new signing key", \_ -> rekeyed)]

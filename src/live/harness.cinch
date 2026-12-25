@@ -20,11 +20,12 @@ import effect/test (assert)
 import effect/test as test
 import effect/throw (Throw, throw, try-throw)
 import numbers
+import offline/inputs (gather)
 import text/scan (string-ends-with, string-split-on, string-strip)
 
 export Launch (..), Running (..)
-export scenario, expect, need, each, gather, times
-export status-of, output-of, run, ends-with, status-with
+export scenarios, expect, need, each, times
+export status-of, output-of, run, run-with, exits-with, status-with
 export with-folder, with-server, with-running, with-child, without-checks
 export read-line, read-lines, read-rest, absolute, server-path
 export load-bytes, load-text, store, absent, without-last, with-first-changed, with-last-changed
@@ -35,13 +36,13 @@ data Launch = { program: String, args: List String, folder: Option String, env: 
 -- | A server that has printed its address.
 data Running = { address: String, server: Child }
 
--- | Run a scenario now and report it as one case.
-scenario: String -> ([IO, Throw String] Unit) -> [IO] test/Case
-scenario name body = do
-  outcome <- try-result body
+-- | Run each scenario in order and report it as one case.
+scenarios: List (String, Unit -> [IO, Throw String] Unit) -> [IO] List test/Case
+scenarios listed = gather (\(name, body) -> do
+  outcome <- try-result (body ())
   test/Case name (\_ -> case outcome of
     Ok _ -> [assert "completed" True]
-    Err message -> [assert message False])
+    Err message -> [assert message False])) listed
 
 expect: String -> Bool -> [Throw String] Unit
 expect name good = if good then () else throw name
@@ -58,15 +59,6 @@ each action listed = case listed of
   item : rest -> do
     action item
     each action rest
-
--- | The results of an action on each item in order.
-gather: forall a b. (a -> [IO, Throw String] b) -> List a -> [IO, Throw String] List b
-gather action listed = case listed of
-  [] -> []
-  item : rest -> do
-    result <- action item
-    others <- gather action rest
-    result : others
 
 times: Nat -> (Unit -> [IO, Throw String] Unit) -> [IO, Throw String] Unit
 times count action = if count == 0 then () else do
@@ -86,20 +78,23 @@ status-with program args env input = do
 
 output-of: String -> List String -> String -> [IO, Throw String] Bytes
 output-of program args input = do
-  result <- status-of program args input
-  let (code, output) = result
+  (code, output) <- status-of program args input
   expect (string/concat program " succeeds") (code == 0)
   output
 
 run: String -> List String -> [IO, Throw String] Unit
-run program args = do
-  _ <- output-of program args ""
-  ()
+run program args = run-with program args []
+
+-- | Run a program with changes to its environment.
+run-with: String -> List String -> List (String, String) -> [IO, Throw String] Unit
+run-with program args env = do
+  (code, _) <- status-with program args env ""
+  expect (string/concat program " succeeds") (code == 0)
 
 -- | Run a program in a folder, where it must print nothing and end with this
 -- status.
-ends-with: U64 -> String -> String -> List String -> [IO, Throw String] Unit
-ends-with status folder program args =
+exits-with: U64 -> String -> String -> List String -> [IO, Throw String] Unit
+exits-with status folder program args =
   with-child (Launch { program, args, folder = Some folder, env = [] }) (\child -> do
     printed <- child-read child Stdout 4096
     expect (string/concat program " prints nothing") (case printed of

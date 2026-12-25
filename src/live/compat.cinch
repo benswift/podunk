@@ -1,7 +1,6 @@
 -- Details of the protocol that clients rely on, as the official PDS has them.
 import data/bytes as bytes
 import data/bytes/build as build
-import data/list (concat)
 import data/string as string
 import effect/http as http
 import effect/throw (Throw, throw)
@@ -15,7 +14,7 @@ import text/scan (string-starts-with)
 export compatibility
 
 head-of: String -> [IO, Throw String] Json
-head-of address = query address "sync.getLatestCommit" [("did", test-did)] 200
+head-of address = query address "sync.getLatestCommit" owner 200
 
 -- | Run an action that must not make a commit.
 commits-nothing: String -> String -> ([IO, Throw String] Unit) -> [IO, Throw String] Unit
@@ -24,14 +23,6 @@ commits-nothing address name action = do
   action
   after <- head-of address
   same name after before
-
-step: String -> List (String, Json) -> Json
-step action added = object (concat [
-  [("$type", JStr (string/concat "com.atproto.repo.applyWrites#" action)), ("collection", JStr "app.example.record")],
-  added])
-
-batch-of: List Json -> Json
-batch-of steps = object [("repo", JStr test-did), ("writes", array steps)]
 
 -- | Writes that change nothing succeed. A batch must find what it names.
 idle-writes: String -> String -> [IO, Throw String] Unit
@@ -50,7 +41,7 @@ idle-writes address token = do
   commits-nothing address "an unchanged batch" (do
     empty <- post address "applyWrites" token (batch-of []) 200
     same "a batch without writes" empty (object [("results", array [])])
-    again <- post address "applyWrites" token (batch-of [step "update" [("rkey", JStr "self"), ("value", text-record "first")]]) 200
+    again <- post address "applyWrites" token (batch-of [batch-step "update" [("rkey", JStr "self"), ("value", text-record "first")]]) 200
     same "a batch with an unchanged record" again (object [("results", array [object [
       ("$type", JStr "com.atproto.repo.applyWrites#updateResult"),
       ("uri", JStr (string/concat-all ["at://", test-did, "/app.example.record/self"])),
@@ -58,8 +49,8 @@ idle-writes address token = do
       ("validationStatus", JStr "unknown")]])]))
   commits-nothing address "a batch that misses" (do
     let value = ("value", text-record "first")
-    _ <- post address "applyWrites" token (batch-of [step "update" [("rkey", JStr "absent"), value]]) 400
-    _ <- post address "applyWrites" token (batch-of [step "delete" [("rkey", JStr "absent")]]) 400
+    _ <- post address "applyWrites" token (batch-of [batch-step "update" [("rkey", JStr "absent"), value]]) 400
+    _ <- post address "applyWrites" token (batch-of [batch-step "delete" [("rkey", JStr "absent")]]) 400
     ())
 
 -- | A batch says what became of each write, in order.
@@ -67,8 +58,8 @@ described: String -> String -> [IO, Throw String] Unit
 described address token = do
   let value = ("value", text-record "second")
   answer <- post address "applyWrites" token (batch-of [
-    step "create" [("rkey", JStr "made"), value],
-    step "update" [("rkey", JStr "self"), value]]) 200
+    batch-step "create" [("rkey", JStr "made"), value],
+    batch-step "update" [("rkey", JStr "self"), value]]) 200
   listed <- at ["results"] answer
   results <- need "results is a list" (items listed)
   case results of
@@ -76,7 +67,7 @@ described address token = do
       each (result-is "create" "made") [created]
       each (result-is "update" "self") [updated]
     _ -> throw "expected two results"
-  last <- post address "applyWrites" token (batch-of [step "delete" [("rkey", JStr "made")]]) 200
+  last <- post address "applyWrites" token (batch-of [batch-step "delete" [("rkey", JStr "made")]]) 200
   removed <- at ["results"] last
   same "a deletion" removed (array [object [("$type", JStr "com.atproto.repo.applyWrites#deleteResult")]])
 
@@ -93,14 +84,14 @@ by-name: String -> String -> Json -> [IO, Throw String] Unit
 by-name address token login = do
   each (\name -> do
     _ <- post address "putRecord" token (with-fields [("repo", JStr name)] (note "named" name)) 200
-    _ <- query address "repo.getRecord" [("repo", name), ("collection", "app.example.record"), ("rkey", "named")] 200
+    _ <- query address "repo.getRecord" (record-at name "named") 200
     _ <- query address "repo.listRecords" [("repo", name), ("collection", "app.example.record")] 200
     _ <- query address "repo.describeRepo" [("repo", name)] 200
     _ <- query address "identity.resolveHandle" [("handle", name)] 200
     _ <- procedure address "createSession" "" (with-fields [("identifier", JStr name)] login) 200
     ()) ["repository.test", "Repository.TEST"]
   _ <- post address "putRecord" token (with-fields [("repo", JStr "other.test")] (note "named" "other")) 400
-  _ <- query address "repo.getRecord" [("repo", "other.test"), ("collection", "app.example.record"), ("rkey", "named")] 400
+  _ <- query address "repo.getRecord" (record-at "other.test" "named") 400
   ()
 
 -- | A JPEG header and enough zeros to pass the older limit of 1 MB.
@@ -118,7 +109,7 @@ large-image address token = do
   cid <- text-at ["ref", "$link"] blob
   _ <- post address "putRecord" token (with-fields [("record", with-fields [("image", blob)] (text-record "photo"))] (note "photo" "")) 200
   let path = string/concat-all ["/xrpc/com.atproto.sync.getBlob?did=", test-did, "&cid=", cid]
-  got <- send address (Call { method = "GET", path, headers = [], body = None })
+  got <- get address path
   expect "the image comes back" (http/status got == 200 && http/body got == photo)
   expect "a browser never renders it" (http/header got "Content-Security-Policy" == Some "default-src 'none'; sandbox"
     && maybe False (string-starts-with "attachment;") (http/header got "Content-Disposition"))
@@ -144,7 +135,7 @@ low-keys count n = if count == 0 then [] else
 #[diverges]
 create-all: String -> String -> List String -> [IO, Throw String] Unit
 create-all address token keys = if is-empty keys then () else do
-  let made = map (\key -> step "create" [("rkey", JStr key), ("value", text-record "low")]) (take 200 keys)
+  let made = map (\key -> batch-step "create" [("rkey", JStr key), ("value", text-record "low")]) (take 200 keys)
   _ <- post address "applyWrites" token (batch-of made) 200
   create-all address token (drop 200 keys)
 

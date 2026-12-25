@@ -4,7 +4,7 @@ import category/functor ((<$>))
 import cbor (decode, encode)
 import config (read-file)
 import content
-import data/list (concat, nub)
+import data/list (concat, count, indexed, nub)
 import data/option as option
 import data/path as path
 import data/result as result
@@ -133,10 +133,8 @@ check-proof references at item = do
   proofs <-? references.proofs
   listed <-? list-field "interop" proofs
   reference <-? nth at listed
-  value <-? field "blocks" reference
-  blocks <-? texts value
-  named <-? field "blocksInProof" item
-  wanted <-? texts named
+  blocks <-? texts-field "blocks" reference
+  wanted <-? texts-field "blocksInProof" item
   verdict <-? proof-verdict item blocks
   Some (verdict && all (\cid -> elem cid blocks) wanted)
 
@@ -168,31 +166,26 @@ check-lexicon references item = case field "lexicon" item of
       Some path -> record-ok catalog path record
       None -> Some False
 
-numbered: (Nat -> Json -> Option Bool) -> Nat -> List Json -> List Case
-numbered check at listed = case listed of
-  [] -> []
-  item : rest -> (at, status (check at item)) : numbered check (at + 1) rest
+numbered: (Nat -> Json -> Option Bool) -> List Json -> List Case
+numbered check listed = map (\(at, item) -> (at, status (check at item))) (indexed listed)
 
-numbered-io: (Json -> [IO] Option Bool) -> Nat -> List Json -> [IO] List Case
-numbered-io check at listed = case listed of
-  [] -> []
-  item : rest -> do
-    verdict <- check item
-    others <- numbered-io check (at + 1) rest
-    (at, status verdict) : others
+numbered-io: (Json -> [IO] Option Bool) -> List Json -> [IO] List Case
+numbered-io check listed = gather (\(at, item) -> do
+  verdict <- check item
+  (at, status verdict)) (indexed listed)
 
 plain: (Json -> Option Bool) -> List Json -> List Case
-plain check listed = numbered (\_ item -> check item) 0 listed
+plain check listed = numbered (\_ item -> check item) listed
 
 json-cases: References -> String -> List Json -> [IO] List Case
 json-cases references name listed = case name of
-  "crypto/signature-fixtures.json" -> numbered-io check-signature 0 listed
-  "crypto/w3c_didkey_K256.json" -> numbered (check-did-key "K256" references) 0 listed
-  "crypto/w3c_didkey_P256.json" -> numbered (check-did-key "P256" references) 0 listed
+  "crypto/signature-fixtures.json" -> numbered-io check-signature listed
+  "crypto/w3c_didkey_K256.json" -> numbered (check-did-key "K256" references) listed
+  "crypto/w3c_didkey_P256.json" -> numbered (check-did-key "P256" references) listed
   "data-model/data-model-fixtures.json" -> plain check-block listed
   "data-model/data-model-valid.json" -> plain model-verdict listed
   "data-model/data-model-invalid.json" -> plain (\item -> agrees False (model-verdict item)) listed
-  "firehose/commit-proof-fixtures.json" -> numbered (check-proof references) 0 listed
+  "firehose/commit-proof-fixtures.json" -> numbered (check-proof references) listed
   "mst/common_prefix.json" -> plain shared-prefix listed
   "mst/key_heights.json" -> plain listed-height listed
   _ ->
@@ -202,7 +195,7 @@ json-cases references name listed = case name of
 lexicon-cases: References -> Bool -> List Json -> [IO] List Case
 lexicon-cases references valid listed = numbered-io (\item -> do
   verdict <- check-lexicon references item
-  agrees valid verdict) 0 listed
+  agrees valid verdict) listed
 
 text-cases: String -> List String -> List Case
 text-cases name lines =
@@ -211,8 +204,8 @@ text-cases name lines =
     kind = option/from "" (head (string-split-on "_" file))
     valid = string-ends-with "_valid.txt" file
     judge = \line -> if name == "mst/example_keys.txt" then status (example-height line) else check-text kind valid line
-  in filter-map (\(at, line) -> if line == "" || string-starts-with "#" line then None else Some (at, judge line))
-    (zip (iterate (length-nat lines) (_ + 1) 1) lines)
+  in filter-map (\(at, line) -> if line == "" || string-starts-with "#" line then None else Some (at + 1, judge line))
+    (indexed lines)
 
 last-part: List String -> String
 last-part parts = option/from "" (last parts)
@@ -291,7 +284,7 @@ all-cases: List File -> List Case
 all-cases files = concat-map snd files
 
 tally: String -> List Case -> Nat
-tally state cases = length-nat (filter (\(_, found) -> found == state) cases)
+tally state cases = count (\(_, found) -> found == state) cases
 
 row: String -> List Case -> String
 row label cases = string/concat-all [

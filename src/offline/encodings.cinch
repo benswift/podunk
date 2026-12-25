@@ -74,7 +74,7 @@ bytes-record text = object [("b", object [("$bytes", JStr text)])]
 base64-spellings: test/Case
 base64-spellings = test/Case "Base64 spellings of $bytes" (\_ -> concat [
   map (\text -> assert text (encoded (bytes-record text) == encoded (bytes-record "aGk"))) ["aGk=", "aGl", "aGl="],
-  [assert "123" (is-some (encoded (bytes-record "123")))],
+  map (\text -> assert text (is-some (encoded (bytes-record text)))) ["aGk", "123"],
   map (\text -> assert text (is-none (encoded (bytes-record text))))
     ["a", "=", "aGk==", "aGk=aGk=", "aG-_", "aG k", "aGk\n", "\raGk"]])
 

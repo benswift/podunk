@@ -13,7 +13,7 @@ export cases, browser-cases, consent
 public-client: [IO, Throw String] Unit
 public-client = do
   with-folder (\root -> do
-    let reference = Launch { program = "node", args = ["tools/pds/start.mjs", root], folder = None, env = [("LOG_ENABLED", "false")] }
+    let reference = official-pds root []
     with-server reference pushed)
   with-account (\account -> serve account (\address -> do
     pushed address
@@ -37,12 +37,9 @@ built-consent: List String -> [IO, Throw String] Unit
 built-consent = consent ".work/server" "tools" "deploy/ClientCaddyfile"
 
 cases: [IO] List test/Case
-cases = do
-  client <- scenario "a public client" public-client
-  approval <- scenario "consent and scoped writes" (built-consent [])
-  [client, approval]
+cases = scenarios [
+  ("a public client", \_ -> public-client),
+  ("consent and scoped writes", \_ -> built-consent [])]
 
 browser-cases: [IO] List test/Case
-browser-cases = do
-  approval <- scenario "consent in Chromium" (built-consent ["browser"])
-  [approval]
+browser-cases = scenarios [("consent in Chromium", \_ -> built-consent ["browser"])]

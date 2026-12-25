@@ -5,7 +5,7 @@ import buffer (split-bytes)
 import category/traversable (traverse)
 import data/bytes as bytes
 import data/bytes/build as build
-import data/list (find-map)
+import data/list (count, find-map)
 import data/string as string
 import effect/clock (monotonic-ns)
 import effect/net (Socket)
@@ -16,9 +16,9 @@ import live/harness
 import live/local
 import live/sockets
 import live/web
-import live/workload (filled, median, micros)
+import live/workload (median, micros)
 import numbers
-import raw-json (array, object)
+import offline/inputs (gather)
 
 export cases, besieged
 
@@ -46,13 +46,6 @@ gathering headers port query count opened action =
 -- | The header line in which Caddy names a client.
 forwarded: String -> String
 forwarded address = string/concat-all ["X-Forwarded-For: ", address, "\r\n"]
-
-events: Nat -> Socket -> [IO, Throw String] List Bytes
-events count sock = if count == 0 then [] else do
-  frame <- read-frame sock
-  expect "the server sends an event" (frame.kind == 130)
-  others <- events (count - 1) sock
-  Cons frame.payload others
 
 -- | Check that each subscriber gets the same events next, and give them.
 same-events: Nat -> List Socket -> [IO, Throw String] List Bytes
@@ -145,11 +138,9 @@ siege = with-account (\account -> serve account (\address -> do
 -- number makes their text differ from the last ones.
 bulk: String -> String -> (operation: String) -> Nat -> [IO, Throw String] Unit
 bulk address token operation number = do
-  let value = text-record (filled 60000 "x" <> nat-to-string number)
-  let one key = object [("$type", JStr ("com.atproto.repo.applyWrites#" <> operation)),
-        ("collection", JStr "app.example.record"), ("rkey", JStr (nat-to-string key)), ("value", value)]
-  let writes = array (map one (iterate 14 (_ + 1) 0))
-  _ <- post address "applyWrites" token (object [("repo", JStr test-did), ("writes", writes)]) 200
+  let value = text-record (string/repeat 60000 "x" <> nat-to-string number)
+  let one key = batch-step operation [("rkey", JStr (nat-to-string key)), ("value", value)]
+  _ <- post address "applyWrites" token (batch-of (map one [1 ..14])) 200
   ()
 
 -- | Send one large event to a subscriber that reads. Gives its size, and in
@@ -174,7 +165,7 @@ until-late address token reader silent left =
   else do
     (size, asked, told) <- large-event address token reader left
     expect (string/concat-all ["a request takes ", string/from-u64 asked, " ms"]) (asked < 8000)
-    let late = length-nat (filter (_ > 3000) [asked, told])
+    let late = count (_ > 3000) [asked, told]
     others <- until-late address token reader (saturating-sub silent late) (left - 1)
     size + others
 
@@ -200,7 +191,7 @@ full-house: [IO, Throw String] Unit
 full-house = with-account (\account -> serve account (\address -> do
   token <- token-of account
   port <- port-of address
-  each (write address token) (map nat-to-string (iterate 40 (_ + 1) 0))
+  each (write address token) (map nat-to-string [1 ..40])
   alone <- read-time address
   let slower name most taken = expect (string/concat-all ["a small read takes ", nat-to-string taken, " microseconds beside ", name,
         " and ", nat-to-string alone, " alone"]) (taken < alone + most)
@@ -221,8 +212,7 @@ full-house = with-account (\account -> serve account (\address -> do
 unfinished: [IO, Throw String] Unit
 unfinished = with-account (\account -> serve account (\address -> do
   port <- port-of address
-  parts <- need "a ping in two parts" (split-bytes 1 ping)
-  let (first, others) = parts
+  (first, others) <- need "a ping in two parts" (split-bytes 1 ping)
   audience port "" 8 [] (\eight -> do
     each (\sock -> write-bytes sock first) eight
     prompt-reads address
@@ -247,14 +237,13 @@ read-time address = do
     start <- monotonic-ns
     _ <- query address "sync.getLatestCommit" owner 200
     end <- monotonic-ns
-    micros start end) (iterate 50 (_ + 1) 0)
+    micros start end) [1 ..50]
   median timings
 
 cases: [IO] List test/Case
-cases = do
-  a <- scenario "a full house, and one more" crowd
-  taken <- scenario "a stranger who takes every place" siege
-  b <- scenario "a subscriber that stops reading" stalled
-  c <- scenario "reads beside a full house" full-house
-  d <- scenario "subscribers that stop inside a frame" unfinished
-  [a, taken, b, c, d]
+cases = scenarios [
+  ("a full house, and one more", \_ -> crowd),
+  ("a stranger who takes every place", \_ -> siege),
+  ("a subscriber that stops reading", \_ -> stalled),
+  ("reads beside a full house", \_ -> full-house),
+  ("subscribers that stop inside a frame", \_ -> unfinished)]

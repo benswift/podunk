@@ -4,7 +4,6 @@ import algebra/semigroup ((<>))
 import data/bytes as bytes
 import data/string as string
 import effect/http as http
-import effect/net (Socket)
 import effect/test as test
 import effect/throw (Throw, throw, try-throw)
 import live/bot (about, due-days, quiet, saved-merged, settings)
@@ -17,6 +16,7 @@ import live/sockets
 import live/stub
 import live/subscribers (besieged)
 import live/web
+import offline/inputs (gather)
 import raw-json (object)
 import text/json as json
 import text/scan (string-contains, string-split-on, string-starts-with, string-strip)
@@ -54,8 +54,7 @@ with-machine port reachable action = do
 -- | Run a shell command on the Machine, as the operator does.
 console: Machine -> (command: String) -> (input: String) -> [IO, Throw String] String
 console machine command input = do
-  answer <- status-of "podman" ["exec", "--interactive", "--user=root", machine.id, "sh", "-c", command] input
-  let (code, output) = answer
+  (code, output) <- status-of "podman" ["exec", "--interactive", "--user=root", machine.id, "sh", "-c", command] input
   text <- need "the command prints text" (string/from-bytes output)
   expect (string/concat-all ["on the Machine: ", command, ": ", text]) (code == 0)
   string-strip text
@@ -63,8 +62,7 @@ console machine command input = do
 -- | Whether podunk answers from outside.
 answering: Machine -> [IO] Bool
 answering machine = do
-  outcome <- try-result (send machine.address (Call {
-    method = "GET", path = "/xrpc/com.atproto.server.describeServer", headers = [], body = None }))
+  outcome <- try-result (get machine.address "/xrpc/com.atproto.server.describeServer")
   case outcome of
     Ok response -> http/status response == 200
     Err _ -> False
@@ -97,8 +95,9 @@ said machine count text = awaited ("the Machine says: " <> text) (\_ -> do
   log <- printed-by machine
   length-nat (string-split-on text log) == count + 1)
 
-new-account: Machine -> [IO, Throw String] String
-new-account machine = console machine ("/opt/podunk/fly/new-account.sh " <> public-name) ""
+-- | Make the account and give its signing key.
+new-account-on: Machine -> [IO, Throw String] String
+new-account-on machine = console machine ("/opt/podunk/fly/new-account.sh " <> public-name) ""
 
 -- | Say that the account is complete, and wait until its server answers.
 begin: Machine -> (did: String) -> [IO, Throw String] Unit
@@ -111,7 +110,7 @@ with-account-on: (Machine -> [IO, Throw String] Unit) -> [IO, Throw String] Unit
 with-account-on action = do
   port <- free-port
   with-machine port [] (\machine -> do
-    _ <- new-account machine
+    _ <- new-account-on machine
     begin machine plc-subject.did
     action machine)
 
@@ -188,13 +187,7 @@ through-fly client claimed = string/concat-all [
 replayed: Machine -> Nat -> [IO, Throw String] List Bytes
 replayed machine count = do
   port <- port-of machine.address
-  with-subscriber port "?cursor=0" (payloads count)
-
-payloads: Nat -> Socket -> [IO, Throw String] List Bytes
-payloads count sock = if count == 0 then [] else do
-  frame <- read-frame sock
-  rest <- payloads (count - 1) sock
-  frame.payload : rest
+  with-subscriber port "?cursor=0" (events count)
 
 commit-number: List Bytes -> [Throw String] Nat
 commit-number events = need "a commit" (do
@@ -239,7 +232,7 @@ held = do
     said machine 1 "Waiting until"
     early <- answering machine
     expect "nothing answers without an account" (not early)
-    _ <- new-account machine
+    _ <- new-account-on machine
     begin machine plc-subject.did
     _ <- console machine "touch /data/hold" ""
     restart machine
@@ -275,9 +268,8 @@ within network action = do
 -- | What compare.sh says is missing from the relay or the AppView.
 missing: Network -> Machine -> Subject -> [IO, Throw String] String
 missing network machine subject = do
-  answer <- status-of "sh" ["-c", "exec \"$@\" 2>&1", "sh", "tools/compare.sh",
+  (code, output) <- status-of "sh" ["-c", "exec \"$@\" 2>&1", "sh", "tools/compare.sh",
     machine.address, subject.did, network.relay.address, network.stub] ""
-  let (code, output) = answer
   text <- need "compare.sh prints text" (string/from-bytes output)
   expect ("compare.sh explains its status: " <> text) ((code == 0) == (text == ""))
   text
@@ -289,7 +281,7 @@ run-bot machine = console machine
 -- | From an empty volume to an account that the relay follows.
 launched: Network -> Machine -> [IO, Throw String] Subject
 launched network machine = do
-  signing <- new-account machine
+  signing <- new-account-on machine
   did <- register (Subject { did = "", name = public-name, host = Some public-name }) signing network.home network.directory
   let subject = Subject { did, name = public-name, host = Some public-name }
   _ <- console machine "cat >/data/podunk/bot.json" (settings network.stub network.stub network.stub network.relay.address)
@@ -297,8 +289,7 @@ launched network machine = do
   agrees subject network.directory machine.address
   early <- missing network machine subject
   expect ("the relay doesn't know the account: " <> early) (string-contains "the relay has nothing" early)
-  requested <- status-with "goat" ["relay", "host", "request-crawl", public-name] [("ATP_RELAY_HOST", network.relay.address)] ""
-  let (accepted, _) = requested
+  (accepted, _) <- status-with "goat" ["relay", "host", "request-crawl", public-name] [("ATP_RELAY_HOST", network.relay.address)] ""
   expect "the relay accepts the server" (accepted == 0)
   ready <- read-line network.relay.server
   expect "the relay subscribes" (ready == "subscribed")
@@ -356,8 +347,8 @@ saved = ["signing.pem", "mldsa.seed", "mldsa.pub", "bot.json"]
 
 -- | Make the hourly copy and add the saved files. The Machine then writes a
 -- record that is in no copy.
-kept: Network -> Machine -> Subject -> [IO, Throw String] Unit
-kept network machine subject = do
+backed-up: Network -> Machine -> Subject -> [IO, Throw String] Unit
+backed-up network machine subject = do
   let home = network.home
   run "tools/copy.sh" [machine.address, string/concat-all [network.directory, "/", subject.did], home <> "/copy"]
   each (\name -> ignore (podman ["cp", string/concat-all [machine.id, ":/data/podunk/", name], home])) saved
@@ -402,21 +393,15 @@ rehearsal = with-network (\network -> do
   subject <- within network (\machine -> do
     subject <- launched network machine
     introduced network machine subject
-    kept network machine subject
+    backed-up network machine subject
     subject)
   within network (\machine -> do
     returned network subject machine
     retired network subject machine))
 
-port-text: String -> [Throw String] String
-port-text address = do
-  port <- port-of address
-  string/from-u64 port
-
 cases: [IO] List test/Case
-cases = do
-  a <- scenario "what the image for Fly exposes" exposure
-  b <- scenario "the image after a restart" restarts
-  c <- scenario "an account that isn't ready" held
-  d <- scenario "a launch and a restore without the live network" rehearsal
-  [a, b, c, d]
+cases = scenarios [
+  ("what the image for Fly exposes", \_ -> exposure),
+  ("the image after a restart", \_ -> restarts),
+  ("an account that isn't ready", \_ -> held),
+  ("a launch and a restore without the live network", \_ -> rehearsal)]

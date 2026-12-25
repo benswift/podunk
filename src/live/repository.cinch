@@ -24,7 +24,7 @@ import live/local
 import live/web
 import model
 import numbers
-import offline/inputs (load)
+import offline/inputs (gather, load)
 import raw-json (array, items, members, object, text-field)
 import repo-path
 import repository (VerifiedRepo, verify-repo)
@@ -44,14 +44,10 @@ describe = "/xrpc/com.atproto.server.describeServer"
 collection: String
 collection = "app.example.record"
 
--- | The parameters that name a record in the test collection.
-record-at: String -> String -> List (String, String)
-record-at did key = [("repo", did), ("collection", collection), ("rkey", key)]
-
 -- | The endpoints that need no account.
 description: String -> [IO, Throw String] Unit
 description address = do
-  response <- send address (Call { method = "GET", path = describe, headers = [], body = None })
+  response <- get address describe
   expect "describeServer succeeds" (http/status response == 200 && is-json response)
   server <- body-json response
   did <- text-at ["did"] server
@@ -116,7 +112,7 @@ workflow address did token = do
 -- | The official PDS and Podunk give the same records the same CIDs.
 compared: [IO, Throw String] Unit
 compared = with-folder (\root -> do
-  let reference = Launch { program = "node", args = ["tools/pds/start.mjs", root], folder = None, env = [("LOG_ENABLED", "false")] }
+  let reference = official-pds root []
   expected <- with-server reference (\address -> do
     description address
     session <- load-json (root <> "/session.json")
@@ -152,17 +148,9 @@ exported = do
   samples <- need "the fixture is a list" (do
     listed <-? found
     items listed)
-  signed <- signed-again samples
+  signed <- gather sign-sample samples
   _ <- output-of "node" ["tools/reference/import.mjs"] (json/print (array signed))
   ()
-
-signed-again: List Json -> [IO, Throw String] (List Json)
-signed-again samples = case samples of
-  [] -> []
-  sample : rest -> do
-    one <- sign-sample sample
-    others <- signed-again rest
-    one : others
 
 sign-sample: Json -> [IO, Throw String] Json
 sign-sample sample = do
@@ -213,11 +201,11 @@ signed-sample root keys sample = do
     rejected address "sync.getRepo" (("since", rev) : owner) "InvalidRequest")
   with-server launch (\address -> is-latest address head)
   other <- need "a different key" (find (_ /= key) keys)
-  ends-with 4 root program ["did:web:other.test", key, file]
-  ends-with 4 root program [test-did, other, file]
+  exits-with 4 root program ["did:web:other.test", key, file]
+  exits-with 4 root program [test-did, other, file]
   shorter <- without-last archive
   store file shorter
-  ends-with 4 root program args
+  exits-with 4 root program args
 
 is-latest: String -> Json -> [IO, Throw String] Unit
 is-latest address head = do
@@ -263,7 +251,7 @@ spki-prefix = "308207b2300b0609608648016503040312038207a100"
 -- | OpenSSL and the operator's tool verify the signature of an archive.
 attested: String -> String -> Bytes -> [IO, Throw String] Unit
 attested address account archive = do
-  response <- send address (Call { method = "GET", path = "/local/archive.mldsa65", headers = [], body = None })
+  response <- get address "/local/archive.mldsa65"
   expect "the signature is served" (http/status response == 200
     && http/header response "Content-Type" == Some "application/octet-stream")
   let sig = http/body response
@@ -292,8 +280,7 @@ attested address account archive = do
 
 unverified: List String -> [IO, Throw String] Unit
 unverified check = do
-  result <- status-of ".work/pq" check ""
-  let (code, _) = result
+  (code, _) <- status-of ".work/pq" check ""
   expect "a damaged backup fails verification" (code == 1)
 
 -- | The history holds each captured archive, and its last row is the head.
@@ -341,7 +328,7 @@ first-writes account token address = do
   let create = with-target "self" [("record", text-record "first")]
   each (\bad -> do
     answer <- post address "createRecord" bad create 401
-    fails-with "AuthenticationRequired" answer) ["", string/join (map (const-text "0") (iterate 64 (_ + 1) 0)) ""]
+    fails-with "AuthenticationRequired" answer) ["", string/repeat 64 "0"]
   is-latest address start.head
   made <- post address "createRecord" token (with-fields [("swapCommit", JStr first)] create) 200
   uri <- text-at ["uri"] made
@@ -368,9 +355,6 @@ first-writes account token address = do
   is-latest address replaced.head
   (captures, after)
 
-const-text: String -> Nat -> String
-const-text text _ = text
-
 bad-write: String -> String -> String -> Json -> (String, String, Json) -> [IO, Throw String] Unit
 bad-write address token error body (operation, name, value) = do
   answer <- post address operation token (with-fields [(name, value)] body) 400
@@ -391,9 +375,7 @@ deletion account token cid head address = do
 data Step = { action: String, key: String, value: Option Json }
 
 step-json: Step -> Json
-step-json step = object (concat [
-  [("$type", JStr ("com.atproto.repo.applyWrites#" <> step.action)), ("collection", JStr collection), ("rkey", JStr step.key)],
-  maybe [] (\value -> [("value", value)]) step.value])
+step-json step = batch-step step.action (("rkey", JStr step.key) : maybe [] (\value -> [("value", value)]) step.value)
 
 apply-step: List (String, Json) -> Step -> List (String, Json)
 apply-step state step =
@@ -404,7 +386,7 @@ apply-step state step =
 
 batch: String -> String -> String -> List (String, Json) -> List Step -> [IO, Throw String] Capture
 batch account token address before steps = do
-  result <- post address "applyWrites" token (object [("repo", JStr test-did), ("writes", array (map step-json steps))]) 200
+  result <- post address "applyWrites" token (batch-of (map step-json steps)) 200
   item <- capture address account (foldl apply-step before steps)
   commit-of result item
   item
@@ -422,7 +404,7 @@ batches account token address = do
   key <- text-at ["commit", "rev"] made
   expect "a generated key is the revision" (string-ends-with ("/" <> key) uri)
   one <- capture address account [(collection <> "/" <> key, text-record "first")]
-  two <- batch account token address one.records (map numbered-record (iterate 24 (_ + 1) 0))
+  two <- batch account token address one.records (map numbered-record [0 ..23])
   let second = Some (text-record "second")
   three <- batch account token address two.records [
     Step { action = "delete", key, value = None },
@@ -434,11 +416,8 @@ batches account token address = do
 -- | The account's signing identity, from its DID document.
 published-identity: String -> [IO, Throw String] Identity
 published-identity address = do
-  document <- document-of web-subject address
-  methods <- at ["verificationMethod"] document
-  method <- need "a verification method" (first-item methods)
-  key <- text-at ["publicKeyMultibase"] method
-  need "a signing key" (parse-identity test-did ("did:key:" <> key))
+  key <- signing-key web-subject address
+  need "a signing key" (parse-identity test-did key)
 
 verified: Identity -> Bytes -> [IO, Throw String] VerifiedRepo
 verified signer archive = do
@@ -502,11 +481,9 @@ hybrid-tls account address = do
   let connect group = status-of "sh" ["-c", "log=$1; shift; exec openssl s_client \"$@\" 2>\"$log\"", "sh", log,
         "-brief", "-ign_eof", "-connect", port, "-verify_ip", "127.0.0.1", "-verify_return_error",
         "-CAfile", account <> "/tls.crt", "-tls1_3", "-groups", group] request
-  classical <- connect "X25519"
-  let (failed, nothing) = classical
+  (failed, nothing) <- connect "X25519"
   expect "a classical key exchange fails" (failed /= 0 && bytes/len nothing == 0)
-  hybrid <- connect "X25519MLKEM768"
-  let (code, reply) = hybrid
+  (code, reply) <- connect "X25519MLKEM768"
   report <- load-text log
   expect ("the hybrid key exchange succeeds: " <> report)
     (code == 0 && string-contains "Verification: OK" report && string-contains "TLSv1.3" report)
@@ -526,7 +503,7 @@ tampered account program = do
       "CREATE TABLE saved AS SELECT archive FROM head_v1;",
       "UPDATE head_v1 SET archive = CAST(iif(substr(archive, 1, 1) = x'00', x'01', x'00') || substr(archive, 2) AS BLOB)"])
     ())
-  ends-with 4 account program start
+  exits-with 4 account program start
   with-database account (\db -> do
     _ <- sql db "UPDATE head_v1 SET archive = (SELECT archive FROM saved); DROP TABLE saved"
     ())
@@ -534,7 +511,7 @@ tampered account program = do
   trusted <- load-bytes pin
   changed <- with-first-changed trusted
   store pin changed
-  ends-with 4 account program start
+  exits-with 4 account program start
   store pin trusted
 
 -- | Upgrade an account from before signatures and event times.
@@ -546,10 +523,10 @@ upgraded account token program = do
       "UPDATE head_v1 SET archive = substr(archive, ", nat-to-string (proof-size + 1), ");",
       "DROP TRIGGER history_stamp; DROP TABLE history_time_v1"])
     ())
-  ends-with 4 account program ["local", test-did]
-  ends-with 4 account program ["upgrade", "did:web:wrong.test"]
-  ends-with 0 account program ["upgrade", test-did]
-  ends-with 4 account program ["upgrade", test-did]
+  exits-with 4 account program ["local", test-did]
+  exits-with 4 account program ["upgrade", "did:web:wrong.test"]
+  exits-with 0 account program ["upgrade", test-did]
+  exits-with 4 account program ["upgrade", test-did]
   serve account (\address -> do
     exported <- query-as car-type address "sync.getRepo" owner 200
     expect "an upgrade keeps the archive" (exported == legacy)
@@ -564,7 +541,7 @@ pruned address account token = with-database account (\db -> do
   expect "an upgrade stamps the head alone" (stamped == last)
   each (\index -> do
     _ <- post address "putRecord" token (note "self" (nat-to-string index)) 200
-    ()) (iterate 65 (_ + 1) 0)
+    ()) [1 ..65]
   let range = string/concat-all ["count(*) = 64 AND min(seq) = ", last, " + 2 AND max(seq) = ", last, " + 65"]
   kept-rows <- sql db (string/concat-all ["SELECT ", range, " FROM history_v1"])
   expect "the last 64 snapshots remain" (kept-rows == "1")
@@ -579,15 +556,14 @@ writes = with-account (\account -> do
   token <- token-of account
   program <- server-path
   signer <- serve account published-identity
-  opened <- serve account (first-writes account token)
-  let (early, cid) = opened
+  (early, cid) <- serve account (first-writes account token)
   latest <- need "a last capture" (last early)
   removed <- serve account (deletion account token cid latest.head)
   final <- serve account (batches account token)
   let captures = concat [early, [removed], final]
   with-database account (\db -> recorded db captures)
   reference-check account signer captures
-  ends-with 4 account program ["local", "did:web:wrong.test"]
+  exits-with 4 account program ["local", "did:web:wrong.test"]
   secure <- launch-local account ["secure", test-did]
   with-server secure (hybrid-tls account)
   with-database account (\db -> recorded db captures)
@@ -625,7 +601,7 @@ settings = with-account (\account -> do
   each (\(name, text) -> do
     let file = string/concat-all [account, "/", name]
     store file (string/to-bytes text)
-    ends-with 4 account program ["local", test-did]
+    exits-with 4 account program ["local", test-did]
     run "rm" [file]) [("appview.port", "4000"), ("oauth.host", "client.test\n"), ("service.host", "https://podunk.test"),
       ("service.host", "Podunk.test"), ("account.handle", "not a handle")])
 
@@ -645,16 +621,15 @@ subscriptions server init = with-folder (\root -> do
   phase account "resume")
 
 cases: [IO] List test/Case
-cases = do
-  a <- scenario "a server without an account" unconfigured
-  b <- scenario "the same CIDs as the official PDS" compared
-  c <- scenario "serving signed repositories" snapshots
-  h <- scenario "TypeScript reads repositories signed in Cinch" exported
-  d <- scenario "writes, rollback, events, TLS and upgrade" writes
-  e <- scenario "the official client" (client web-subject)
-  j <- scenario "the official client with a did:plc account" (client plc-subject)
-  f <- scenario "discovery on a server with a public name" discovery
-  k <- scenario "discovery and settings on a chosen port" settings
-  g <- scenario "live and replayed subscriptions" (subscriptions ".work/server" "tools/init-local.sh")
-  i <- scenario "details that clients rely on" compatibility
-  [a, b, c, h, d, e, j, f, k, g, i]
+cases = scenarios [
+  ("a server without an account", \_ -> unconfigured),
+  ("the same CIDs as the official PDS", \_ -> compared),
+  ("serving signed repositories", \_ -> snapshots),
+  ("TypeScript reads repositories signed in Cinch", \_ -> exported),
+  ("writes, rollback, events, TLS and upgrade", \_ -> writes),
+  ("the official client", \_ -> client web-subject),
+  ("the official client with a did:plc account", \_ -> client plc-subject),
+  ("discovery on a server with a public name", \_ -> discovery),
+  ("discovery and settings on a chosen port", \_ -> settings),
+  ("live and replayed subscriptions", \_ -> subscriptions ".work/server" "tools/init-local.sh"),
+  ("details that clients rely on", \_ -> compatibility)]

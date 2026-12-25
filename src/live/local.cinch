@@ -6,12 +6,13 @@ import effect/throw (Throw)
 import live/database
 import live/harness
 import live/web
-import raw-json (object)
+import raw-json (array, object)
 
 export Subject (..), web-subject, hosted-subject, plc-subject, create-account, with-subject,
   serve-subject, document-of
-export test-did, owner, new-account, with-account, serve, launch-local, node, stream, token-of,
-  login-body, target, note, text-record, signing-key, export-to
+export test-did, owner, new-account, with-account, serve, launch-local, official-pds, node, stream,
+  token-of, login-body, record-at, target, note, text-record, batch-step, batch-of, signing-key,
+  export-to
 
 test-did: String
 test-did = "did:web:repository.test"
@@ -70,6 +71,11 @@ serve-subject subject account action = do
 serve: forall a. String -> (String -> [IO, Throw String] a) -> [IO, Throw String] a
 serve account action = serve-subject web-subject account action
 
+-- | The official PDS, with its files in a folder. Its account has a did:plc, or
+-- `test-did` if the arguments are ["relay"].
+official-pds: String -> List String -> Launch
+official-pds folder args = Launch { program = "node", args = append ["tools/pds/start.mjs", folder] args, folder = None, env = [] }
+
 -- | Run a Node script, which prints its own failures.
 node: List String -> [IO, Throw String] Unit
 node args = run "node" args
@@ -89,6 +95,10 @@ login-body account = do
   password <- load-text (string/concat account "/app-password")
   object [("identifier", JStr test-did), ("password", JStr password)]
 
+-- | The parameters that name a record in the test collection.
+record-at: String -> String -> List (String, String)
+record-at did key = [("repo", did), ("collection", "app.example.record"), ("rkey", key)]
+
 -- | The members that name a record in the test collection.
 target: String -> List (String, Json)
 target key = [("repo", JStr test-did), ("collection", JStr "app.example.record"), ("rkey", JStr key)]
@@ -100,6 +110,16 @@ text-record text = object [("$type", JStr "app.example.record"), ("text", JStr t
 -- | The body that writes a record.
 note: String -> String -> Json
 note key text = object (concat [target key, [("record", text-record text)]])
+
+-- | One write of a batch to the test collection, such as a "create".
+batch-step: String -> List (String, Json) -> Json
+batch-step action added = object (concat [
+  [("$type", JStr ("com.atproto.repo.applyWrites#" <> action)), ("collection", JStr "app.example.record")],
+  added])
+
+-- | The body that applies a batch.
+batch-of: List Json -> Json
+batch-of steps = object [("repo", JStr test-did), ("writes", array steps)]
 
 -- | The DID document that a server gives for its account.
 document-of: Subject -> String -> [IO, Throw String] Json
