@@ -129,13 +129,14 @@ parse-key text = do
   _ <-? ensure (all key-char (unpack text))
   RecordKey <$> ascii/to text
 
-tid-char: Char -> Bool
-tid-char c = (c >= '2' && c <= '7') || is-ascii-lower c
+-- | The digits of base 32 in lower case, in TIDs and in did:plc names.
+base32-char: Char -> Bool
+base32-char c = (c >= '2' && c <= '7') || is-ascii-lower c
 
 parse-tid: String -> Option Tid
 parse-tid text = do
   first <-? head (unpack text)
-  _ <-? ensure (string/byte-length text == 13 && first <= 'j' && all tid-char (unpack text))
+  _ <-? ensure (string/byte-length text == 13 && first <= 'j' && all base32-char (unpack text))
   Tid <$> ascii/to text
 
 -- | Every TID is a valid record key.
@@ -196,9 +197,6 @@ parse-did text = do
   _ <-? ensure (did-end final && all did-char (unpack name))
   Some (Did text)
 
-plc-char: Char -> Bool
-plc-char c = is-ascii-lower c || (c >= '2' && c <= '7')
-
 -- | The method of a DID, if the AT Protocol allows it. A did:web identifier
 -- with a port or a path has none.
 did-method: Did -> Option Method
@@ -207,7 +205,7 @@ did-method (Did text) = do
   (method, name) <-? cut ":" rest
   case method of
     "plc" -> do
-      _ <-? ensure (string/byte-length name == 24 && all plc-char (unpack name))
+      _ <-? ensure (string/byte-length name == 24 && all base32-char (unpack name))
       Some Plc
     "web" -> Web <$> parse-hostname name
     _ -> None

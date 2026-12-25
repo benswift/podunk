@@ -1,4 +1,5 @@
 -- An account's identity and its DID document.
+import address
 import data/string as string
 import identifiers
 import raw-json (array, object, strings)
@@ -29,7 +30,7 @@ did-document identity name host =
     service = object [
       ("id", JStr "#atproto_pds"),
       ("type", JStr "AtprotoPersonalDataServer"),
-      ("serviceEndpoint", JStr (string/concat "https://" (render-hostname host)))]
+      ("serviceEndpoint", JStr (base-url (Public host)))]
   in object [
     ("id", JStr did),
     ("alsoKnownAs", strings [string/concat "at://" (render-handle name)]),

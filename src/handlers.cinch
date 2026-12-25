@@ -9,7 +9,6 @@ import config (local-handle)
 import credentials
 import data/bytes as bytes
 import data/result as result
-import data/string as string
 import formats (parse-datetime)
 import head
 import identifiers
@@ -113,7 +112,7 @@ account-response server account status route held request =
 -- | The origin for OAuth, which works over plain HTTP on this machine only.
 oauth-origin: Server -> Account -> Option String
 oauth-origin server account = case (server.address, account.transport) of
-  (Loopback port, Plain) -> Some (string/concat "http://127.0.0.1:" (string/from-u64 port))
+  (Loopback _, Plain) -> Some (base-url server.address)
   _ -> None
 
 -- | An answer that leaves the held head as it was.
