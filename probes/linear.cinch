@@ -1,0 +1,58 @@
+-- Two callers pass the same notice to a function that also has linear
+-- variables. The seed remembers linear variables by number, and the numbers
+-- change when it inlines code. Here the notice ends up with a linear variable's
+-- number, so the first call frees it and the second finds something else.
+import data/string as string
+
+data %1 Token
+  | Token Nat
+
+data Notice
+  | Quiet
+  | Message String String
+
+#[inline(never)]
+send: Token %1 -> String -> Option Token
+send (Token sent) text = if text == "" then None else Some (Token (sent + string/length text))
+
+-- | Code to inline before the notice is taken apart. Each line moves the
+-- notice's number up by one.
+padding: String -> String
+padding a =
+  let b = nat-to-string (string/length a + 1)
+      c = nat-to-string (string/length b + 1)
+      d = nat-to-string (string/length c + 1)
+      e = nat-to-string (string/length d + 1)
+      f = nat-to-string (string/length e + 1)
+      g = nat-to-string (string/length f + 1)
+      h = nat-to-string (string/length g + 1)
+  in h
+
+#[inline(never)]
+tell: Option Notice -> Token %1 -> Option Token
+tell notice token = case notice of
+  None -> send token (padding "none")
+  Some Quiet -> Some token
+  Some (Message subject body) -> do
+    a <-? send token subject
+    b <-? send a body
+    c <-? send b "and"
+    d <-? send c "so"
+    e <-? send d "on"
+    Some e
+
+#[inline(never)]
+notice-about: Nat -> Option Notice
+notice-about n = if n == 0 then None else Some (Message (nat-to-string n) (nat-to-string (n + 1)))
+
+total: Option Token %1 -> Nat
+total token = case token of
+  None -> 0
+  Some (Token sent) -> sent
+
+main: [IO] Int
+main =
+  let notice = notice-about 7
+      first = total (tell notice (Token 0))
+      second = total (tell notice (Token 0))
+  in if first == 9 && second == 9 then 0 else 1

@@ -231,8 +231,13 @@ or make it go away. With `CINCH_BASE_ARTIFACT=0` the seed compiles the library
 into the program, which takes as long. tools/build-native.sh does that for the
 live tests.
 
-tools/build-native.sh builds a copy of the source in which `data %1` is `data`, and
-`mise run check` checks the types as they are written.
+In a function that holds a linear value, the seed can free another value that is
+still in use. The program then crashes or gives a wrong result. The seed lists
+each function's linear variables by number, and later passes renumber the
+variables without updating the list. probes/linear.cinch is an example.
+tools/build-native.sh therefore builds a copy of the source in which `data %1` is
+`data`, and `mise run check` checks the types as they are written. Once the seed
+is fixed, `mise run probes` fails and the copy can go.
 
 With `CINCH_RC_DEBUG=1` in its environment, a program ends with status 71 when it
 uses freed memory. The live tests set this for every program they start.

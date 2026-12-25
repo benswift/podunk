@@ -9,8 +9,9 @@ clang -Wall -Wextra -Werror -I"$(pkg-config --variable=includedir libcrypto)" -c
 clang -Wall -Wextra -Werror -I"$(pkg-config --variable=includedir libcrypto)" -c native/sign.c -o ".work/$1-sign.o"
 clang -Wall -Wextra -Werror -I"$(pkg-config --variable=includedir icu-uc)" -c native/graphemes.c -o ".work/$1-graphemes.o"
 target=$1
-# Build from a copy of the source without linear types. `mise run check` checks
-# the types as they are written.
+# In a function that holds a linear value, the seed can free another value that
+# is still in use. Build from a copy of the source without linear types. `mise
+# run check` checks the types as they are written. See "Building" in CINCH.md.
 copy=.work/$target-source
 rm -rf "$copy"
 (cd src && find . -name '*.cinch') | while read -r file; do
