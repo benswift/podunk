@@ -5,7 +5,7 @@ tools/cinch-revision at the head of upstream's `main`.
 
 Upstream recommends its self-hosted compiler and keeps the seed as the first step
 in building that compiler. The self-hosted compiler can't build podunk yet. At
-c8348fcc, checking the server with it stops for these reasons:
+970e0380, checking the server with it stops for these reasons:
 
 - `deriving (Eq)`, `ToJSON` and `FromJSON` fail with E-META-UNHANDLED-DERIVE. The
   seed loads the library's derivers by itself.
