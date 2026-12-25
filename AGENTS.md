@@ -21,6 +21,7 @@ the next increment.
 - Regenerate conformance results with `mise run conformance`. Update the roadmap
   and record significant compiler findings in [CINCH.md](CINCH.md).
 - File a possible Cinch or AT Protocol bug as an issue in this repository,
-  labelled `possible upstream bug`. Ben decides what to report upstream. Tell
-  him about a security bug privately instead of filing it.
+  labelled `possible upstream bug`. Once it's confirmed, draft a public issue or
+  pull request for upstream and show Ben the text before you post it. If a bug is
+  obviously security critical, file nothing and tell him privately.
 - Commit small increments locally with scoped subjects. Leave pushing to Ben.
