@@ -363,8 +363,8 @@ unpacked development package.
 
 ## Calling C
 
-A `Bytes` buffer is passed by address, so it has to outlive the call. `hold` in
-src/buffer.cinch keeps it alive. The compiler must not inline it.
+A `Bytes` buffer is passed by address, so it has to outlive the call. Wrap the
+call in `with-alive` from `foreign/managed`.
 
 `net/accept` has no time limit. While a subscriber is connected, native/accept.c
 calls the pinned runtime's `cinch_net_tcp_accept` on a pthread, so that the

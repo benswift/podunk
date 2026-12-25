@@ -1,7 +1,7 @@
--- Copying byte ranges, and passing buffers to C.
+-- Copying byte ranges.
 import data/bytes as bytes
 
-export slice, try-slice, split-bytes, hold
+export slice, try-slice, split-bytes
 
 -- | Copy a range the caller has already proved to be in bounds.
 slice: (start + size <= bytes/len input) => (input: Bytes) -> (start: Nat) -> (size: Nat) -> { out: Bytes | bytes/len out == size }
@@ -20,8 +20,3 @@ try-slice input start size =
 split-bytes: Nat -> Bytes -> Option (Bytes, Bytes)
 split-bytes n input =
   if n <= bytes/len input then Some (slice input 0 n, slice input n (bytes/len input - n)) else None
-
--- | Keep a buffer alive until a foreign call that borrowed its address returns.
-#[inline(never)]
-hold: forall a. Bytes -> a -> a
-hold buffer result = let _ = bytes/len buffer in result

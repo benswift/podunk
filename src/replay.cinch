@@ -6,6 +6,7 @@ import data/bytes as bytes
 import data/nat as nat
 import data/string as string
 import event
+import foreign/managed (with-alive)
 import formats (parse-datetime)
 import head
 import identity
@@ -76,7 +77,7 @@ read-row read position = do
   n <-? nat/checked-from-i64 size
   if n == 0 then Some NoRow else do
     let raw = bytes/new n
-    count <- hold raw (read seq (bytes-data raw) size)
+    count <- with-alive raw (read seq (bytes-data raw) size)
     _ <-? ensure (count == size)
     (written, payload) <-? split-bytes 24 raw
     text <-? string/from-bytes written

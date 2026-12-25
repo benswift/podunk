@@ -1,10 +1,11 @@
 -- Public keys, their `did:key` spelling and ECDSA verification.
 import base58
-import buffer (hold, slice)
+import buffer (slice)
 import check
 import data/bytes as bytes
 import data/bytes/build as build
 import data/string as string
+import foreign/managed (with-alive)
 import strings (strip-prefix)
 
 export Curve (..), parse-algorithm, curve-code
@@ -107,7 +108,7 @@ curve-code curve = case curve of
 verify: PublicKey -> Bytes -> Signature -> [IO] Verdict
 verify key message (Signature sig) = do
   let point = key-point key
-  status <- hold point (hold message (hold sig (verify-raw (curve-code key.curve)
+  status <- with-alive point (with-alive message (with-alive sig (verify-raw (curve-code key.curve)
     (bytes-data point) (bytes/len-i64 point)
     (bytes-data message) (bytes/len-i64 message)
     (bytes-data sig) (bytes/len-i64 sig))))

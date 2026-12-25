@@ -1,10 +1,11 @@
 -- Signing keys. OpenSSL owns the private key and only the public key and
 -- signature cross back into Cinch.
 import base58
-import buffer (hold, slice)
+import buffer (slice)
 import check
 import data/bytes as bytes
 import data/string as string
+import foreign/managed (with-alive)
 import signatures
 import strings (strip-prefix)
 
@@ -37,7 +38,7 @@ address lease = case lease of
 sign: Curve -> Ref Lease -> Bytes -> [IO] Option Signed
 sign curve lease message = do
   let output = bytes/new 97
-  status <- hold message (hold output (sign-raw (address lease)
+  status <- with-alive message (with-alive output (sign-raw (address lease)
     (bytes-data message) (bytes/len-i64 message)
     (bytes-data output) (bytes/len-i64 output)))
   if status /= 1 then None else do
@@ -87,7 +88,7 @@ parse-rotation-key text = do
 
 sign-rotation: RotationKey -> Bytes -> [IO] Option Signed
 sign-rotation (RotationKey secret) message = do
-  key <- hold secret (secret-key (bytes-data secret) (bytes/len-i64 secret))
+  key <- with-alive secret (secret-key (bytes-data secret) (bytes/len-i64 secret))
   sign-and-release P256 key message
 
 rotation-public: RotationKey -> [IO] Option PublicKey

@@ -1,8 +1,8 @@
 -- Lines for whoever runs a program.
 import algebra/semigroup ((<>))
-import buffer (hold)
 import data/bytes as bytes
 import data/string as string
+import foreign/managed (with-alive)
 
 export say, complain
 
@@ -16,4 +16,4 @@ foreign import ccall "write" write-raw: I64 -> I64 -> I64 -> [IO] I64
 complain: String -> [IO] Unit
 complain message = do
   let line = string/to-bytes (message <> "\n")
-  ignore (hold line (write-raw 2 (bytes-data line) (bytes/len-i64 line)))
+  ignore (with-alive line (write-raw 2 (bytes-data line) (bytes/len-i64 line)))

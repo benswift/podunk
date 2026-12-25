@@ -1,6 +1,5 @@
 -- App-password sessions. Tokens are signed JWTs, and SQLite holds a digest
 -- of each one that can still be used.
-import buffer (hold)
 import category/functor ((<$>))
 import check
 import clock
@@ -13,6 +12,7 @@ import data/nat as nat
 import data/result as result
 import data/string as string
 import effect/random as random
+import foreign/managed (with-alive)
 import identifiers
 import jwt
 import raw-json (object, parse, text-field)
@@ -84,7 +84,7 @@ run statement now = do
   issued <-? instant now
   access-expiry <-? instant (now + lifetime AccessToken)
   refresh-expiry <-? instant (now + lifetime RefreshToken)
-  status <- hold hashes (session-raw code (bytes-data hashes) (bytes/len-i64 hashes) issued access-expiry refresh-expiry)
+  status <- with-alive hashes (session-raw code (bytes-data hashes) (bytes/len-i64 hashes) issued access-expiry refresh-expiry)
   case status of
     1 -> Ok ()
     0 -> Err InvalidToken

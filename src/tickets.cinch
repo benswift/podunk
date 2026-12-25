@@ -5,6 +5,7 @@ import data/bytes as bytes
 import data/nat as nat
 import data/result as result
 import data/string as string
+import foreign/managed (with-alive)
 import text/json/types (FromJSON, ToJSON, either-decode-string, encode-string)
 
 export Table (..), TicketError (..), issue, peek, consume, consume-pair
@@ -45,7 +46,7 @@ run operation table name buffer now = do
   let key = sha256-bytes (string/to-bytes (string/concat table.prefix name))
   stamp <-? nat/checked-to-i64 now
   expiry <-? nat/checked-to-i64 (now + table.lifetime)
-  status <- hold key (hold buffer (ticket-raw (operation-code operation)
+  status <- with-alive key (with-alive buffer (ticket-raw (operation-code operation)
     (bytes-data key) (bytes/len-i64 key)
     (bytes-data buffer) (bytes/len-i64 buffer)
     stamp expiry))
