@@ -1,5 +1,6 @@
 -- The subscribers that follow the events. They share the only thread with
 -- ordinary requests, so each step here must be short.
+import data/list as list
 import data/nat as nat
 import data/time/duration (from-millis)
 import effect/time (Deadline, deadline-after, deadline-expired)
@@ -38,7 +39,7 @@ admit network channel last subscribers = do
 -- as many, the one that the newest of their subscribers comes from.
 busiest: (newcomer: Network) -> List Network -> Network
 busiest newcomer networks =
-  let count network = length-nat (filter (_ == network) (newcomer : networks))
+  let count network = list/count (_ == network) (newcomer : networks)
   in foldl (\most network -> if count network >= count most then network else most) newcomer networks
 
 networks: Ref (List Subscriber) -> List Network
