@@ -45,15 +45,29 @@ static const char convert[] =
     "DROP TABLE IF EXISTS account_event_v1;DROP TABLE IF EXISTS history_time_v1;"
     "DROP TABLE history_v1;";
 
-// Make the tables that are missing and convert old ones in one transaction.
-// After a failure, closing the store undoes all of it.
-static int prepare(sqlite3 *db) {
+// Whether a table exists. Without a column, SQLite only looks for the table.
+static int has_table(sqlite3 *db, const char *name) {
+    return sqlite3_table_column_metadata(db, NULL, name, NULL, NULL, NULL, NULL, NULL, NULL) == SQLITE_OK;
+}
+
+// Whether a database has nothing in it, as a new file does.
+static int is_empty(sqlite3 *db) {
+    sqlite3_stmt *stmt = NULL;
+    int rc = sqlite3_prepare_v2(db, "SELECT 1 FROM sqlite_schema", -1, &stmt, NULL);
+    if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE;
+}
+
+// Make the tables that are missing and convert old ones in one transaction. A
+// database without our head table is from a later version or from something else,
+// so leave it as it is. After a failure, closing the store undoes everything.
+static int prepare(sqlite3 *db, int create) {
     if (sqlite3_exec(db, "BEGIN IMMEDIATE", NULL, NULL, NULL) != SQLITE_OK ||
+        !(has_table(db, "head_v1") || (create && is_empty(db))) ||
         sqlite3_exec(db, schema, NULL, NULL, NULL) != SQLITE_OK)
         return 0;
-    // Without a column, this only asks whether the table exists.
-    int old = sqlite3_table_column_metadata(db, NULL, "history_v1", NULL,
-                                            NULL, NULL, NULL, NULL, NULL) == SQLITE_OK;
+    int old = has_table(db, "history_v1");
     if ((old && sqlite3_exec(db, convert, NULL, NULL, NULL) != SQLITE_OK) ||
         sqlite3_exec(db, "COMMIT", NULL, NULL, NULL) != SQLITE_OK)
         return 0;
@@ -62,19 +76,20 @@ static int prepare(sqlite3 *db) {
     return 1;
 }
 
-// All paths are relative to the operator's private account directory. The first
-// call makes any table that is missing. If the file disappears after that, later
-// calls fail, and never start an empty account.
+// All paths are relative to the operator's private account directory. Only a
+// caller that creates an account makes the file. Without one every other call
+// fails, so a lost database never becomes an empty account. The first call makes
+// any table that is missing.
 // The server has one thread, so a plain flag will do.
-static sqlite3 *open_store(void) {
+static sqlite3 *open_store(int create) {
     static int prepared = 0;
     struct stat dir;
     if (stat(".", &dir) || dir.st_uid != geteuid() || (dir.st_mode & 077)) return NULL;
     sqlite3 *db = NULL;
-    int flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW | (prepared ? 0 : SQLITE_OPEN_CREATE);
+    int flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW | (create ? SQLITE_OPEN_CREATE : 0);
     if (sqlite3_open_v2("repo.sqlite", &db, flags, NULL) == SQLITE_OK &&
         sqlite3_exec(db, "PRAGMA synchronous=FULL", NULL, NULL, NULL) == SQLITE_OK &&
-        (prepared || prepare(db))) {
+        (prepared || prepare(db, create))) {
         prepared = 1;
         return db;
     }
@@ -83,8 +98,8 @@ static sqlite3 *open_store(void) {
 }
 
 // Open the store for several changes that happen together or not at all.
-static sqlite3 *begin(void) {
-    sqlite3 *db = open_store();
+static sqlite3 *begin(int create) {
+    sqlite3 *db = open_store(create);
     if (db && sqlite3_exec(db, "BEGIN IMMEDIATE", NULL, NULL, NULL) == SQLITE_OK) return db;
     sqlite3_close(db);
     return NULL;
@@ -123,7 +138,7 @@ static int64_t run(sqlite3 *db, const char *sql, int count, const struct value *
 
 // Run a statement that needs no other.
 static int64_t run_alone(const char *sql, int count, const struct value *values) {
-    sqlite3 *db = open_store();
+    sqlite3 *db = open_store(0);
     int64_t result = db ? run(db, sql, count, values) : -1;
     sqlite3_close(db);
     return result;
@@ -131,7 +146,7 @@ static int64_t run_alone(const char *sql, int count, const struct value *values)
 
 // The number that a query gives, or -1.
 static int64_t number(const char *sql) {
-    sqlite3 *db = open_store();
+    sqlite3 *db = open_store(0);
     if (!db) return -1;
     sqlite3_stmt *stmt = NULL;
     int64_t result = -1;
@@ -151,7 +166,7 @@ static int fits(int64_t size) {
 // the signed commit. SQLite counts on from the number that the caller chose.
 int64_t pds_create(uintptr_t data, int64_t length, uintptr_t commit, int64_t size, int64_t first) {
     if (!fits(length) || !fits(size) || first <= 0) return -1;
-    sqlite3 *db = begin();
+    sqlite3 *db = begin(1);
     if (!db) return -1;
     int64_t added = run(db, "INSERT OR IGNORE INTO head_v1 VALUES(1,?1)", 1, (struct value[]){{data, length}});
     if (added > 0 && run(db, "INSERT INTO event_v1(seq,kind,body)"
@@ -166,7 +181,7 @@ int64_t pds_create(uintptr_t data, int64_t length, uintptr_t commit, int64_t siz
 // runs, so the event that pds_create wrote covers the first document.
 int64_t pds_announce(uintptr_t document, int64_t size) {
     if (size <= 0 || size > 65536) return -1;
-    sqlite3 *db = begin();
+    sqlite3 *db = begin(0);
     if (!db) return -1;
     struct value text = {document, size};
     int64_t done = run(db, "INSERT INTO event_v1(kind) SELECT 'identity' FROM head_v1 WHERE CASE"
@@ -184,7 +199,7 @@ int64_t pds_announce(uintptr_t document, int64_t size) {
 int64_t pds_replace(uintptr_t previous, int64_t size, uintptr_t data, int64_t length,
                     uintptr_t event, int64_t event_size) {
     if (!fits(size) || !fits(length) || !fits(event_size)) return -1;
-    sqlite3 *db = begin();
+    sqlite3 *db = begin(0);
     if (!db) return -1;
     int64_t changed = run(db, "UPDATE head_v1 SET archive=?1 WHERE id=1 AND archive=?2"
                               " AND (SELECT active FROM account_v1)=1",
@@ -197,7 +212,7 @@ int64_t pds_replace(uintptr_t previous, int64_t size, uintptr_t data, int64_t le
 
 // Copy the head, or only give its size if there is no room for it.
 int64_t pds_read(uintptr_t out, int64_t capacity) {
-    sqlite3 *db = open_store();
+    sqlite3 *db = open_store(0);
     if (!db) return -1;
     sqlite3_stmt *stmt = NULL;
     int64_t result = -1;
@@ -243,7 +258,7 @@ int64_t pds_bound(int64_t latest) {
 // Copy an event, or only give its size if there is no room for it: the time in
 // 24 bytes, the kind in 11, then the body.
 int64_t pds_event(int64_t seq, uintptr_t out, int64_t capacity) {
-    sqlite3 *db = open_store();
+    sqlite3 *db = open_store(0);
     if (!db) return -1;
     sqlite3_stmt *stmt = NULL;
     int64_t result = -1;
@@ -271,7 +286,7 @@ int64_t pds_active(void) {
 // caller supplies as a CAR. Nothing changes if it was active already.
 int64_t pds_activate(uintptr_t commit, int64_t size) {
     if (!fits(size)) return -1;
-    sqlite3 *db = begin();
+    sqlite3 *db = begin(0);
     if (!db) return -1;
     int64_t changed = run(db, "UPDATE account_v1 SET active=1 WHERE active=0", 0, NULL);
     if (changed > 0)
@@ -283,7 +298,7 @@ int64_t pds_activate(uintptr_t commit, int64_t size) {
 // A deactivated account keeps its head. Its sessions, its grants and the
 // events up to now all go.
 int64_t pds_deactivate(void) {
-    sqlite3 *db = begin();
+    sqlite3 *db = begin(0);
     if (!db) return -1;
     int64_t changed = run(db, "UPDATE account_v1 SET active=0 WHERE active=1", 0, NULL);
     if (changed > 0 &&
@@ -311,7 +326,7 @@ int64_t pds_ticket(int64_t op, uintptr_t digest, int64_t key_len, uintptr_t payl
     struct value values[] = {{digest, 32}, {0, now}, {payload, size}, {0, expires}};
     if (op == 2 && run_alone("DELETE FROM ticket_v1 WHERE expires<=?1", 1, values + 1) < 0) return -1;
     if (op >= 2) return run_alone(sql[op], op == 2 ? 4 : 3, values);
-    sqlite3 *db = open_store();
+    sqlite3 *db = open_store(0);
     if (!db) return -1;
     sqlite3_stmt *stmt = NULL;
     int64_t result = -1;
@@ -351,7 +366,7 @@ int64_t pds_allow(int64_t bucket, int64_t limit) {
 // the verified head again under the write lock before changing anything.
 int64_t pds_clear_grants(uintptr_t packed, int64_t size) {
     if (!fits(size)) return -1;
-    sqlite3 *db = begin();
+    sqlite3 *db = begin(0);
     if (!db) return -1;
     int done = run(db, "SELECT 1 FROM head_v1 WHERE id=1 AND archive=?1", 1, (struct value[]){{packed, size}}) == 1 &&
                sqlite3_exec(db, "DELETE FROM session_v1;DELETE FROM ticket_v1", NULL, NULL, NULL) == SQLITE_OK;

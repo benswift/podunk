@@ -85,7 +85,7 @@ measure: List (String, String) -> (count: Nat) -> (size: Nat) -> [IO, Throw Stri
 measure env count size = with-folder (\root -> do
   let account = root <> "/account"
   let car = root <> "/initial.car"
-  new-account account
+  prepare-account web-subject account
   raw <- output-of "node" ["tools/reference/workload.mjs", test-did, car, nat-to-string count, nat-to-string size] ""
   pins <- read-json "workload.mjs" raw
   key <- text-at ["key"] pins

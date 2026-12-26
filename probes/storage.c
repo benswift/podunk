@@ -32,12 +32,15 @@ int main(void) {
     char buf[3];
     unsigned char hashes[96] = {0};
     uintptr_t login = (uintptr_t)hashes, reader = login + 32, renewer = login + 64;
-    // The first call makes the tables. The rows that it adds are no session.
-    assert(pds_session(0, login, 32, 100, 0, 0) == 0);
+    // Only pds_create makes the file.
+    assert(pds_session(0, login, 32, 100, 0, 0) == -1 && pds_read(0, 0) == -1);
+    assert(pds_replace(initial, 3, next, 3, event, 5) == -1);
+    assert(access("repo.sqlite", F_OK) != 0);
     // An account starts with an identity event, an account event and its commit.
     int64_t first = 1766000000000000;
-    assert(pds_replace(initial, 3, next, 3, event, 5) == 0);
     assert(pds_create(initial, 3, commit, 6, first) == 1);
+    // The rows that come with the tables are no session.
+    assert(pds_session(0, login, 32, 100, 0, 0) == 0);
     assert(pds_create(next, 3, commit, 6, first + 10) == 0);
     assert(pds_bound(0) == first && pds_bound(1) == first + 2);
     assert(holds(first, "identity", "") && holds(first + 1, "active", ""));

@@ -4,6 +4,7 @@ test -f /opt/podunk/podunk.service
 useradd --system --home-dir /var/lib/podunk --shell /usr/sbin/nologin podunk
 /opt/podunk/bin/init-local.sh /var/lib/podunk repository.test
 chown -R podunk:podunk /var/lib/podunk
+runuser -u podunk -- env -C /var/lib/podunk /opt/podunk/bin/server create did:web:repository.test
 printf '%s\n' 'PDS_DID=did:web:repository.test' >/etc/podunk.conf
 install -m 0644 /opt/podunk/podunk.service /etc/systemd/system/
 systemctl daemon-reload

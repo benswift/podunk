@@ -27,7 +27,7 @@ migration = with-folder (\root -> do
   cid <- text-at ["cid"] details
   unrelated <- text-at ["unrelated"] details
   let account = root <> "/destination"
-  new-account account
+  prepare-account web-subject account
   program <- server-path
   let archive = root <> "/source.car"
   let importing status args = exits-with status account program ("import" : args)
@@ -78,8 +78,8 @@ rotation = with-folder (\root -> do
   let new = root <> "/new"
   let fresh = root <> "/fresh"
   new-account old
-  new-account new
-  new-account fresh
+  prepare-account web-subject new
+  prepare-account web-subject fresh
   program <- server-path
   retired <- token-of old
   current <- token-of new

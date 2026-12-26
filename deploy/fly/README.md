@@ -56,10 +56,12 @@ fly ssh console -C "/opt/podunk/fly/new-account.sh podunk-post.fly.dev"
 
 [Create the DID](../README.md#create-a-didplc) with that key, with
 `podunk-post.fly.dev` as both the handle and the server. Write the bot's settings to
-bot.json on your own computer, copy them to the Machine and start podunk.
+bot.json on your own computer and copy them to the Machine. Make the account's
+empty repository, then start podunk.
 
 ```sh
 fly ssh sftp put bot.json /data/podunk/bot.json
+fly ssh console -C "runuser -u podunk -- env -C /data/podunk /opt/podunk/bin/server create did:plc:..."
 fly ssh console -C "sh -c 'echo did:plc:... >/data/did'"
 ```
 

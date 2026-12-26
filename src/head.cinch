@@ -1,6 +1,7 @@
 -- The account's stored repository, verified whenever its bytes change.
 import assemble
 import clock
+import data/result as result
 import event (CheckedEvent)
 import identifiers
 import identity
@@ -8,7 +9,7 @@ import repository (VerifiedRepo, verify-repo)
 import signer (local-public)
 import storage
 
-export Head, verified, attestation, current, store-next, startup
+export Head, verified, attestation, current, store-next, startup, create-empty
 
 -- | The verified repository and the stored bytes it came from. Only this
 -- module makes one, so the two always agree.
@@ -43,24 +44,20 @@ store-next head next event = do
   snapshot <-? replace-head head.snapshot.packed next event
   Ok (Head { repo = next, snapshot })
 
--- | Derive the account's identity from its signing key, make sure there is a
--- head and verify it.
+-- | Derive the account's identity from its signing key and verify its head. This
+-- never makes one, because a server that lost its database would then publish an
+-- empty repository in place of the account's.
 startup: Did -> [IO] Option (Identity, Head)
 startup did = do
   key <-? local-public
   let identity = Identity { did, key }
-  _ <-? create-first did
   first <-? current identity None
   Some (identity, first)
 
--- | Store an empty repository unless the account already has a head.
-create-first: Did -> [IO] Option Unit
-create-first did = do
-  rev <-? revision-now
-  built <-? local-repo did rev []
-  result <- create-head built
-  case result of
-    Ok _ -> Some ()
-    -- There is a head already.
-    Err Stale -> Some ()
-    Err SaveFailed -> None
+-- | Give a new account an empty repository. `Stale` means that it has one.
+create-empty: Did -> [IO] Result SaveError Unit
+create-empty did = do
+  rev <-? result/from-option SaveFailed revision-now
+  built <-? result/from-option SaveFailed (local-repo did rev [])
+  _ <-? create-head built
+  Ok ()

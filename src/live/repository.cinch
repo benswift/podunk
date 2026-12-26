@@ -587,14 +587,17 @@ settings = with-account (\account -> do
 subscriptions: String -> String -> [IO, Throw String] Unit
 subscriptions server init = with-folder (\root -> do
   program <- absolute server
+  let make account = do
+        run "sh" [init, account, "repository.test"]
+        exits-with 0 account program ["create", test-did]
   let phase account name = with-server
         (Launch { program, args = ["local", test-did], folder = Some account, env = [] })
         (\address -> stream address account name [])
   let limited = root <> "/limits"
-  run "sh" [init, limited, "repository.test"]
+  make limited
   phase limited "limits"
   let account = root <> "/stream"
-  run "sh" [init, account, "repository.test"]
+  make account
   phase account "first"
   phase account "resume")
 

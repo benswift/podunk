@@ -98,6 +98,8 @@ async function provision(name, source) {
       signer,
     }))
   handles.set(handle, did)
+  // An import makes the repository itself.
+  if (!source) execFileSync(resolve(process.env.PDS_BIN, 'server'), ['create', did], { cwd: dir })
   const server = spawn(
     resolve(process.env.PDS_BIN, 'server'),
     ['local', did, String(port)],

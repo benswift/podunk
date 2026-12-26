@@ -102,9 +102,11 @@ said machine count text = awaited ("the Machine says: " <> text) (\_ -> do
 new-account-on: Machine -> [IO, Throw String] String
 new-account-on machine = console machine ("/opt/podunk/fly/new-account.sh " <> public-name) ""
 
--- | Say that the account is complete, and wait until its server answers.
+-- | Make the account's repository, say that the account is complete, and wait
+-- until its server answers.
 begin: Machine -> (did: String) -> [IO, Throw String] Unit
 begin machine did = do
+  _ <- console machine ("runuser -u podunk -- env -C /data/podunk /opt/podunk/bin/server create " <> did) ""
   _ <- console machine (string/concat-all ["echo ", did, " >/data/did"]) ""
   awaited "the server answers" (\_ -> answering machine)
 
@@ -282,7 +284,14 @@ held = do
     expect ("the Machine stays up: " <> count) (count == "running 0")
     _ <- console machine ("printf %s " <> public-name <> " >/data/podunk/service.host") ""
     restart machine
-    awaited "the server answers once it is repaired" (\_ -> answering machine))
+    awaited "the server answers once it is repaired" (\_ -> answering machine)
+    -- Without its database, podunk must not start again from nothing.
+    _ <- console machine "mv /data/podunk/repo.sqlite /data/podunk/lost.sqlite" ""
+    restart machine
+    said machine 1 "podunk can't use the account (status 3)"
+    _ <- console machine "test ! -e /data/podunk/repo.sqlite && mv /data/podunk/lost.sqlite /data/podunk/repo.sqlite" ""
+    restart machine
+    awaited "the server answers with its database back" (\_ -> answering machine))
 
 -- | What stands in for the public network, and a folder on the operator's own
 -- computer. The relay finds the Machine on `port`.

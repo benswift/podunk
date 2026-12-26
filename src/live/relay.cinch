@@ -100,7 +100,7 @@ restored: [IO, Throw String] Unit
 restored = with-account (\old -> with-folder (\root -> do
   let new = root <> "/new"
   let backup = root <> "/backup.car"
-  new-account new
+  prepare-account web-subject new
   program <- server-path
   launch <- launch-local old ["local", test-did]
   with-running launch (\running -> do

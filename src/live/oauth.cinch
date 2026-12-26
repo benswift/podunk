@@ -29,6 +29,7 @@ consent server scripts proxy options = with-folder (\root -> do
   let account = root <> "/account"
   program <- absolute server
   run "sh" [scripts <> "/init-local.sh", account, "repository.test"]
+  exits-with 0 account program ["create", test-did]
   let launch = Launch { program, args = ["local", test-did], folder = Some account, env = [] }
   with-server launch (\address ->
     node (concat [["tools/appview/consent.mjs", address, account, scripts <> "/approve.sh", proxy], options])))

@@ -16,6 +16,7 @@ the archive checksum before unpacking. From the extracted directory run
 ```sh
 bin/init-local.sh "$HOME/.podunk-test" repository.test
 server="$PWD/bin/server"
+(cd "$HOME/.podunk-test" && "$server" create did:web:repository.test)
 (cd "$HOME/.podunk-test" && "$server" local did:web:repository.test 2583)
 ```
 
@@ -23,7 +24,10 @@ If the machine's memory and swap add up to less than 1 GiB, first run
 `export CINCH_STACK_SIZE=256M`. Without it, each command ends with
 `cinch: exhausted: threads`.
 
-Initialise a fresh directory only once. Restart with the same DID. Connect
+The first command makes the keys and `server create` an empty repository. Run
+each of them once. Restart with the last command and the same DID. Without a
+database the server ends with status 3, and with status 4 if it can't use the one
+that it finds, such as one from a later version. It never makes another. Connect
 an AT Protocol client to `http://127.0.0.1:2583`. Use `repository.test` and
 the random app password saved in the private account directory. A separate
 `access.token` grants permanent write access. Store the directory on an
@@ -42,6 +46,7 @@ On a disposable Ubuntu machine, copy the extracted directory to
 useradd --system --home-dir /var/lib/podunk --shell /usr/sbin/nologin podunk
 /opt/podunk/bin/init-local.sh /var/lib/podunk repository.test
 chown -R podunk:podunk /var/lib/podunk
+runuser -u podunk -- env -C /var/lib/podunk /opt/podunk/bin/server create did:web:repository.test
 printf '%s\n' 'PDS_DID=did:web:repository.test' >/etc/podunk.conf
 install -m 0644 /opt/podunk/podunk.service /etc/systemd/system/
 systemctl daemon-reload
@@ -75,8 +80,8 @@ in a password manager and never put it on the server.
 goat key generate --terse >rotation.key
 ```
 
-Initialise the account directory with its handle and write `service.host`. Don't
-start the server yet. On the server, print the public half of the signing key.
+Initialise the account directory with its handle and write `service.host`. On the
+server, print the public half of the signing key.
 
 ```sh
 (cd "$HOME/.podunk-test" && "$server" key)
@@ -92,7 +97,8 @@ bin/plc submit genesis.json https://plc.directory
 
 `submit` checks the file again, sends it and prints the DID. You can repeat it
 safely. An entry in the directory is public and can never be removed. Delete
-rotation.key and start the account with its DID, as in `server local did:plc:…`.
+rotation.key. Then make the repository with `server create did:plc:…` and start
+the account with `server local did:plc:…`.
 
 The handle's domain must also name the DID. The server does that for its own
 hostname. Any other domain needs a DNS TXT record called `_atproto.example.com`

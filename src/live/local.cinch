@@ -8,8 +8,8 @@ import live/harness
 import live/web
 import raw-json (array, object)
 
-export Subject (..), web-subject, hosted-subject, plc-subject, create-account, with-subject,
-  serve-subject, document-of
+export Subject (..), web-subject, hosted-subject, plc-subject, prepare-account, create-repository,
+  create-account, with-subject, serve-subject, document-of
 export test-did, owner, new-account, with-account, serve, launch-local, official-pds, node, stream,
   token-of, login-body, record-at, target, note, text-record, batch-step, batch-of, signing-key,
   export-to
@@ -36,13 +36,24 @@ hosted-subject = Subject { did = "did:web:person.test", name = "person.test", ho
 plc-subject: Subject
 plc-subject = Subject { did = "did:plc:podunktestaccountaaaaaaa", name = "person.test", host = Some "repository.test" }
 
--- | Make the folder of an account, with new keys.
-create-account: Subject -> String -> [IO, Throw String] Unit
-create-account subject folder = do
+-- | Make the folder of an account, with new keys and no repository.
+prepare-account: Subject -> String -> [IO, Throw String] Unit
+prepare-account subject folder = do
   run "sh" ["tools/init-local.sh", folder, subject.name]
   case subject.host of
     Some name -> store (folder <> "/service.host") (string/to-bytes name)
     None -> ()
+
+-- | Give the account in a folder an empty repository.
+create-repository: (did: String) -> (folder: String) -> [IO, Throw String] Unit
+create-repository did folder = do
+  program <- server-path
+  exits-with 0 folder program ["create", did]
+
+create-account: Subject -> String -> [IO, Throw String] Unit
+create-account subject folder = do
+  prepare-account subject folder
+  create-repository subject.did folder
 
 new-account: String -> [IO, Throw String] Unit
 new-account folder = create-account web-subject folder

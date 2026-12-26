@@ -131,6 +131,47 @@ lifecycle = with-account (\account -> do
   serve account (limited account login admin access)
   serve account (expired account login))
 
+-- | Only `create` and `import` make a repository. A server that has lost its
+-- database stops or answers with an error, and so does one that finds a later
+-- version's tables. Neither changes anything.
+unmade: [IO, Throw String] Unit
+unmade = with-folder (\root -> do
+  let account = root <> "/account"
+  let file = account <> "/repo.sqlite"
+  let lost = root <> "/lost.sqlite"
+  prepare-account web-subject account
+  program <- server-path
+  let ends status args = exits-with status account program args
+  ends 3 ["local", test-did]
+  ends 3 ["secure", test-did]
+  absent file
+  ends 2 ["create", "repository.test"]
+  absent file
+  ends 0 ["create", test-did]
+  ends 6 ["create", test-did]
+  head <- serve account (\address -> do
+    head <- query address "sync.getLatestCommit" owner 200
+    run "mv" [file, lost]
+    _ <- query address "sync.getLatestCommit" owner 500
+    absent file
+    run "mv" [lost, file]
+    again <- query address "sync.getLatestCommit" owner 200
+    same "the head" again head
+    head)
+  let tables = "SELECT group_concat(name || ifnull(sql, ''), ';') FROM sqlite_schema"
+  with-database account (\db -> do
+    _ <- sql db "ALTER TABLE head_v1 RENAME TO head_v2"
+    before <- sql db tables
+    ends 4 ["local", test-did]
+    ends 5 ["create", test-did]
+    after <- sql db tables
+    expect "a later version's tables stay as they are" (after == before)
+    _ <- sql db "ALTER TABLE head_v2 RENAME TO head_v1"
+    ())
+  serve account (\address -> do
+    kept <- query address "sync.getLatestCommit" owner 200
+    same "the head" kept head))
+
 -- | The same script lists and reads images on the official PDS and on Podunk.
 blobs: [IO, Throw String] Unit
 blobs = with-folder (\root -> do
@@ -142,7 +183,8 @@ blobs = with-folder (\root -> do
     list-blobs address did token
     did)
   let account = root <> "/destination"
-  new-account account
+  prepare-account web-subject account
+  create-repository did account
   launch <- launch-local account ["local", did]
   token <- token-of account
   with-server launch (\address -> list-blobs address did token))
@@ -153,5 +195,6 @@ list-blobs address did token = run-with "node" ["tools/pds/blob-list.mjs", addre
 cases: [IO] List test/Case
 cases = scenarios [
   ("listing and reading blobs", \_ -> blobs),
+  ("a server without its repository", \_ -> unmade),
   ("account state, sessions and request limits", \_ -> lifecycle),
   ("a server killed during a write", \_ -> killed-writes)]

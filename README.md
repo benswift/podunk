@@ -37,6 +37,7 @@ mise install
 mise run setup
 mise run server-build
 sh tools/init-local.sh .work/account
+(cd .work/account && ../server create did:web:repository.test)
 (cd .work/account && ../server local did:web:repository.test)
 ```
 

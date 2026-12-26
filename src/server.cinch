@@ -24,7 +24,7 @@ import recovery
 import repository (verify-repo)
 import signatures (render-did-key)
 import signer (local-public)
-import storage (announce)
+import storage
 import stream (Service, http-limits, serve-local)
 import strings (strip-prefix)
 import text/strconv (parse-uint)
@@ -36,6 +36,7 @@ data Failure
   | FileMissing
   | InvalidData
   | TlsUnavailable
+  | NotCreated SaveError
   | NotImported ImportError
   | NotRecovered RecoveryError
 
@@ -48,6 +49,8 @@ exit-code failure = case failure of
   FileMissing -> 3
   InvalidData -> 4
   TlsUnavailable -> 5
+  NotCreated SaveFailed -> 5
+  NotCreated Stale -> 6
   NotImported BadArchive -> 4
   NotImported ImportFailed -> 5
   NotImported HeadExists -> 6
@@ -143,6 +146,7 @@ run-local: Transport -> String -> U64 -> [IO] Result Failure Unit
 run-local transport did port = do
   owner <-? parse-owner did
   chosen <-? result/from-option InvalidData settings
+  _ <-? map-err (const FileMissing) (fs/metadata (path/from-string "repo.sqlite"))
   (identity, first) <-? result/from-option InvalidData (startup owner)
   schemas <-? result/from-option InvalidData (parse (string/to-bytes catalog/text))
   catalog <-? result/from-option InvalidData (parse-catalog schemas)
@@ -154,6 +158,12 @@ run-key = do
   key <-? result/from-option InvalidData local-public
   ioWrite (string/to-bytes (string/concat (render-did-key key) "\n"))
   Ok ()
+
+-- | Make the repository of a new account. The server never does this by itself.
+run-create: String -> [IO] Result Failure Unit
+run-create did = do
+  owner <-? parse-owner did
+  map-err NotCreated (create-empty owner)
 
 run-recover: (did: String) -> (head: String) -> (pin-file: String) -> [IO] Result Failure Unit
 run-recover did head pin-file = do
@@ -184,6 +194,7 @@ run args = case args of
   ["recover", did, head, pin-file] -> run-recover did head pin-file
   ["import", did, key, head, file] -> run-import did key head file
   ["key"] -> run-key
+  ["create", did] -> run-create did
   ["local", did] -> run-local Plain did 0
   ["secure", did] -> run-local Hybrid did 0
   ["local", did, text] -> do

@@ -61,6 +61,7 @@ restored = with-folder (\root -> do
   let account = root <> "/account"
   -- The scripts must work with only the system's programs.
   run "sh" ["-c", "cd \"$1\" && exec env -i PATH=/usr/bin:/bin \"$2\" \"$3\"", "sh", root, binaries <> "/init-local.sh", account]
+  exits-with 0 account server ["create", test-did]
   serve-with server account (\address -> client address account "create")
   recovery binaries account root
   let copy = root <> "/restored"

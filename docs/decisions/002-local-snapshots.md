@@ -13,6 +13,11 @@ its cost still grows with the size of the repository.
 Limit signed archives to 4 MiB and request bodies to 1,000,000 bytes at the
 write handler. The HTTP library reads the body before that check.
 
+Only `server create` and `server import` make the database. The server stops if
+there is none, or if it has no `head_v1`. Otherwise it would put an empty
+repository in place of the account's after losing the database, or after a return
+from a version that keeps the head in another table.
+
 A block table will be needed for incremental sync. Migrate the archive by verifying it against the configured DID and
 key before importing any blocks. Until then, stop the process and back up
 the whole private directory together. A CAR alone cannot restore the signing

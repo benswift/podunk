@@ -90,10 +90,12 @@ keeps the archive in memory. Use small test repositories only.
 Use a new, private directory and a disposable DID. The init script creates a
 P-256 signing key and a random bearer token. Both files are stored
 unencrypted, so keep the directory private and outside any shared folder.
+`server create` signs an empty repository and stores it in a new database.
 
 ```sh
 mise run server-build
 sh tools/init-local.sh .work/account
+(cd .work/account && ../server create did:web:repository.test)
 (cd .work/account && ../server local did:web:repository.test)
 ```
 
@@ -109,8 +111,8 @@ sed 's/^/Authorization: Bearer /' .work/account/access.token |
 curl --fail-with-body "$base/xrpc/com.atproto.repo.getRecord?repo=did:web:repository.test&collection=app.example.record&rkey=self"
 ```
 
-Restart with the same server command and update the port. Initialisation
-runs once. Reuse the directory and DID. Reads are public to local processes.
+Restart with the last command and update the port. The two before it
+run once. Reuse the directory and DID. Reads are public to local processes.
 Only use this mode for testing. The token grants all writes and has no expiry.
 Use an app password for repository writes. The loopback OAuth test covers session identity only.
 
@@ -179,6 +181,7 @@ last argument sets the loopback port (default 0 selects a free port).
 
 ```sh
 sh tools/init-local.sh .work/identity repository.test
+(cd .work/identity && ../server create did:web:repository.test)
 (cd .work/identity && ../server local did:web:repository.test 2583)
 ```
 
@@ -341,8 +344,8 @@ the DID document. The head comes from the same server as the archive. If you
 don't trust that server, compare the head with a relay's, because a valid
 signature alone permits an older snapshot.
 
-Run the import before starting the new server. Starting it first creates
-an empty repository. Import will never replace an existing head.
+The import makes the repository, so leave out `server create`. Neither of them
+replaces an existing head. `server create DID` ends with the same statuses.
 
 | Exit | Meaning |
 |---|---|

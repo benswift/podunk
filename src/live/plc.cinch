@@ -94,13 +94,21 @@ register subject signing home directory = do
   expect "submit prints the DID" (printed == string/to-bytes (did <> "\n"))
   did
 
+-- | Run an action beside a directory, with the folder of an account that has keys
+-- and no DID yet. The files in the folder around it are on the owner's computer.
+with-person: forall a. ((directory: String) -> (home: String) -> (folder: String) -> [IO, Throw String] a) -> [IO, Throw String] a
+with-person action = with-directory (\directory -> with-folder (\home -> do
+  let folder = home <> "/account"
+  prepare-account person folder
+  action directory home folder))
+
 -- | Create an account and put it in the directory.
 with-entry: forall a. (Entry -> [IO, Throw String] a) -> [IO, Throw String] a
-with-entry action = with-directory (\directory -> with-subject person (\folder -> do
-  let home = folder <> "/.."
+with-entry action = with-person (\directory home folder -> do
   signing <- told folder ["key"]
   did <- register person signing home directory
-  action (Entry { subject = Subject { ..person, did }, folder, rotation = home <> "/rotation.key", directory })))
+  create-repository did folder
+  action (Entry { subject = Subject { ..person, did }, folder, rotation = home <> "/rotation.key", directory }))
 
 -- | The server and the directory give the same DID document. The directory adds
 -- a JSON-LD context, and either may leave the DID out of an id.
@@ -124,12 +132,12 @@ whole-ids subject json = case json of
 
 creation: [IO, Throw String] Unit
 creation = do
-  with-directory (\directory -> with-subject person (\folder -> do
-    let rotation = folder <> "/../rotation.key"
+  with-person (\directory home folder -> do
+    let rotation = home <> "/rotation.key"
     new-key rotation
     signing <- told folder ["key"]
     signed <- signed-for person signing rotation
-    tampered directory (folder <> "/../genesis.json") signed
+    tampered directory (home <> "/genesis.json") signed
     -- The server must not hold the rotation key, so the two keys differ.
     operation <- at ["operation"] signed
     keys <- at ["rotationKeys"] operation
@@ -137,7 +145,7 @@ creation = do
       key <-? first-item keys
       text key)
     (code, _) <- status-of ".work/plc" ["sign", "person.test", "repository.test", public, rotation] ""
-    expect "one key can't do both jobs" (code == 4)))
+    expect "one key can't do both jobs" (code == 4))
   with-entry (\entry -> do
     -- Submitting again is safe, because it finds the DID first.
     before <- exported entry.directory
@@ -194,7 +202,7 @@ rekeyed: [IO, Throw String] Unit
 rekeyed = with-entry (\entry -> with-folder (\root -> do
   let fresh = root <> "/account"
   let archive = root <> "/repo.car"
-  create-account entry.subject fresh
+  prepare-account entry.subject fresh
   (retired, head) <- serve-subject entry.subject entry.folder (\address -> do
     key <- signing-key entry.subject address
     head <- export-to entry.subject archive address
