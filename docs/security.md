@@ -85,9 +85,10 @@ The server handles one request at a time.
   and subscriptions continue.
 - [On Fly](../deploy/fly/start.sh) Caddy also has a limit on its open files and a
   target for its memory. In a test 16,000 clients asked for a 3.8 MB archive, each
-  with 15 kB of headers, and never read it. The container used 254 of its 512 MiB,
-  and a connected relay still got its event. Other clients waited for 15 seconds or
-  more. Set both on any small server.
+  with 15 kB of headers, and never read it. With a full processor the container
+  used 254 of its 512 MiB, and with a sixteenth of one, 280. A connected relay
+  still got its event. Other clients waited for 15 seconds or more, on the slow
+  processor until 33 seconds after the flood. Set both on any small server.
 - There is no limit on the requests of each client. The development host answers
   about 400 small requests a second, and a flood delays everyone's requests. Relays
   that are connected still get each event.
