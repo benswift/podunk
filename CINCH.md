@@ -272,6 +272,11 @@ library. The six checks and builds ran at the same time.
 | live    |    34 |          62 |                                 13 |
 | offline |    28 |          51 |                                  7 |
 
+A program reserves 1 GiB for its stack. On a Linux machine with less memory and
+swap than that, it ends with `cinch: exhausted: threads` before its first line. Set
+`CINCH_STACK_SIZE` there, as deploy/podunk.service does. See
+[issue 13](https://github.com/benswift/podunk/issues/13).
+
 `cinch check` finds type errors only, so build before trusting a change. For the
 formatter, see [the development guide](docs/development.md#format-the-source).
 

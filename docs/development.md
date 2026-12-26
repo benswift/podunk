@@ -281,9 +281,12 @@ and Indigo's relay, until the relay's subscriber receives the bot's posts. Then 
 copies the account, deletes the volume and restores the copy on a new one, and
 the relay follows the account again.
 
-A published port stands in for Fly's proxy and `podman exec` for `fly ssh`. How
-Fly mounts the volume, restarts a Machine and forwards requests is untested. To
-check fly.toml, run `fly config validate --strict` in deploy/fly.
+A published port stands in for Fly's proxy and `podman exec` for `fly ssh`. The
+tests give the volume to podunk, as Fly does. They limit the address space of one
+command, because a Machine with 512 MB can't reserve
+[Cinch's default stack](../CINCH.md#building). How Fly restarts a Machine that has
+failed is untested. To check fly.toml, run `fly config validate --strict` in
+deploy/fly.
 
 ## Ubuntu service test
 
@@ -308,7 +311,7 @@ On Linux x86_64, `mise run test:vm` repeats that workflow in a fresh
 Ubuntu 26.04 guest. Install rootless Podman, QEMU (`qemu-system-x86_64`)
 and e2fsprogs and check that your user can access `/dev/kvm`. The first
 build downloads the Ubuntu virtual kernel and initramfs tools. The guest
-uses a disposable ext4 disk, 1.5 GiB of RAM and no network adapter.
+uses a disposable ext4 disk, 512 MiB of RAM and no network adapter.
 
 After restoring the account, the guest checks the running process's UID,
 effective capabilities, no-new-privileges flag, read-only root mount,

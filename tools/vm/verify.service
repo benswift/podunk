@@ -4,6 +4,7 @@ After=network.target
 
 [Service]
 Type=oneshot
+Environment=CINCH_STACK_SIZE=256M
 ExecStart=/bin/sh -eu /verify.sh
 StandardOutput=tty
 StandardError=tty

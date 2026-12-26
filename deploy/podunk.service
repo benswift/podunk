@@ -8,6 +8,9 @@ Group=podunk
 StateDirectory=podunk
 StateDirectoryMode=0700
 WorkingDirectory=/var/lib/podunk
+# Cinch reserves a stack of 1 GiB unless this is set. The kernel refuses that on a
+# machine with less memory, and podunk ends with "exhausted: threads".
+Environment=CINCH_STACK_SIZE=256M
 EnvironmentFile=/etc/podunk.conf
 ExecStart=/opt/podunk/bin/server local ${PDS_DID} 2583
 Restart=on-failure

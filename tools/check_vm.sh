@@ -22,7 +22,7 @@ cp "$root"/boot/initrd.img-* "$2/initrd"
 truncate -s 2G "$2/disk"
 mkfs.ext4 -q -d "$root" "$2/disk"
 BUILD
-timeout 120 qemu-system-x86_64 -accel kvm -m 1536 -smp 2 -no-reboot \
+timeout 120 qemu-system-x86_64 -accel kvm -m 512 -smp 2 -no-reboot \
     -nodefaults -display none -nic none -serial stdio \
     -kernel "$tmp/kernel" -initrd "$tmp/initrd" \
     -drive "file=$tmp/disk,format=raw,if=virtio" \
