@@ -21,8 +21,8 @@ import signatures
 import tree
 
 export VerifiedRepo, Record (..), verify-repo, signed-commit
-export owner, rev, head-cid, data-root, archive, records, contents, index
-export has-record, lookup-record, blocks, record-uri, record-proof
+export owner, rev, head-cid, data-root, archive, records, contents
+export has-record, lookup-record, blocks, record-uri, record-proof, commit-archive
 export Draft, draft, draft-commit, draft-changes, draft-records, accept
 
 data Record = { path: RepoPath, cid: Cid, value: Value, block: Block }
@@ -56,9 +56,6 @@ records repo = repo.records
 -- | Each record as a path and value, ready to sign again.
 contents: VerifiedRepo -> List (RepoPath, Value)
 contents repo = map (\item -> (item.path, item.value)) repo.records
-
-index: VerifiedRepo -> Index
-index repo = map (\item -> (item.path, item.cid)) repo.records
 
 has-record: VerifiedRepo -> RepoPath -> Bool
 has-record repo path = is-some (record-cid repo path)
@@ -119,9 +116,13 @@ load-record payloads (key, cid) = do
 -- that prove what is or is not there.
 record-proof: VerifiedRepo -> List RepoPath -> Option Bytes
 record-proof repo paths = do
-  found <-? if is-empty paths then Some [] else prove (map record-key paths) repo.tree
+  found <-? prove (map record-key paths) repo.tree
   let payloads = foldl add-new [] (filter-map (\path -> (.block) <$> lookup-record path repo) paths)
   Some (write-car repo.top (concat [take 1 found, reverse payloads, drop 1 found]))
+
+-- | An archive of the signed commit alone.
+commit-archive: VerifiedRepo -> Bytes
+commit-archive repo = write-car repo.top []
 
 add-new: List Block -> Block -> List Block
 add-new seen block = if any (\other -> block-cid other == block-cid block) seen then seen else block : seen

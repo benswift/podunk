@@ -1,5 +1,5 @@
--- The stored head: one signed archive with its ML-DSA attestation.
-import assemble (Assembled)
+-- The stored head: one signed archive with its ML-DSA attestation. A change
+-- of head and the events that announce it are stored together.
 import attestation
 import buffer
 import check
@@ -7,14 +7,16 @@ import config (read-file)
 import data/bytes as bytes
 import data/bytes/build as build
 import data/nat as nat
-import data/option as option
 import data/result as result
 import data/string as string
+import event (CheckedEvent, event-bytes)
 import foreign/managed (with-alive)
 import identifiers (tid-micros)
+import repository (VerifiedRepo)
+import repository as repository
 import text/json as json
 
-export Stored, unchecked, load-stored
+export Stored, load-stored
 export Snapshot (..), load-snapshot, open-snapshot
 export SaveError (..), create-head, replace-head, clear-restored-grants, announce
 
@@ -23,9 +25,6 @@ export SaveError (..), create-head, replace-head, clear-restored-grants, announc
 data Stored
   | Stored Bytes
   deriving (Eq)
-
-unchecked: Bytes -> Stored
-unchecked raw = Stored raw
 
 -- | A stored head: the signed CAR and its detached ML-DSA signature.
 -- `packed` holds the exact stored bytes, which guard the next write.
@@ -36,7 +35,7 @@ data SaveError
   | Stale
   | SaveFailed
 
-foreign import ccall "pds_create" create-raw: I64 -> I64 -> I64 -> [IO] I64
+foreign import ccall "pds_create" create-raw: I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
 foreign import ccall "pds_replace" replace-raw: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
 foreign import ccall "pds_read" read-raw: I64 -> I64 -> [IO] I64
 foreign import ccall "pds_announce" announce-raw: I64 -> I64 -> [IO] I64
@@ -57,19 +56,23 @@ save archive write = case attest archive of
 -- | Store the first head. `Stale` means the account already has one. Its
 -- events are numbered from the microsecond of its revision. An import makes a
 -- later revision, so the account continues past every number it has used.
-create-head: Assembled -> [IO] Result SaveError Snapshot
-create-head built = do
-  first <-? result/from-option SaveFailed (nat/checked-to-i64 (tid-micros built.rev))
-  save built.archive (\next -> create-raw (bytes-data next) (bytes/len-i64 next) first)
+create-head: VerifiedRepo -> [IO] Result SaveError Snapshot
+create-head repo = do
+  first <-? result/from-option SaveFailed (nat/checked-to-i64 (tid-micros (repository/rev repo)))
+  let commit = repository/commit-archive repo
+  save (repository/archive repo) (\packed -> with-alive commit (create-raw
+    (bytes-data packed) (bytes/len-i64 packed)
+    (bytes-data commit) (bytes/len-i64 commit)
+    first))
 
 -- | Replace a head if its stored bytes are still those the caller verified,
--- and keep the commit event if there is one.
-replace-head: Stored -> (archive: Bytes) -> (event: Option Bytes) -> [IO] Result SaveError Snapshot
-replace-head (Stored previous) archive event = do
-  let body = option/from (bytes/new 0) event
-  save archive (\next -> with-alive previous (with-alive body (replace-raw
+-- and keep the event of the new commit.
+replace-head: Stored -> VerifiedRepo -> CheckedEvent -> [IO] Result SaveError Snapshot
+replace-head (Stored previous) next event = do
+  let body = event-bytes event
+  save (repository/archive next) (\packed -> with-alive previous (with-alive body (replace-raw
     (bytes-data previous) (bytes/len-i64 previous)
-    (bytes-data next) (bytes/len-i64 next)
+    (bytes-data packed) (bytes/len-i64 packed)
     (bytes-data body) (bytes/len-i64 body))))
 
 -- | Remember the DID document of an account that has a head. If relays may

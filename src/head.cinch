@@ -1,15 +1,14 @@
 -- The account's stored repository, verified whenever its bytes change.
 import assemble
 import clock
-import event (CheckedEvent, event-bytes)
+import event (CheckedEvent)
 import identifiers
 import identity
 import repository (VerifiedRepo, verify-repo)
-import repository as repository
 import signer (local-public)
 import storage
 
-export Head, verified, attestation, open-head, current, store-next, startup
+export Head, verified, attestation, current, store-next, startup
 
 -- | The verified repository and the stored bytes it came from. Only this
 -- module makes one, so the two always agree.
@@ -41,7 +40,7 @@ current identity held = do
 -- | Store the next version in place of a head, with its event.
 store-next: Head -> VerifiedRepo -> CheckedEvent -> [IO] Result SaveError Head
 store-next head next event = do
-  snapshot <-? replace-head head.snapshot.packed (repository/archive next) (Some (event-bytes event))
+  snapshot <-? replace-head head.snapshot.packed next event
   Ok (Head { repo = next, snapshot })
 
 -- | Derive the account's identity from its signing key, make sure there is a

@@ -19,8 +19,8 @@ subfolders, and `cinch check` reaches them only through their program.
 | Repository | mst, tree, blockset, car, restore, commit, diff, undo, repository |
 | Lexicon | catalog (generated), graphemes, lexicon |
 | Time and network | clock, loopback, remote |
-| Account directory | config, signer, attestation, assemble, storage, account, blobs, tickets, credentials, session |
-| Operations | event, head, replay, batch, listing, writes, migration, recovery |
+| Account directory | config, signer, attestation, assemble, account, event, storage, blobs, tickets, credentials, session |
+| Operations | head, replay, batch, listing, writes, migration, recovery |
 | HTTP | reply, origin, appview, queries |
 | OAuth | dpop, clients, forms, grants, possession, authorize, tokens, oauth |
 | Server | wire, subscribers, stream, routes, handlers, server |
@@ -198,13 +198,14 @@ file.
 
 ## Events
 
-src/diff.cinch compares two verified repositories. A commit event carries
-the new commit, the tree nodes that cover each changed path and each new
-record block once. It holds at most 200 changes and a CAR of 2,000,000 bytes,
-and a write past either limit is an invalid request. Replay repeats the check
-from the write before it sends a stored event. A row without a stored event comes from an older version of the
-server, and replay builds the event from two snapshots. It sends a sync event
-for the earliest revision it has and for a new or reactivated account.
+A commit event carries the changes of one write, the new commit, the tree
+nodes that cover each changed path and each new record block once. It holds at
+most 200 changes and a CAR of 2,000,000 bytes, and a write past either limit is
+an invalid request. Each event is
+[stored with the change](docs/decisions/002-local-snapshots.md#events) that it
+announces. Replay repeats the check from the write before it sends a commit
+event, and checks the signed commit of a sync event. A failed check ends the
+subscription.
 
 A new account announces itself with an identity event, an account event and
 a sync event. The identity event makes a relay read the DID document again.
@@ -221,9 +222,9 @@ subscriber without a cursor receives later events. With a cursor it
 resumes at the next number. A cursor from the future gets a FutureCursor
 error and a close. A cursor older than the history gets an OutdatedCursor
 notice, then every event that remains. A cursor of 0 gets the same events
-without the notice. The server
-checks both signatures of a stored archive before it sends anything from it.
-A failed check of an archive or a stored event ends the subscription.
+without the notice. The subscriber may have missed the commits before the
+earliest event, so a commit in that place goes out as a sync event, which does
+not build on another commit.
 
 Up to 64 subscribers can follow the events, on the same thread as ordinary
 requests. In each turn the loop in src/stream.cinch looks for a control frame
@@ -269,9 +270,9 @@ clients together and do not cover public reads or subscriptions.
 
 ## Account status
 
-Only the operator token can change the status. A SQLite trigger records the
-change and its event in one statement. Deactivation clears sessions, OAuth
-state and the earlier history. The head and images stay on disk. Subscribers
+Only the operator token can change the status. One transaction stores the
+change and its events. Deactivation clears sessions, OAuth
+state and the earlier events. The head and images stay on disk. Subscribers
 see the deactivation and cannot replay what came before it. Reactivation
 verifies the head, then adds an account event and a sync event. Repeating a
 change has no effect. The server checks `deleteAfter` and does not act on it.

@@ -3,7 +3,6 @@
 import algebra/semigroup ((<>))
 import assemble
 import attestation (proof-size)
-import buffer (split-bytes)
 import category/traversable (traverse)
 import data/bytes as bytes
 import data/bytes/build as build
@@ -25,6 +24,7 @@ import live/web
 import model
 import numbers
 import offline/inputs (gather, load)
+import offline/steps (event-between)
 import raw-json (array, items, members, object, text-field)
 import repo-path
 import repository (VerifiedRepo, verify-repo)
@@ -75,11 +75,6 @@ refused address method path = do
   fails-with "InvalidRequest" answer
   message <- text-at ["message"] answer
   expect (name <> " has a message") (message /= "")
-
-fails-with: String -> Json -> [Throw String] Unit
-fails-with error answer = do
-  got <- text-at ["error"] answer
-  expect (string/concat-all ["error ", got, ", expected ", error]) (got == error)
 
 -- | Create, replace and delete a record. Returns the CIDs of both versions.
 workflow: String -> String -> String -> [IO, Throw String] (String, String)
@@ -230,7 +225,8 @@ served-record address head cids (path, value) = do
   rejected address "repo.getRecord" (("cid", head) : params) "RecordNotFound"
 
 -- | What the server held after a write.
-data Capture = { head: Json, seq: String, time: String, archive: Bytes, records: List (String, Json) }
+-- `event` is what the database holds of the commit event.
+data Capture = { head: Json, seq: String, time: String, event: Bytes, archive: Bytes, records: List (String, Json) }
 
 -- | Read the head and its signature, and check the signature.
 capture: String -> String -> List (String, Json) -> [IO, Throw String] Capture
@@ -239,9 +235,17 @@ capture address account records = do
   archive <- query-as car-type address "sync.getRepo" owner 200
   attested address account archive
   with-database account (\db -> do
-    seq <- sql db "SELECT max(seq) FROM history_time_v1"
-    time <- sql db "SELECT time FROM history_time_v1 ORDER BY seq DESC LIMIT 1"
-    Capture { head, seq, time, archive, records })
+    seq <- sql db "SELECT max(seq) FROM event_v1"
+    (time, event) <- commit-at db seq
+    Capture { head, seq, time, event, archive, records })
+
+-- | The time of a commit event and its stored bytes.
+commit-at: Database -> String -> [IO, Throw String] (String, Bytes)
+commit-at db seq = do
+  let row = string/concat-all [" FROM event_v1 WHERE kind = 'commit' AND seq = ", seq]
+  time <- sql db ("SELECT time" <> row)
+  event <- sql-bytes db ("SELECT body" <> row)
+  (time, event)
 
 -- | The DER prefix of an ML-DSA-65 SubjectPublicKeyInfo, which ends with
 -- the header of a 1,952-byte BIT STRING.
@@ -283,26 +287,23 @@ unverified check = do
   (code, _) <- status-of ".work/pq" check ""
   expect "a damaged backup fails verification" (code == 1)
 
--- | The history holds each captured archive, and its last row is the head.
--- Three opening events and the three writes in `workflow` come before the
+-- | The database holds the event of each capture, and the last one gives the
+-- head. Three opening events and the three writes in `workflow` come before the
 -- captures.
 recorded: Database -> List Capture -> [IO, Throw String] Unit
 recorded db captures = do
   let rows = nat-to-string (length-nat captures + 5)
-  numbers <- sql db "SELECT count(*), max(seq) - min(seq) + 1 FROM history_v1"
-  expect ("the history is complete: " <> numbers) (numbers == string/concat-all [rows, "|", rows])
+  numbers <- sql db "SELECT count(*), max(seq) - min(seq) + 1 FROM event_v1"
+  expect ("the events are complete: " <> numbers) (numbers == string/concat-all [rows, "|", rows])
   each (kept db) captures
-  current <- sql db "SELECT (SELECT archive FROM history_v1 ORDER BY seq DESC LIMIT 1) = (SELECT archive FROM head_v1)"
-  expect "the last row is the head" (current == "1")
+  gives-head db
 
 kept: Database -> Capture -> [IO, Throw String] Unit
 kept db item = do
-  packed <- sql-bytes db ("SELECT archive FROM history_v1 WHERE seq=" <> item.seq)
-  time <- sql db ("SELECT time FROM history_time_v1 WHERE seq=" <> item.seq)
-  (_, archive) <- need "a packed archive" (split-bytes proof-size packed)
-  expect (string/concat-all ["row ", item.seq, " keeps its archive and time"]) (archive == item.archive && time == item.time)
+  (time, event) <- commit-at db item.seq
+  expect (string/concat-all ["event ", item.seq, " keeps its time and body"]) (time == item.time && event == item.event)
 
--- | Fail a write inside SQLite, which must leave the history alone.
+-- | Fail a write inside SQLite, which must leave the head and the events alone.
 rolled-back: String -> String -> String -> List Capture -> String -> [IO, Throw String] Unit
 rolled-back address account token captures trigger = with-database account (\db -> do
   _ <- sql db (string/concat-all ["CREATE TRIGGER fail_write ", trigger, " BEGIN SELECT RAISE(ABORT, 'rollback'); END"])
@@ -350,8 +351,7 @@ first-writes account token address = do
   commit-of updated replaced
   let captures = [start, created, replaced]
   each (rolled-back address account token captures) [
-    "AFTER UPDATE ON head_v1", "BEFORE INSERT ON history_v1", "BEFORE INSERT ON history_time_v1",
-    "BEFORE INSERT ON commit_event_v1"]
+    "AFTER UPDATE ON head_v1", "BEFORE INSERT ON event_v1", "AFTER INSERT ON event_v1"]
   is-latest address replaced.head
   (captures, after)
 
@@ -424,24 +424,26 @@ verified signer archive = do
   checked <- verify-repo signer archive
   need "Cinch verifies the archive" checked
 
--- | The event for each transition, for TypeScript to read. An event needs a
--- later revision, a positive sequence number and a real time.
+-- | The event that the server stored for each transition, for TypeScript to
+-- read. The archives before and after it must give the same one.
 framed: Identity -> Capture -> Capture -> [IO, Throw String] Bytes
 framed signer before after = do
   old <- verified signer before.archive
   new <- verified signer after.archive
   seq <- need "a sequence number" (to-option (parse-int after.seq 10 54))
   time <- need "a time" (parse-datetime after.time)
-  let stamp = Stamp { seq, time }
-  frame <- need "an event" (commit-frame stamp old new)
-  expect "an event is always the same" (commit-frame stamp old new == Some frame)
-  expect "an older commit makes no event" (is-none (commit-frame stamp new old))
-  expect "one commit makes no event" (is-none (commit-frame stamp new new))
-  expect "sequence zero makes no event" (is-none (commit-frame (Stamp { seq = 0, time }) old new))
+  opened <- open-event signer after.event
+  event <- need "a stored event" opened
+  made <- event-between signer old new
+  expect "the archives give the stored event" (maybe False (\again -> event-bytes again == after.event) made)
+  back <- event-between signer new old
+  expect "an older commit makes no event" (is-none back)
+  still <- event-between signer new new
+  expect "one commit makes no event" (is-none still)
   damaged <- with-last-changed after.archive
   broken <- verify-repo signer damaged
   expect "a damaged archive fails verification" (is-none broken)
-  frame.bytes
+  (commit-frame (Stamp { seq, time }) event).bytes
 
 transitions: Identity -> List Capture -> [IO, Throw String] (List Json)
 transitions signer captures = case captures of
@@ -514,20 +516,17 @@ tampered account program = do
   exits-with 4 account program start
   store pin trusted
 
--- | The database keeps the last 64 snapshots.
+-- | The database keeps the last 64 events.
 pruned: String -> String -> String -> [IO, Throw String] Unit
 pruned address account token = with-database account (\db -> do
-  last <- sql db "SELECT max(seq) FROM history_v1"
+  last <- sql db "SELECT max(seq) FROM event_v1"
   each (\index -> do
     _ <- post address "putRecord" token (note "self" (nat-to-string index)) 200
     ()) [1 ..65]
-  let range = string/concat-all ["count(*) = 64 AND min(seq) = ", last, " + 2 AND max(seq) = ", last, " + 65"]
-  kept-rows <- sql db (string/concat-all ["SELECT ", range, " FROM history_v1"])
-  expect "the last 64 snapshots remain" (kept-rows == "1")
-  stamps <- sql db (string/concat-all ["SELECT ", range, " FROM history_time_v1"])
-  expect "the last 64 times remain" (stamps == "1")
-  events <- sql db (string/concat-all ["SELECT ", range, " FROM commit_event_v1"])
-  expect "each write stores its event" (events == "1")
+  events <- sql db (string/concat-all [
+    "SELECT count(*) = 64 AND min(seq) = ", last, " + 2 AND max(seq) = ", last, " + 65",
+    " AND min(kind) = 'commit' AND max(kind) = 'commit' FROM event_v1"])
+  expect "the last 64 events remain" (events == "1")
   stream address account "expired" [])
 
 writes: [IO, Throw String] Unit

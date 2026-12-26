@@ -63,8 +63,8 @@ migration = with-folder (\root -> do
     _ <- sql db "ROLLBACK"
     importing 0 good
     importing 6 good
-    rows <- sql db "SELECT (SELECT count(*) FROM history_v1), (SELECT count(*) FROM history_time_v1)"
-    expect "three events with their times" (rows == "3|3"))
+    kinds <- sql db "SELECT group_concat(kind) FROM event_v1"
+    expect "the account announces itself" (kinds == "identity,active,sync"))
   launch <- launch-local account ["local", did]
   with-server launch (\address -> client address root "destination")
   importing 6 good
@@ -91,7 +91,7 @@ rotation = with-folder (\root -> do
     head <- export-to web-subject first address
     (made, key, head))
   cid <- text-at ["cid"] head
-  seen <- with-database old (\db -> sql db "SELECT max(seq) FROM history_v1")
+  seen <- with-database old (\db -> sql db "SELECT max(seq) FROM event_v1")
   exits-with 0 new program ["import", test-did, before, cid, first]
   (after, latest) <- serve new (\address -> do
     key <- signing-key web-subject address
@@ -116,30 +116,51 @@ rotation = with-folder (\root -> do
   exits-with 4 fresh program ["import", test-did, before, last, second]
   exits-with 0 fresh program ["import", test-did, after, last, second])
 
--- | Rebuild the history of an account with the tables and triggers of 0.2.0.
--- The account then keeps its numbers.
+-- | Move an account into the tables and triggers of 0.2.0, with three events.
+-- Only the last archive matters, so other bytes stand in for the older two.
+-- Starting the server must leave the tables of a new account.
 upgrade: [IO, Throw String] Unit
 upgrade = with-account (\account -> do
   token <- token-of account
   serve account (\address -> do
     _ <- post address "putRecord" token (note "one" "first") 200
-    _ <- post address "putRecord" token (note "one" "second") 200
     ())
+  let tables = "SELECT group_concat(name) FROM (SELECT name FROM sqlite_schema ORDER BY name)"
+  expected <- with-database account (\db -> sql db tables)
   run "mv" [account <> "/repo.sqlite", account <> "/new.sqlite"]
-  tables <- load-text "fixtures/storage-0.2.0.sql"
+  schema <- load-text "fixtures/storage-0.2.0.sql"
+  let older = string/concat-all [schema, "ATTACH '", account, "/new.sqlite' AS new;",
+        "INSERT INTO head_v1 VALUES(1, x'01'); UPDATE head_v1 SET archive = x'02';",
+        "UPDATE head_v1 SET archive = (SELECT archive FROM new.head_v1);"]
   with-database account (\db -> do
-    _ <- sql db tables
-    _ <- sql db (string/concat-all [
-      "ATTACH '", account, "/new.sqlite' AS new;",
-      "INSERT INTO head_v1 SELECT 1, archive FROM new.history_v1 ORDER BY seq LIMIT 1;",
-      "UPDATE head_v1 SET archive = (SELECT archive FROM new.history_v1 ORDER BY seq LIMIT 1 OFFSET 3);",
-      "UPDATE head_v1 SET archive = (SELECT archive FROM new.head_v1);",
-      "INSERT INTO commit_event_v1 SELECT row_number() OVER (ORDER BY seq) + 1, body FROM new.commit_event_v1"])
+    _ <- sql db older
     ())
-  serve account (\address -> stream address account "older" []))
+  serve account (\address -> stream address account "older" [])
+  converted <- with-database account (\db -> sql db tables)
+  expect "only the present tables are left" (converted == expected)
+  run "rm" [account <> "/repo.sqlite"]
+  -- A deactivated account from 0.1.0, which had one table less.
+  with-database account (\db -> do
+    _ <- sql db (older <> "UPDATE account_v1 SET active = 0; DROP TABLE commit_event_v1")
+    ())
+  serve account (\address -> do
+    hidden <- query address "sync.getRepo" owner 400
+    fails-with "RepoDeactivated" hidden)
+  left <- with-database account (\db -> sql db "SELECT min(seq), group_concat(kind) FROM event_v1")
+  expect "a deactivated account says only that" (left == "5|deactivated,identity")
+  -- An earlier version that opens this database counts from 1 again, and leaves
+  -- the events that it doesn't know.
+  with-database account (\db -> do
+    _ <- sql db (schema <> "UPDATE account_v1 SET active = 1")
+    ())
+  serve account (\address -> do
+    _ <- query address "sync.getLatestCommit" owner 200
+    ())
+  again <- with-database account (\db -> sql db "SELECT group_concat(seq || kind) FROM event_v1")
+  expect ("one event follows the highest number: " <> again) (again == "7sync"))
 
 cases: [IO] List test/Case
 cases = scenarios [
   ("import from the official PDS", \_ -> migration),
   ("a new signing key for a did:web account", \_ -> rotation),
-  ("a database from 0.2.0", \_ -> upgrade)]
+  ("databases from 0.1.0 and 0.2.0", \_ -> upgrade)]

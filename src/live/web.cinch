@@ -17,7 +17,8 @@ import text/uri as uri
 
 export Call (..), port-of, port-text, send, send-to, bearer, json-type
 export get, query, query-as, post, procedure
-export body-json, load-json, first-item, at, text-at, same, read-json, with-fields, car-type
+export body-json, load-json, first-item, at, text-at, fails-with, same, read-json, with-fields,
+  car-type
 
 -- | A request. The path includes any query.
 data Call = { method: String, path: String, headers: List (String, String), body: Option Bytes }
@@ -144,6 +145,12 @@ text-at: List String -> Json -> [Throw String] String
 text-at names json = do
   value <- at names json
   need (string/join names "." <> " is not text") (text value)
+
+-- | Check the name in an answer that is an error.
+fails-with: String -> Json -> [Throw String] Unit
+fails-with error answer = do
+  got <- text-at ["error"] answer
+  expect (string/concat-all ["error ", got, ", expected ", error]) (got == error)
 
 same: String -> Json -> Json -> [Throw String] Unit
 same name actual wanted =

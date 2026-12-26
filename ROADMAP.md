@@ -31,8 +31,9 @@ Stages 10 to 12 have a [detailed plan](docs/plan.md).
 - [x] 4. Check all 100 roots against a single incremental Indigo tree across emptying and rebuilding.
 - [x] 4. Pin the @atproto/repo 0.13.0 discrepancy after emptying a tree to its exact edits.
 - [x] 5. Persist one signed snapshot and test rollback, stale writes and restart.
-- [x] 5. Retain the last 64 signed snapshots in sequence and roll back failed history inserts.
-- [ ] 5. Add migrations, block storage and a blob lifecycle.
+- [x] 5. Keep the last 64 events in sequence and roll back a change whose event cannot be stored.
+- [x] 5. Convert a database from an earlier release when the server first opens it.
+- [ ] 5. Add block storage and a blob lifecycle.
 - [x] 6. Exercise describeServer and XRPC errors over loopback against Cinch and the official PDS.
 - [x] 6. Serve getRecord, getLatestCommit and complete getRepo from a verified local snapshot.
 - [x] 6. Create, replace and delete records with a local write token. Verify signed exports with TypeScript.
@@ -56,7 +57,7 @@ Stages 10 to 12 have a [detailed plan](docs/plan.md).
 - [x] 8. Generate covering proofs and verify all six firehose cases with the TypeScript consumer.
 - [x] 8. Compare create, update and delete operations with TypeScript DataDiff.
 - [x] 8. Serve signed record proofs and selected repository blocks to the official client.
-- [x] 8. Replay stored revisions offline as commit messages and verify each diff with TypeScript.
+- [x] 8. Build commit messages offline from stored events and verify each diff with TypeScript.
 - [x] 8. Persist commit times and reproduce identical frames after shutdown.
 - [x] 8. Deliver events over WebSockets, resume after restart and signal future and expired cursors.
 - [x] 8. Verify a 200-operation commit with TypeScript and reject oversized requests without changing the head or stream.

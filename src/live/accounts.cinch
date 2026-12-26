@@ -12,7 +12,7 @@ import live/harness
 import live/local
 import live/sockets
 import live/web
-import raw-json (object, text-field)
+import raw-json (object)
 
 export cases
 
@@ -50,11 +50,7 @@ unreadable-sessions address account access = do
   ()
 
 counts: String
-counts = "SELECT (SELECT active FROM account_v1), (SELECT count(*) FROM session_v1), (SELECT count(*) FROM history_v1)"
-
--- | The error name of an answer.
-named: String -> Json -> [Throw String] Unit
-named error answer = expect ("the error is " <> error) (text-field "error" answer == Some error)
+counts = "SELECT (SELECT active FROM account_v1), (SELECT count(*) FROM session_v1), (SELECT count(*) FROM event_v1)"
 
 deactivated: String -> Json -> String -> String -> [IO, Throw String] (String, String)
 deactivated account login admin address = do
@@ -66,7 +62,7 @@ deactivated account login admin address = do
   unreadable-sessions address account access
   _ <- post address "putRecord" access (note "one" "original") 200
   with-database account (\db -> do
-    _ <- sql db "CREATE TRIGGER fail_event BEFORE INSERT ON account_event_v1 BEGIN SELECT RAISE(ABORT,'rollback'); END"
+    _ <- sql db "CREATE TRIGGER fail_event BEFORE INSERT ON event_v1 BEGIN SELECT RAISE(ABORT,'rollback'); END"
     _ <- procedure address "deactivateAccount" admin empty 500
     kept <- sql db counts
     expect ("a failed deactivation changes nothing: " <> kept) (kept == "1|1|4")
@@ -74,9 +70,9 @@ deactivated account login admin address = do
     ())
   stream address account "deactivate" []
   hidden <- query address "sync.getRepo" owner 400
-  named "RepoDeactivated" hidden
+  fails-with "RepoDeactivated" hidden
   refused <- post address "deleteRecord" admin empty 400
-  named "RepoDeactivated" refused
+  fails-with "RepoDeactivated" refused
   (access, refresh)
 
 reactivated: String -> Json -> (String, String) -> String -> [IO, Throw String] Unit
@@ -111,7 +107,7 @@ limited account login admin access address = do
   _ <- procedure address "createSession" "" (with-fields [("password", JStr admin)] login) 401
   times 11 (\_ -> ignore (procedure address "createSession" "" login 200))
   refused <- procedure address "createSession" "" login 429
-  named "RateLimitExceeded" refused
+  fails-with "RateLimitExceeded" refused
 
 expired: String -> Json -> String -> [IO, Throw String] Unit
 expired account login address = do

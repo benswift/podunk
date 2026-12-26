@@ -74,7 +74,7 @@ number-of payload = find-map (\kind -> do
 
 first-number: String -> [IO, Throw String] Nat
 first-number account = do
-  written <- with-database account (\db -> sql db "SELECT min(seq) FROM history_v1")
+  written <- with-database account (\db -> sql db "SELECT min(seq) FROM event_v1")
   need "a number" (parse-nat 53 written)
 
 -- | A full house gets the same events in order and answers to its pings.

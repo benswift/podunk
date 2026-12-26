@@ -5,7 +5,7 @@ import car (read-car, write-car)
 import cbor (decode, encode)
 import check
 import commit
-import content (Block)
+import content (Block, block-cid)
 import data/bytes as bytes
 import data/bytes/build as build
 import diff
@@ -17,9 +17,9 @@ import repository (VerifiedRepo)
 import repository as repository
 import undo
 
-export Stamp (..), Frame (..), Slice (..), commit-slice, slice-of
-export CheckedEvent, commit-event, open-event, event-bytes
-export commit-frame, stored-frame, sync-frame, stored-sync-frame, account-frame, identity-frame
+export Stamp (..), Frame (..), Slice (..), slice-of
+export CheckedEvent, commit-event, open-event, event-bytes, event-car
+export commit-frame, sync-frame, account-frame, identity-frame
 export Notice (..), notice-frame
 
 -- | Where an event sits in the stream.
@@ -55,12 +55,8 @@ event kind stamp body =
   let bytes = message kind (("seq", Integer stamp.seq) : ("time", Text (render-datetime stamp.time)) : body)
   in Frame { seq = stamp.seq, bytes }
 
--- | The exact slice that live delivery and replay send. Writers check it
--- before they store a commit.
-commit-slice: (before: VerifiedRepo) -> (after: VerifiedRepo) -> Option Slice
-commit-slice before after = slice-of after (changes (repository/index before) (repository/index after))
-
--- | The slice for changes that are already known.
+-- | The slice for the changes that led to a repository. None if there are none
+-- or if a relay would refuse them.
 slice-of: VerifiedRepo -> List Change -> Option Slice
 slice-of after items = do
   _ <-? ensure (length-nat items <= max-changes)
@@ -82,17 +78,10 @@ commit-body before after slice = [
   ("rebase", Boolean False),
   ("tooBig", Boolean False)]
 
--- | The event for a commit, given the repository it replaced.
-commit-frame: Stamp -> (before: VerifiedRepo) -> (after: VerifiedRepo) -> Option Frame
-commit-frame stamp before after = do
-  _ <-? ensure (stamp.seq >= 1 && repository/owner after == repository/owner before && repository/rev after > repository/rev before)
-  slice <-? commit-slice before after
-  Some (event "#commit" stamp (commit-body before after slice))
-
 -- | A commit event without its number and time. It proves itself: the account
 -- signed the commit, and undoing the operations gives the old root. Only
 -- `open-event` makes one.
-data CheckedEvent = { body: List (String, Value), commit: Commit, top: Block }
+data CheckedEvent = { body: List (String, Value), car: Bytes }
 
 -- | The event for a commit, checked in the way that replay will check it.
 commit-event: Identity -> (before: VerifiedRepo) -> (after: VerifiedRepo) -> Slice -> [IO] Option CheckedEvent
@@ -102,48 +91,52 @@ commit-event identity before after slice = open-event identity (encode (Fields (
 event-bytes: CheckedEvent -> Bytes
 event-bytes checked = encode (Fields checked.body)
 
-stored-frame: Stamp -> CheckedEvent -> Frame
-stored-frame stamp checked = event "#commit" stamp checked.body
+-- | The CAR inside the event, with the signed commit at its root.
+event-car: CheckedEvent -> Bytes
+event-car checked = checked.car
 
--- | Check an event's stored bytes.
+commit-frame: Stamp -> CheckedEvent -> Frame
+commit-frame stamp checked = event "#commit" stamp checked.body
+
+-- | Check an event's stored bytes. Decoded maps have sorted keys.
 open-event: Identity -> Bytes -> [IO] Option CheckedEvent
 open-event identity raw = do
   value <-? decode raw
   body <-? case value of
     Fields body -> Some body
     _ -> None
-  case (lookup "repo" body, lookup "rev" body, lookup "commit" body, lookup "prevData" body, lookup "ops" body, lookup "blocks" body) of
-    (Some (Text did), Some (Text rev), Some (Link cid), Some (Link before), Some ops, Some (Binary car)) -> do
-      (top, listed) <-? read-car car
-      let blocks = block-set listed
-      signed <-? find-block top blocks
-      commit <-? repository/signed-commit identity signed
+  case body of
+    [("ops", ops), ("rev", Text rev), ("repo", Text did), ("blobs", Items []), ("since", Text since),
+     ("blocks", Binary car), ("commit", Link cid), ("rebase", Boolean False), ("tooBig", Boolean False),
+     ("prevData", Link before)] -> do
+      (commit, top, blocks) <-? open-commit identity car
+      earlier <-? parse-tid since
       changes <-? parse-operations ops
-      _ <-? ensure (top == cid && did == render-did identity.did && rev == render-tid commit.rev)
-      _ <-? ensure (inverts before commit.root changes blocks)
-      Some (CheckedEvent { body, commit, top = signed })
+      _ <-? ensure (did == render-did identity.did && rev == render-tid commit.rev && cid == block-cid top)
+      _ <-? ensure (earlier < commit.rev && inverts before commit.root changes blocks)
+      Some (CheckedEvent { body, car })
     _ -> None
 
--- | The event that gives an account's head. The CAR holds the signed commit
--- alone.
-sync-event: Stamp -> Did -> Tid -> (car: Bytes) -> Option Frame
-sync-event stamp did rev car = do
-  _ <-? ensure (bytes/len car <= max-sync-bytes)
+-- | The signed commit at the root of a CAR, its block, and all of the blocks.
+open-commit: Identity -> (car: Bytes) -> [IO] Option (Commit, Block, BlockSet)
+open-commit identity car = do
+  (cid, listed) <-? read-car car
+  let blocks = block-set listed
+  top <-? find-block cid blocks
+  commit <-? repository/signed-commit identity top
+  Some (commit, top, blocks)
+
+-- | The event that gives an account's head, from a CAR with the signed commit
+-- at its root. The message holds that commit alone.
+sync-frame: Identity -> Stamp -> (car: Bytes) -> [IO] Option Frame
+sync-frame identity stamp car = do
+  (commit, top, _) <-? open-commit identity car
+  let alone = write-car top []
+  _ <-? ensure (bytes/len alone <= max-sync-bytes)
   Some (event "#sync" stamp [
-    ("did", Text (render-did did)),
-    ("rev", Text (render-tid rev)),
-    ("blocks", Binary car)])
-
-sync-frame: Stamp -> VerifiedRepo -> Option Frame
-sync-frame stamp source = do
-  car <-? repository/record-proof source []
-  sync-event stamp (repository/owner source) (repository/rev source) car
-
--- | A stored commit event as a sync event, for a subscriber that can't have the
--- event before it.
-stored-sync-frame: Stamp -> CheckedEvent -> Option Frame
-stored-sync-frame stamp checked =
-  sync-event stamp checked.commit.owner checked.commit.rev (write-car checked.top [])
+    ("did", Text (render-did commit.owner)),
+    ("rev", Text (render-tid commit.rev)),
+    ("blocks", Binary alone)])
 
 account-frame: Stamp -> Did -> Status -> Frame
 account-frame stamp did status = event "#account" stamp (("did", Text (render-did did)) : status-fields status)

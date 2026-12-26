@@ -7,15 +7,15 @@ import identifiers
 import identity
 import model
 import repo-path
-import repository (Draft, VerifiedRepo, accept, draft-commit)
+import repository (Draft, VerifiedRepo, accept, draft-commit, verify-repo)
 import signatures
 import signer
 import tree
 
 export Assembled (..), local-repo, once-repo, next-repo
 
--- | A signed archive, its revision and the public key that verifies it.
-data Assembled = { public: PublicKey, rev: Tid, archive: Bytes }
+-- | A signed archive and the public key that verifies it.
+data Assembled = { public: PublicKey, archive: Bytes }
 
 assemble: (Bytes -> [IO] Option Signed) -> Did -> Tid -> List (RepoPath, Value) -> [IO] Option Assembled
 assemble sign owner rev records = do
@@ -25,11 +25,13 @@ assemble sign owner rev records = do
   signed <-? sign (signed-bytes commit)
   let payloads = map snd blocks
   let archive = write-car (seal-commit commit signed.sig) (root : append nodes payloads)
-  Some (Assembled { public = signed.public, rev, archive })
+  Some (Assembled { public = signed.public, archive })
 
--- | Build a repository signed by the account key.
-local-repo: Did -> Tid -> List (RepoPath, Value) -> [IO] Option Assembled
-local-repo owner rev records = assemble sign-local owner rev records
+-- | Build a repository signed by the account key, and check it.
+local-repo: Did -> Tid -> List (RepoPath, Value) -> [IO] Option VerifiedRepo
+local-repo owner rev records = do
+  built <-? assemble sign-local owner rev records
+  verify-repo (Identity { did = owner, key = built.public }) built.archive
 
 -- | Build a repository signed by a key that is then discarded.
 once-repo: Curve -> Did -> Tid -> List (RepoPath, Value) -> [IO] Option Assembled

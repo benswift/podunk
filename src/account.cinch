@@ -1,9 +1,12 @@
 -- The account status and the request budgets, both kept in SQLite.
 import check
 import credentials (Operator)
+import data/bytes as bytes
+import foreign/managed (with-alive)
 import model
+import repository (VerifiedRepo, commit-archive)
 
-export Status (..), StatusError (..), status, set-status, status-fields
+export Status (..), Transition (..), StatusError (..), status, set-status, status-fields
 export Budget (..), Allowance (..), spend
 
 data Status
@@ -17,21 +20,34 @@ status-fields status = case status of
   Active -> [("active", Boolean True)]
   Deactivated -> [("active", Boolean False), ("status", Text "deactivated")]
 
-foreign import ccall "pds_active" active-raw: I64 -> [IO] I64
+foreign import ccall "pds_active" active-raw: [IO] I64
+foreign import ccall "pds_activate" activate-raw: I64 -> I64 -> [IO] I64
+foreign import ccall "pds_deactivate" deactivate-raw: [IO] I64
 
 status: [IO] Option Status
-status = case active-raw 0 of
+status = case active-raw of
   1 -> Some Active
   0 -> Some Deactivated
   _ -> None
 
+-- | A change of status. An account becomes active again only with a repository
+-- that still verifies, because this sends its commit to every subscriber.
+data Transition
+  | Activate VerifiedRepo
+  | Deactivate
+
 data StatusError
   | StatusNotStored
 
--- | Record a transition and its event.
-set-status: Operator -> Status -> [IO] Result StatusError Unit
-set-status _ status = do
-  result <- active-raw (case status of Active -> 1; Deactivated -> 2)
+-- | Record a transition and its events, or nothing if the account has that
+-- status already.
+set-status: Operator -> Transition -> [IO] Result StatusError Unit
+set-status _ transition = do
+  result <- case transition of
+    Activate repo -> do
+      let commit = commit-archive repo
+      with-alive commit (activate-raw (bytes-data commit) (bytes/len-i64 commit))
+    Deactivate -> deactivate-raw
   expect (result >= 0) StatusNotStored
 
 -- | Independent 60-second request windows.

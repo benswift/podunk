@@ -101,7 +101,7 @@ measure env count size = with-folder (\root -> do
     if imported > 4100000 then overflow running.address token else ()
     peak <- peak-memory running.server
     (drop 1 all, peak))
-  rows <- with-database account (\db -> sql db "SELECT count(*) FROM history_v1")
+  rows <- with-database account (\db -> sql db "SELECT count(*) FROM event_v1")
   expect "three events for the import and one for each write" (rows == "9")
   final <- file-size database
   read <- median (map fst pairs)

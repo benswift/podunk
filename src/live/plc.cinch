@@ -162,7 +162,7 @@ amend entry changes = do
 
 -- | The number of the newest event.
 newest: String -> [IO, Throw String] String
-newest folder = with-database folder (\db -> sql db "SELECT max(seq) FROM history_v1")
+newest folder = with-database folder (\db -> sql db "SELECT max(seq) FROM event_v1")
 
 -- | A new handle takes one operation, one file and a restart.
 renamed: [IO, Throw String] Unit

@@ -1,4 +1,4 @@
--- The retained history, read back as event messages.
+-- The retained events, read back as messages.
 import account
 import buffer
 import check
@@ -8,25 +8,22 @@ import data/string as string
 import event
 import foreign/managed (with-alive)
 import formats (parse-datetime)
-import head
 import identity
-import repository (VerifiedRepo)
-import storage (unchecked)
+import text/scan (string-strip)
 
 export earliest, latest, Next (..), next-event
 
-foreign import ccall "pds_event_kind" event-kind-raw: I64 -> [IO] I64
 foreign import ccall "pds_bound" bound-raw: I64 -> [IO] I64
-foreign import ccall "pds_history" history-raw: I64 -> I64 -> I64 -> [IO] I64
-foreign import ccall "pds_commit_event" commit-event-raw: I64 -> I64 -> I64 -> [IO] I64
+foreign import ccall "pds_event" event-raw: I64 -> I64 -> I64 -> [IO] I64
 
--- | What a history row records.
-data EventKind
-  | CommitEvent
-  | AccountEvent Status
-  | IdentityEvent
-
-data Revision = { stamp: Stamp, repo: VerifiedRepo }
+-- | What storage holds of an event beside its number and time.
+data Entry
+  -- | The message that `event-bytes` made.
+  | CommitEntry Bytes
+  -- | A CAR with the signed commit at its root.
+  | SyncEntry Bytes
+  | IdentityEntry
+  | AccountEntry Status
 
 -- | What follows the last sequence number a subscriber has seen. The numbers
 -- in the types mean that a subscriber gets the very next event or hears of a gap.
@@ -35,7 +32,7 @@ data Next (last: Nat)
   | CaughtUp
   -- | The subscriber claims a number that has not been issued.
   | Future
-  -- | The subscriber missed rows that are gone, up to this number.
+  -- | The subscriber missed events that are gone, up to this number.
   | Pruned { gone: Nat | last < gone }
   -- | The next message and its number.
   | Event { seq: Nat | seq == last + 1 } Bytes
@@ -53,56 +50,35 @@ earliest = do
   first <-? nat/checked-from-i64 seq
   if first == 0 then None else Some first
 
-event-kind: Nat -> [IO] Option EventKind
-event-kind position = do
-  seq <-? nat/checked-to-i64 position
-  case event-kind-raw seq of
-    0 -> Some CommitEvent
-    1 -> Some (AccountEvent Deactivated)
-    2 -> Some (AccountEvent Active)
-    3 -> Some IdentityEvent
-    _ -> None
+parse-entry: (kind: String) -> (body: Bytes) -> Option Entry
+parse-entry kind body = case kind of
+  "commit" -> Some (CommitEntry body)
+  "sync" -> Some (SyncEntry body)
+  "identity" -> Some IdentityEntry
+  "active" -> Some (AccountEntry Active)
+  "deactivated" -> Some (AccountEntry Deactivated)
+  _ -> None
 
--- | What a table holds under an event number.
-data Row
-  | NoRow
-  | Row Stamp Bytes
-
--- | Read a row with one of the shim's functions, which copies a 24-byte
--- timestamp and then the payload. None means that storage failed.
-read-row: (I64 -> I64 -> I64 -> [IO] I64) -> Nat -> [IO] Option Row
-read-row read position = do
+-- | Read an event. The shim copies its time in 24 bytes, its kind in 11 and
+-- then its body. None means that there is no such event or that storage failed.
+load-entry: Nat -> [IO] Option (Stamp, Entry)
+load-entry position = do
   seq <-? nat/checked-to-i64 position
-  size <- read seq 0 0
+  size <- event-raw seq 0 0
   n <-? nat/checked-from-i64 size
-  if n == 0 then Some NoRow else do
-    let raw = bytes/new n
-    count <- with-alive raw (read seq (bytes-data raw) size)
-    _ <-? ensure (count == size)
-    (written, payload) <-? split-bytes 24 raw
-    text <-? string/from-bytes written
-    time <-? parse-datetime text
-    Some (Row (Stamp { seq, time }) payload)
-
--- | The number and time of a row, which needs no check of its archive.
-stamp-at: Nat -> [IO] Option Stamp
-stamp-at position = do
-  row <-? read-row history-raw position
-  case row of
-    NoRow -> None
-    Row stamp _ -> Some stamp
-
-load-revision: Identity -> Nat -> [IO] Option Revision
-load-revision identity position = do
-  row <-? read-row history-raw position
-  case row of
-    NoRow -> None
-    Row stamp packed -> do
-      head <-? open-head identity (unchecked packed)
-      Some (Revision { stamp, repo = verified head })
+  let raw = bytes/new n
+  count <- with-alive raw (event-raw seq (bytes-data raw) size)
+  _ <-? ensure (count == size)
+  (written, rest) <-? split-bytes 24 raw
+  (name, body) <-? split-bytes 11 rest
+  text <-? string/from-bytes written
+  time <-? parse-datetime text
+  kind <-? string/from-bytes name
+  entry <-? parse-entry (string-strip kind) body
+  Some (Stamp { seq, time }, entry)
 
 -- | What follows `last` when `high` is the latest number. None means that the
--- history could not be read or verified.
+-- event could not be read or verified.
 next-event: Identity -> (high: Nat) -> (last: Nat) -> [IO] Option (Next last)
 next-event identity high last =
   if last > high then Some Future
@@ -114,35 +90,16 @@ next-event identity high last =
       seq <-? nat/checked-from-i64 frame.seq
       if seq == last + 1 then Some (Event seq frame.bytes) else None
 
--- | The message that follows a sequence number. A commit in the first retained
--- row has no predecessor in the history, so it becomes a sync event.
+-- | The message that follows a sequence number. A subscriber may have missed
+-- the commits before the first retained event, so a commit there goes out as a
+-- sync event, which doesn't build on another commit.
 frame-after: Identity -> (first: Nat) -> (last: Nat) -> [IO] Option Frame
 frame-after identity first last = do
-  kind <-? event-kind (last + 1)
-  case kind of
-    AccountEvent status -> do
-      stamp <-? stamp-at (last + 1)
-      Some (account-frame stamp identity.did status)
-    IdentityEvent -> do
-      stamp <-? stamp-at (last + 1)
-      Some (identity-frame stamp identity.did)
-    CommitEvent -> do
-      row <-? read-row commit-event-raw (last + 1)
-      case row of
-        NoRow -> if last < first then sync-at identity (last + 1) else rebuilt identity last
-        Row stamp raw -> do
-          checked <-? open-event identity raw
-          if last < first then stored-sync-frame stamp checked else Some (stored-frame stamp checked)
-
-sync-at: Identity -> Nat -> [IO] Option Frame
-sync-at identity position = do
-  only <-? load-revision identity position
-  sync-frame only.stamp only.repo
-
--- | An event that an older version did not store, from the snapshots. One too
--- large for a message, or without new content, becomes a sync event.
-rebuilt: Identity -> Nat -> [IO] Option Frame
-rebuilt identity last = do
-  before <-? load-revision identity last
-  after <-? load-revision identity (last + 1)
-  or-else (commit-frame after.stamp before.repo after.repo) (sync-frame after.stamp after.repo)
+  (stamp, entry) <-? load-entry (last + 1)
+  case entry of
+    AccountEntry status -> Some (account-frame stamp identity.did status)
+    IdentityEntry -> Some (identity-frame stamp identity.did)
+    SyncEntry car -> sync-frame identity stamp car
+    CommitEntry raw -> do
+      checked <-? open-event identity raw
+      if last < first then sync-frame identity stamp (event-car checked) else Some (commit-frame stamp checked)

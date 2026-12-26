@@ -7,11 +7,12 @@ import content
 import data/list (concat)
 import data/option as option
 import data/string as string
-import diff (Index, changes, operations)
+import diff (operations)
 import effect/test (Check, assert)
 import effect/test as test
 import model
 import offline/inputs
+import offline/steps
 import raw-json (array, field, items, text-field, texts)
 import repo-path
 import restore as restore

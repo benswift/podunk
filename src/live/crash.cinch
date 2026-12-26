@@ -34,9 +34,7 @@ killed account delay = do
     _ <- query address "repo.getRecord" (record-at test-did safe) 200
     _ <- query-as car-type address "sync.getRepo" owner 200
     ())
-  with-database account (\db -> do
-    current <- sql db "SELECT (SELECT archive FROM history_v1 ORDER BY seq DESC LIMIT 1) = (SELECT archive FROM head_v1)"
-    expect "the last event is the head" (current == "1"))
+  with-database account gives-head
 
 -- | The delays fall before, during and after the commit.
 killed-writes: [IO, Throw String] Unit

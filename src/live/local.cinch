@@ -84,7 +84,7 @@ node args = run "node" args
 -- earliest event that the account still holds.
 stream: String -> String -> String -> List String -> [IO, Throw String] Unit
 stream address account phase rest = do
-  earliest <- with-database account (\db -> sql db "SELECT min(seq) FROM history_v1")
+  earliest <- with-database account (\db -> sql db "SELECT min(seq) FROM event_v1")
   node (append ["tools/pds/stream.mjs", address, account, phase, earliest] rest)
 
 token-of: String -> [IO, Throw String] String

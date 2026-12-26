@@ -1,4 +1,5 @@
 -- SQL on the database of an account, while its server runs or after.
+import attestation (proof-size)
 import buffer
 import data/bytes as bytes
 import data/bytes/build as build
@@ -8,7 +9,7 @@ import effect/throw (Throw, try-throw)
 import foreign/managed (with-alive)
 import live/harness
 
-export Database, with-database, sql, sql-bytes, pause
+export Database, with-database, sql, sql-bytes, gives-head, pause
 
 data Database
   | Database: I64 -> Database
@@ -50,6 +51,15 @@ sql: Database -> String -> [IO, Throw String] String
 sql db statements = do
   raw <- sql-bytes db statements
   need "SQL returns text" (string/from-bytes raw)
+
+-- | Check that the last event has the commit of the head. Its CID starts 14
+-- bytes into the archive, which follows the ML-DSA signature.
+gives-head: Database -> [IO, Throw String] Unit
+gives-head db = do
+  found <- sql db (string/concat-all [
+    "SELECT instr((SELECT body FROM event_v1 ORDER BY seq DESC LIMIT 1),",
+    " (SELECT substr(archive, ", nat-to-string (proof-size + 15), ", 36) FROM head_v1)) > 0"])
+  expect "the last event gives the head" (found == "1")
 
 pause: I64 -> [IO] Unit
 pause milliseconds = do

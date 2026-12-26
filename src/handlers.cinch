@@ -233,8 +233,7 @@ write-problem error = case error of
   SwapConflict -> problem 400 "InvalidSwap" "Repository or record changed"
   WriteUnavailable -> internal "Cannot commit repository"
 
--- | Activate or deactivate the account. An account becomes active only if
--- its repository still verifies.
+-- | Activate or deactivate the account.
 change-status: Identity -> Option Head -> Status -> WireRequest -> [IO] Answer
 change-status identity held wanted request = do
   who <-? result/from-option (unauthenticated "Operator token required") (operator (credential request))
@@ -243,10 +242,10 @@ change-status identity held wanted request = do
         Active -> bytes/len body == 0
         Deactivated -> json-input request && valid-advice body
   _ <-? expect valid (invalid "Invalid account request")
-  _ <-? case wanted of
-    Active -> result/map (const ()) (stored identity held)
-    Deactivated -> Ok ()
-  _ <-? map-err (const (internal "Account transition failed")) (set-status who wanted)
+  transition <-? case wanted of
+    Active -> result/map (\head -> Activate (verified head)) (stored identity held)
+    Deactivated -> Ok Deactivate
+  _ <-? map-err (const (internal "Account transition failed")) (set-status who transition)
   Ok empty
 
 -- | The optional `deleteAfter` advice. It is checked and not acted on.

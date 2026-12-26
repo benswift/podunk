@@ -120,8 +120,8 @@ records.
 
 The last row uses 59,000-byte records near the 4 MiB snapshot limit.
 A write that would pass the limit fails and leaves the head unchanged.
-The database keeps 64 snapshots, up to 256 MiB. The blob directory has no
-quota and keeps images after their records are deleted.
+The database keeps 64 events with their new records, up to about 130 MB. The
+blob directory has no quota and keeps images after their records are deleted.
 
 Subscribers cost the other requests little. In a repository of one record a read
 took 1 ms, both alone and beside 64 subscribers. A write took 5 ms, and its event

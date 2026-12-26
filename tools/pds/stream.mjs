@@ -169,20 +169,26 @@ if (phase === 'imported') {
   process.exit(0)
 }
 
-// Podunk 0.2.0 numbered events from 1 and sent no identity event.
+// Podunk 0.2.0 numbered events from 1. This version drops them and goes on from
+// the last number with the head. 0.2.0 never announced the identity, so this
+// version does.
 if (phase === 'older') {
-  assert.equal(first, 1)
-  const live = await connect(0)
-  // 0.2.0 never announced the identity, so this version does.
-  for (const [index, kind] of ['#sync', '#commit', '#commit', '#identity'].entries()) {
-    const { header, body } = await live.read()
-    assert.equal(header.t, kind)
-    assert.equal(body.seq, 1 + index)
-  }
+  assert.equal(first, 4)
+  const live = await connect(first - 1)
+  const sync = await live.read()
+  assert.deepEqual(sync.header, { op: 1, t: '#sync' })
+  assert.equal(sync.body.seq, first)
+  const { root, blocks } = await readCarWithRoot(sync.body.blocks)
+  assert.equal(blocks.size, 1)
+  const latest = await fetch(base + '/xrpc/com.atproto.sync.getLatestCommit?did=' + did)
+  assert.deepEqual(await latest.json(), { cid: root.toString(), rev: sync.body.rev })
+  const identity = await live.read()
+  assert.deepEqual(identity.header, { op: 1, t: '#identity' })
+  assert.equal(identity.body.seq, first + 1)
   await write('after the upgrade')
   const { header, body } = await live.read()
   assert.equal(header.t, '#commit')
-  assert.equal(body.seq, 5)
+  assert.equal(body.seq, first + 2)
   await live.close()
   clearTimeout(timeout)
   process.exit(0)

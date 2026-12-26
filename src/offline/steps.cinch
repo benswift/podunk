@@ -1,0 +1,43 @@
+-- The step from one repository to another, worked out from their records alone.
+-- The server takes the changes from the edits instead, so this checks them.
+import content
+import data/hash-map (HashMap)
+import data/hash-map as hash-map
+import diff
+import event
+import identity
+import repo-path
+import repository (VerifiedRepo)
+import repository as repository
+
+export Index, changes, slice-between, event-between
+
+-- | Record CIDs by repository path.
+type Index = List (RepoPath, Cid)
+
+index: VerifiedRepo -> Index
+index repo = map (\item -> (item.path, item.cid)) (repository/records repo)
+
+by-path: Index -> HashMap String Cid
+by-path index = hash-map/from-pairs (map (\(path, cid) -> (render-path path, cid)) index)
+
+-- | Every path that differs between two indexes, once each.
+changes: (before: Index) -> (after: Index) -> List Change
+changes before after =
+  let
+    old = by-path before
+    new = by-path after
+    written = \(path, cid) -> case hash-map/lookup-str (render-path path) old of
+      None -> Some (Created path cid)
+      Some previous -> if previous == cid then None else Some (Updated path previous cid)
+    removed = \(path, cid) ->
+      if is-some (hash-map/lookup-str (render-path path) new) then None else Some (Deleted path cid)
+  in append (filter-map written after) (filter-map removed before)
+
+slice-between: (before: VerifiedRepo) -> (after: VerifiedRepo) -> Option Slice
+slice-between before after = slice-of after (changes (index before) (index after))
+
+event-between: Identity -> (before: VerifiedRepo) -> (after: VerifiedRepo) -> [IO] Option CheckedEvent
+event-between identity before after = do
+  slice <-? slice-between before after
+  commit-event identity before after slice

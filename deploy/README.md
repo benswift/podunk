@@ -115,6 +115,10 @@ Quiesce writers and record the `cid` returned by
 back up the entire private directory, including SQLite, all blobs and
 all keys. Encrypt backups and keep them offline.
 
+Make a backup before you install a new version, and restore it if you go back to
+the old one. Versions up to 0.2.0 number the events of a newer database from 1
+again, and a relay then stops following the server.
+
 Restore into an empty private directory owned by the service user with
 mode 0700. Keep the service stopped. From the extracted package, run
 the following as the service user with the independently saved CID and
@@ -173,13 +177,13 @@ Download both files at the same revision. This checks integrity, not freshness.
 
 ## Limits
 
-The latest signed snapshot must fit in 4 MiB. Images have a 2,000,000-byte
+The signed repository must fit in 4 MiB. Images have a 2,000,000-byte
 limit. The server recognises PNG, JPEG and GIF headers. It retains unlinked
-image files. WebSocket replay can disclose deleted records from retained
-snapshots. Up to 64 subscribers can follow the events. When one more comes, the
+image files. The database keeps the last 64 events, up to about 130 MB. Subscribers
+can read them, including records that have been deleted since. Up to 64
+subscribers can follow the events. When one more comes, the
 network with the most loses its newest. The test account has no public DID
 registration or recovery service.
-The database keeps up to 64 snapshots including deleted records (up to 256 MiB).
 The server handles one request at a time. Each write stores the whole
 repository again. On the development host a repository of 8,000 small records
 took 2 ms for a read and 26 ms for a write.
@@ -198,8 +202,8 @@ The package includes no AppView or identity directory.
 
 Use the local operator token for com.atproto.server.deactivateAccount
 with an empty JSON object and com.atproto.server.activateAccount with
-no body. Deactivation revokes sessions and discards previous event
-history. It retains the signed head and files. Back up before moving
+no body. Deactivation revokes sessions and discards the previous
+events. It retains the signed head and files. Back up before moving
 the account.
 
 The included Caddyfile is a read-only test configuration. It imports

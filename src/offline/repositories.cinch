@@ -22,6 +22,7 @@ import identity
 import model
 import numbers
 import offline/inputs
+import offline/steps
 import raw-json (field, items, object, text-field)
 import repo-path
 import repository (VerifiedRepo, verify-repo)
@@ -173,7 +174,7 @@ slice-size wanted = do
   let taken = bytes/len (repository/archive sample)
   records <-? wide-records (saturating-sub (wanted + 500000) taken)
   after <-? own-repo P256 owner new-rev records
-  Some (bytes/len (repository/archive after), (\slice -> bytes/len slice.car) <$> commit-slice empty after)
+  Some (bytes/len (repository/archive after), (\slice -> bytes/len slice.car) <$> slice-between empty after)
 
 limit-case: [IO] test/Case
 limit-case = do
@@ -191,8 +192,8 @@ altered name wanted raw = case decode raw of
     in encode (Fields (maybe others (\value -> (name, value) : others) wanted))
   _ -> raw
 
--- | A stored commit event gives the same frame as the two repositories, and
--- one that does not prove itself is rejected.
+-- | Storage gives an event back as it was, and one that does not prove itself
+-- is rejected.
 stored-events: [IO] Option (List Check)
 stored-events = do
   owner <-? parse-did "did:web:repository.test"
@@ -206,26 +207,39 @@ stored-events = do
   second <-? once-repo P256 owner new-rev (drop 1 three)
   let identity = Identity { did = owner, key = second.public }
   after <-? verify-repo identity second.archive
-  slice <-? commit-slice before after
+  slice <-? slice-between before after
   let stamp = Stamp { seq = 7, time }
   event <-? commit-event identity before after slice
   elsewhere <- commit-event identity after after slice
+  backwards <- event-between identity after before
+  nothing <- event-between identity after after
   let body = event-bytes event
   intact <- open-event identity body
   stranger <- open-event (Identity { did = owner, key = first.public }) body
   shorter <- open-event identity (altered "ops" (Some (operations (drop 1 slice.changes))) body)
   moved <- open-event identity (altered "prevData" (Some (Link (repository/data-root after))) body)
   renamed <- open-event identity (altered "rev" (Some (Text "3jzfcijpj2z2a")) body)
+  earlier <- open-event identity (altered "since" (Some (Text "3jzfcijpj2z2b")) body)
   bare <- open-event identity (altered "blocks" None body)
+  -- The account sends its head from the archive of an older version, from the
+  -- commit alone or from the last event.
+  sent <- sync-frame identity stamp (repository/archive after)
+  alone <- sync-frame identity stamp (repository/commit-archive after)
+  last <- sync-frame identity stamp (event-car event)
+  unknown <- sync-frame (Identity { did = owner, key = first.public }) stamp (repository/commit-archive after)
   Some [
     assert "two changes" (length-nat slice.changes == 2),
     assert "a slice for another step" (is-none elsewhere),
-    assert "the same frame" (is-some intact && stored-frame stamp <$> intact == commit-frame stamp before after),
-    assert "the same sync event" (is-some (sync-frame stamp after) && stored-sync-frame stamp event == sync-frame stamp after),
+    assert "a step back" (is-none backwards),
+    assert "no step" (is-none nothing),
+    assert "the same frame" (commit-frame stamp <$> intact == Some (commit-frame stamp event)),
+    assert "the same sync event" (is-some sent && alone == sent && last == sent),
+    assert "a sync event with another key" (is-none unknown),
     assert "another key" (is-none stranger),
     assert "a missing operation" (is-none shorter),
     assert "another previous root" (is-none moved),
     assert "another revision" (is-none renamed),
+    assert "a revision that is not later" (is-none earlier),
     assert "no blocks" (is-none bare)]
 
 event-case: [IO] test/Case
