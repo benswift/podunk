@@ -15,6 +15,8 @@ int64_t pds_active(void);
 int64_t pds_activate(uintptr_t, int64_t);
 int64_t pds_deactivate(void);
 int64_t pds_ticket(int64_t, uintptr_t, int64_t, uintptr_t, int64_t, int64_t, int64_t);
+int64_t pds_session(int64_t, uintptr_t, int64_t, int64_t, int64_t, int64_t);
+int64_t pds_allow(int64_t, int64_t);
 
 // Whether an event has this kind and body, after its 24-byte time.
 static int holds(int64_t seq, const char *kind, const char *body) {
@@ -28,6 +30,10 @@ int main(void) {
     uintptr_t initial = (uintptr_t)"one", next = (uintptr_t)"two", event = (uintptr_t)"event";
     uintptr_t commit = (uintptr_t)"commit";
     char buf[3];
+    unsigned char hashes[96] = {0};
+    uintptr_t login = (uintptr_t)hashes, reader = login + 32, renewer = login + 64;
+    // The first call makes the tables. The rows that it adds are no session.
+    assert(pds_session(0, login, 32, 100, 0, 0) == 0);
     // An account starts with an identity event, an account event and its commit.
     int64_t first = 1766000000000000;
     assert(pds_replace(initial, 3, next, 3, event, 5) == 0);
@@ -68,8 +74,24 @@ int main(void) {
     assert(pds_clear_grants(next, 3) == 1);
     assert(pds_ticket(0, key, 32, (uintptr_t)buf, 3, 116, 0) == 0);
     assert(pds_ticket(2, key, 32, next, 3, 116, 120) == 1);
-    // Deactivation drops the tickets and the events, and a second one does nothing.
+    // A login has the digests of an access token and a refresh token.
+    memset(hashes, 3, 32), memset(hashes + 32, 4, 32), memset(hashes + 64, 5, 32);
+    assert(pds_session(2, login, 96, 100, 110, 200) == 1);
+    assert(pds_session(0, login, 32, 100, 0, 0) == 0 && pds_session(0, renewer, 32, 100, 0, 0) == 0);
+    assert(pds_session(0, reader, 32, 109, 0, 0) == 1 && pds_session(0, reader, 32, 110, 0, 0) == 0);
+    // A refresh replaces both, once.
+    memset(hashes, 5, 32), memset(hashes + 32, 6, 32), memset(hashes + 64, 7, 32);
+    assert(pds_session(3, login, 96, 200, 210, 300) == 0);
+    assert(pds_session(3, login, 96, 199, 210, 300) == 1 && pds_session(3, login, 96, 199, 210, 300) == 0);
+    assert(pds_session(0, reader, 32, 200, 0, 0) == 1);
+    assert(pds_session(1, renewer, 32, 200, 0, 0) == 1 && pds_session(1, renewer, 32, 200, 0, 0) == 0);
+    assert(pds_session(0, reader, 32, 200, 0, 0) == 0);
+    assert(pds_session(2, login, 96, 200, 210, 300) == 1);
+    assert(pds_allow(9, 2) == 1 && pds_allow(9, 2) == 1 && pds_allow(9, 2) == 0 && pds_allow(8, 2) == 1);
+    // Deactivation drops the sessions, the tickets and the events, and a second
+    // one does nothing.
     assert(pds_deactivate() >= 0 && pds_deactivate() == 0 && pds_active() == 0);
+    assert(pds_session(0, reader, 32, 200, 0, 0) == 0);
     assert(pds_bound(0) == first + 4 && pds_bound(1) == first + 4 && holds(first + 4, "deactivated", ""));
     assert(pds_ticket(2, key, 32, next, 3, 105, 120) == 0);
     assert(pds_replace(next, 3, initial, 3, event, 5) == 0);

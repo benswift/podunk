@@ -105,7 +105,8 @@ struct value {
     int64_t n;
 };
 
-// Run a statement. Returns how many rows it changed, or -1.
+// Run a statement. Returns how many rows it changed, or for a query whether it
+// gives a row, or -1.
 static int64_t run(sqlite3 *db, const char *sql, int count, const struct value *values) {
     sqlite3_stmt *stmt = NULL;
     int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL);
@@ -114,8 +115,18 @@ static int64_t run(sqlite3 *db, const char *sql, int count, const struct value *
                  ? sqlite3_bind_blob(stmt, i + 1, (void *)values[i].bytes, values[i].n, SQLITE_STATIC)
                  : sqlite3_bind_int64(stmt, i + 1, values[i].n);
     if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
+    int query = sqlite3_column_count(stmt) > 0;
     sqlite3_finalize(stmt);
+    if (query) return rc == SQLITE_ROW ? 1 : rc == SQLITE_DONE ? 0 : -1;
     return rc == SQLITE_DONE ? sqlite3_changes(db) : -1;
+}
+
+// Run a statement that needs no other.
+static int64_t run_alone(const char *sql, int count, const struct value *values) {
+    sqlite3 *db = open_store();
+    int64_t result = db ? run(db, sql, count, values) : -1;
+    sqlite3_close(db);
+    return result;
 }
 
 // The number that a query gives, or -1.
@@ -218,35 +229,10 @@ int64_t pds_session(int64_t op, uintptr_t buf, int64_t len, int64_t now,
     };
     if (op < 0 || op > 3 || !buf || len != (op < 2 ? 32 : 96) || now <= 0)
         return -1;
-    sqlite3 *db = open_store();
-    if (!db) return -1;
-    sqlite3_stmt *stmt = NULL;
-    int64_t result = -1;
-    const unsigned char *bytes = (const unsigned char *)buf;
+    struct value values[] = {{buf, 32}, {0, now}, {buf + 32, 32}, {buf + 64, 32}, {0, access_exp}, {0, refresh_exp}};
     // Each login first drops the sessions nobody can refresh any more.
-    if (op == 2) {
-        if (sqlite3_prepare_v2(db, "DELETE FROM session_v1 WHERE refresh_exp<=?1", -1, &stmt, NULL) != SQLITE_OK ||
-            sqlite3_bind_int64(stmt, 1, now) != SQLITE_OK || sqlite3_step(stmt) != SQLITE_DONE)
-            goto done;
-        sqlite3_finalize(stmt);
-        stmt = NULL;
-    }
-    if (sqlite3_prepare_v2(db, statements[op], -1, &stmt, NULL) != SQLITE_OK ||
-        sqlite3_bind_blob(stmt, 1, bytes, 32, SQLITE_STATIC) != SQLITE_OK ||
-        sqlite3_bind_int64(stmt, 2, now) != SQLITE_OK)
-        goto done;
-    if (op >= 2 && (sqlite3_bind_blob(stmt, 3, bytes+32, 32, SQLITE_STATIC) != SQLITE_OK ||
-                    sqlite3_bind_blob(stmt, 4, bytes+64, 32, SQLITE_STATIC) != SQLITE_OK ||
-                    sqlite3_bind_int64(stmt, 5, access_exp) != SQLITE_OK ||
-                    sqlite3_bind_int64(stmt, 6, refresh_exp) != SQLITE_OK))
-        goto done;
-    int rc = sqlite3_step(stmt);
-    if (op == 0 && rc == SQLITE_ROW) result = 1;
-    else if (rc == SQLITE_DONE) result = op ? sqlite3_changes(db) : 0;
-done:
-    if (sqlite3_finalize(stmt) != SQLITE_OK) result = -1;
-    sqlite3_close(db);
-    return result;
+    if (op == 2 && run_alone("DELETE FROM session_v1 WHERE refresh_exp<=?1", 1, values + 1) < 0) return -1;
+    return run_alone(statements[op], op < 2 ? 2 : 6, values);
 }
 
 // The number of the last or the first event, or zero if there is none.
@@ -322,29 +308,16 @@ int64_t pds_ticket(int64_t op, uintptr_t digest, int64_t key_len, uintptr_t payl
     };
     if (op < 0 || op > 3 || key_len != 32 || !digest || !payload ||
         size < 1 || size > 4096 || now <= 0 || (op == 2 && expires <= now)) return -1;
+    struct value values[] = {{digest, 32}, {0, now}, {payload, size}, {0, expires}};
+    if (op == 2 && run_alone("DELETE FROM ticket_v1 WHERE expires<=?1", 1, values + 1) < 0) return -1;
+    if (op >= 2) return run_alone(sql[op], op == 2 ? 4 : 3, values);
     sqlite3 *db = open_store();
     if (!db) return -1;
     sqlite3_stmt *stmt = NULL;
     int64_t result = -1;
-    if (op == 2) {
-        if (sqlite3_prepare_v2(db, "DELETE FROM ticket_v1 WHERE expires<=?1", -1, &stmt, NULL) != SQLITE_OK ||
-            sqlite3_bind_int64(stmt, 1, now) != SQLITE_OK || sqlite3_step(stmt) != SQLITE_DONE)
-            goto done;
-        sqlite3_finalize(stmt);
-        stmt = NULL;
-    }
-    if (sqlite3_prepare_v2(db, sql[op], -1, &stmt, NULL) != SQLITE_OK ||
-        sqlite3_bind_blob(stmt, 1, (void *)digest, 32, SQLITE_STATIC) != SQLITE_OK ||
-        sqlite3_bind_int64(stmt, 2, now) != SQLITE_OK) goto done;
-    if (op == 3) {
-        if (sqlite3_bind_blob(stmt, 3, (void *)payload, size, SQLITE_STATIC) == SQLITE_OK &&
-            sqlite3_step(stmt) == SQLITE_DONE)
-            result = sqlite3_changes(db);
-    } else if (op == 2) {
-        if (sqlite3_bind_blob(stmt, 3, (void *)payload, size, SQLITE_STATIC) == SQLITE_OK &&
-            sqlite3_bind_int64(stmt, 4, expires) == SQLITE_OK && sqlite3_step(stmt) == SQLITE_DONE)
-            result = sqlite3_changes(db);
-    } else {
+    if (sqlite3_prepare_v2(db, sql[op], -1, &stmt, NULL) == SQLITE_OK &&
+        sqlite3_bind_blob(stmt, 1, (void *)digest, 32, SQLITE_STATIC) == SQLITE_OK &&
+        sqlite3_bind_int64(stmt, 2, now) == SQLITE_OK) {
         int rc = sqlite3_step(stmt);
         if (rc == SQLITE_DONE) result = 0;
         if (rc == SQLITE_ROW) {
@@ -356,8 +329,7 @@ int64_t pds_ticket(int64_t op, uintptr_t digest, int64_t key_len, uintptr_t payl
             }
         }
     }
-done:
-    if (sqlite3_finalize(stmt) != SQLITE_OK) result = -1;
+    sqlite3_finalize(stmt);
     sqlite3_close(db);
     return result;
 }
@@ -367,51 +339,21 @@ done:
 int64_t pds_allow(int64_t bucket, int64_t limit) {
     time_t now = time(NULL);
     if (now <= 0 || limit <= 0) return -1;
-    sqlite3 *db = open_store();
-    if (!db) return -1;
-    sqlite3_stmt *stmt = NULL;
-    int64_t allowed = -1;
-    const char *sql =
-        "INSERT INTO rate_v1(bucket,started,attempts) VALUES(?1,?2,1)"
-        " ON CONFLICT(bucket) DO UPDATE SET"
-        " attempts=CASE WHEN started<=?2-60 THEN 1 ELSE attempts+1 END,"
-        " started=CASE WHEN started<=?2-60 THEN ?2 ELSE started END"
-        " WHERE started<=?2-60 OR attempts<?3";
-    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK &&
-        sqlite3_bind_int64(stmt, 1, bucket) == SQLITE_OK &&
-        sqlite3_bind_int64(stmt, 2, now) == SQLITE_OK &&
-        sqlite3_bind_int64(stmt, 3, limit) == SQLITE_OK &&
-        sqlite3_step(stmt) == SQLITE_DONE)
-        allowed = sqlite3_changes(db);
-    if (sqlite3_finalize(stmt) != SQLITE_OK) allowed = -1;
-    sqlite3_close(db);
-    return allowed;
+    return run_alone("INSERT INTO rate_v1(bucket,started,attempts) VALUES(?1,?2,1)"
+                     " ON CONFLICT(bucket) DO UPDATE SET"
+                     " attempts=CASE WHEN started<=?2-60 THEN 1 ELSE attempts+1 END,"
+                     " started=CASE WHEN started<=?2-60 THEN ?2 ELSE started END"
+                     " WHERE started<=?2-60 OR attempts<?3",
+                     3, (struct value[]){{0, bucket}, {0, now}, {0, limit}});
 }
 
 // Recovery must invalidate both credential stores or neither. Compare
 // the verified head again under the write lock before changing anything.
 int64_t pds_clear_grants(uintptr_t packed, int64_t size) {
-    if (!packed || size <= 0 || size > 4194304) return -1;
-    sqlite3 *db = open_store();
+    if (!fits(size)) return -1;
+    sqlite3 *db = begin();
     if (!db) return -1;
-    sqlite3_stmt *stmt = NULL;
-    int64_t result = -1;
-    if (sqlite3_exec(db, "BEGIN IMMEDIATE", NULL, NULL, NULL) != SQLITE_OK)
-        goto done;
-    if (sqlite3_prepare_v2(db, "SELECT 1 FROM head_v1 WHERE id=1 AND archive=?1",
-                           -1, &stmt, NULL) != SQLITE_OK ||
-        sqlite3_bind_blob(stmt, 1, (void *)packed, size, SQLITE_STATIC) != SQLITE_OK ||
-        sqlite3_step(stmt) != SQLITE_ROW)
-        goto done;
-    int rc = sqlite3_finalize(stmt);
-    stmt = NULL;
-    if (rc == SQLITE_OK &&
-        sqlite3_exec(db, "DELETE FROM session_v1;DELETE FROM ticket_v1;COMMIT",
-                     NULL, NULL, NULL) == SQLITE_OK)
-        result = 1;
-done:
-    sqlite3_finalize(stmt);
-    if (!sqlite3_get_autocommit(db)) sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
-    sqlite3_close(db);
-    return result;
+    int done = run(db, "SELECT 1 FROM head_v1 WHERE id=1 AND archive=?1", 1, (struct value[]){{packed, size}}) == 1 &&
+               sqlite3_exec(db, "DELETE FROM session_v1;DELETE FROM ticket_v1", NULL, NULL, NULL) == SQLITE_OK;
+    return finish(db, done ? 1 : -1);
 }
