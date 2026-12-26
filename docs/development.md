@@ -284,9 +284,8 @@ the relay follows the account again.
 A published port stands in for Fly's proxy and `podman exec` for `fly ssh`. The
 tests give the volume to podunk, as Fly does. They limit the address space of one
 command, because a Machine with 512 MB can't reserve
-[Cinch's default stack](../CINCH.md#building). How Fly restarts a Machine that has
-failed is untested. To check fly.toml, run `fly config validate --strict` in
-deploy/fly.
+[Cinch's default stack](../CINCH.md#building). To check fly.toml, run
+`fly config validate --strict` in deploy/fly.
 
 ## Ubuntu service test
 
