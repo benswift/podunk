@@ -5,12 +5,14 @@ tools/cinch-revision at the head of upstream's `main`.
 
 Upstream recommends its self-hosted compiler and keeps the seed as the first step
 in building that compiler. The self-hosted compiler can't build podunk yet. At
-d70ddd95 it finds the modules beside the entry file and links C objects, but
-checking podunk with it stops for these reasons:
+d70ddd95 it finds the modules beside the entry file and links C objects. These
+things still stop it:
 
 - Its base package leaves out 65 of the library modules that the server needs,
   such as `text/http`, `crypto/tls` and `effect/http/server`. It loads them if
   the entry file's folder has links to their source.
+- `cinch build` finds a library module only if the entry file imports it too.
+  `cinch check` finds it either way.
 - `InRange` from the base package is an unknown type. So is `NonEmpty`, unless the
   program calls a function from `data/non-empty`. Library modules outside the
   package use both, such as `text/strconv` and `text/json/types`.
