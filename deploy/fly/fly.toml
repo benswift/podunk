@@ -1,6 +1,6 @@
 # The app that runs Podunk Post. See README.md in this folder.
 app = "podunk-post"
-primary_region = "syd"
+primary_region = "sin"
 
 # One volume, for one Machine. Two Machines would sign two histories of the
 # same account.

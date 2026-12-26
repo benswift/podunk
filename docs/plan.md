@@ -238,7 +238,7 @@ repost; take the like back and find none.
 
 ### 10.8 The Fly container
 
-One Machine with one volume, in Sydney, in an app called `podunk-post`. Fly's
+One Machine with one volume, in Singapore, in an app called `podunk-post`. Fly's
 proxy ends TLS for `podunk-post.fly.dev`, so Caddy needs no certificate.
 
 - Build the image from the release package on Ubuntu 26.04 and run it as an
