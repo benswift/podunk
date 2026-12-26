@@ -1,8 +1,10 @@
-# Copies Podunk Post's account every hour, imports the copy into an empty account
-# and checks that Bluesky has the newest commit and post. Runs only while the
-# repository has the variable PODUNK_POST_DID: see deploy/fly/README.md. When a
-# scheduled run fails, GitHub tells whoever last changed the cron line. It stops
-# scheduled runs after 60 days without activity in the repository.
+# Copies Podunk Post's account, imports the copy into an empty account and checks
+# that Bluesky has the newest commit and post. The cron line asks for a run every
+# hour, but GitHub skips most of them. In December 2026 it started one every four to
+# eight hours. Runs only while the repository has the variable PODUNK_POST_DID: see
+# deploy/fly/README.md. When a scheduled run fails, GitHub tells whoever last changed
+# the cron line. It stops scheduled runs after 60 days without activity in the
+# repository.
 name: Podunk Post
 
 on:
