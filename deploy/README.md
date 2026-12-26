@@ -186,7 +186,7 @@ network with the most loses its newest. The test account has no public DID
 registration or recovery service.
 The server handles one request at a time. Each write stores the whole
 repository again. On the development host a repository of 8,000 small records
-took 2 ms for a read and 26 ms for a write.
+took 2 ms for a read and 30 ms for a new record.
 
 ## Optional local AppView
 

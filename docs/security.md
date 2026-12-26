@@ -107,19 +107,19 @@ The server verifies the complete repository when the stored bytes change. It
 keeps the result and compares the stored bytes for each later request. In
 hybrid TLS mode it verifies the repository for every request.
 `mise run measure` gave these medians on the development host with 100-byte
-records.
+records. Each write creates a record.
 
 | Records | CAR | Read | Write | Peak memory |
 |---:|---:|---:|---:|---:|
-| 1 | 570 B | 0.6 ms | 4 ms | 18 MiB |
-| 200 | 53 kB | 0.7 ms | 5 ms | 19 MiB |
+| 1 | 570 B | 0.6 ms | 3 ms | 18 MiB |
+| 200 | 53 kB | 0.6 ms | 4 ms | 19 MiB |
 | 1,000 | 263 kB | 0.7 ms | 7 ms | 22 MiB |
-| 4,000 | 1.0 MB | 0.9 ms | 15 ms | 36 MiB |
-| 8,000 | 2.1 MB | 1.3 ms | 26 ms | 53 MiB |
-| 70 | 4.1 MB | 2.3 ms | 30 ms | 68 MiB |
+| 4,000 | 1.0 MB | 1.0 ms | 17 ms | 38 MiB |
+| 8,000 | 2.1 MB | 1.8 ms | 30 ms | 58 MiB |
+| 64 | 3.8 MB | 3.7 ms | 38 ms | 68 MiB |
 
-The last row uses 59,000-byte records near the 4 MiB snapshot limit.
-A write that would pass the limit fails and leaves the head unchanged.
+The last row uses 59,000-byte records and ends near the 4 MiB limit on a signed
+archive. A write that would pass the limit fails and leaves the head unchanged.
 The database keeps 64 events with their new records, up to about 130 MB. The
 blob directory has no quota and keeps images after their records are deleted.
 

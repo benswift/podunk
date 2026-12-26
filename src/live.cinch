@@ -47,7 +47,7 @@ main: [IO] Int
 main = case process/args of
   -- A second process, for the bot.
   Ok ["stub", folder] -> finish (stub/stub folder)
-  Ok ["measure"] -> finish (workload/print-measurements [(1, 100), (200, 100), (1000, 100), (4000, 100), (8000, 100), (70, 59000)])
+  Ok ["measure"] -> finish (workload/print-measurements [(1, 100), (200, 100), (1000, 100), (4000, 100), (8000, 100), (64, 59000)])
   Ok [name] -> do
     found <- suite-named name
     case found of

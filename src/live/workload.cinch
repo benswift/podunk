@@ -34,15 +34,16 @@ file-size name = do
 micros: U64 -> U64 -> [Throw String] Nat
 micros start end = need "a duration" (checked-u64-to-nat (div-u64 (wrapping-sub-u64 end start) 1000))
 
--- | Replace the first record and read it back.
+-- | Create a record and read it back.
 sample: String -> String -> Nat -> Nat -> Nat -> [IO, Throw String] (Nat, Nat)
 sample address token count size index = do
+  let key = nat-to-string (count + index)
   let record = object [("$type", JStr "app.example.record"), ("index", JNum (to-int (index + count))), ("text", JStr (string/repeat size "y"))]
-  let body = object (concat [target "0", [("record", record)]])
+  let body = object (concat [target key, [("record", record)]])
   start <- monotonic-ns
   receipt <- post address "putRecord" token body 200
   written <- monotonic-ns
-  found <- query address "repo.getRecord" (record-at test-did "0") 200
+  found <- query address "repo.getRecord" (record-at test-did key) 200
   end <- monotonic-ns
   value <- at ["value"] found
   same "the record" value record
@@ -54,13 +55,13 @@ sample address token count size index = do
 median: List Nat -> [Throw String] Nat
 median values = need "a median" (nth (nat/div (length-nat values) 2) (sort values))
 
--- | A valid request can still overflow the signed snapshot limit.
+-- | A valid request can still overflow the limit on a signed archive.
 overflow: String -> String -> [IO, Throw String] Unit
 overflow address token = do
   before <- query address "sync.getLatestCommit" owner 200
   answer <- post address "createRecord" token (note "overflow" (string/repeat 62000 "x")) 500
   error <- text-at ["error"] answer
-  expect "a snapshot past the limit fails" (error == "InternalServerError")
+  expect "an archive past the limit fails" (error == "InternalServerError")
   after <- query address "sync.getLatestCommit" owner 200
   same "the head" after before
 
@@ -98,7 +99,7 @@ measure env count size = with-folder (\root -> do
   let launch = Launch { program, args = ["local", test-did], folder = Some account, env }
   (pairs, peak) <- with-running launch (\running -> do
     all <- gather (sample running.address token count size) [0 ..5]
-    if imported > 4100000 then overflow running.address token else ()
+    if imported > 3700000 then overflow running.address token else ()
     peak <- peak-memory running.server
     (drop 1 all, peak))
   rows <- with-database account (\db -> sql db "SELECT count(*) FROM event_v1")
