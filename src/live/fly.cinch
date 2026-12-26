@@ -16,6 +16,7 @@ import live/sockets
 import live/stub
 import live/subscribers (besieged)
 import live/web
+import numbers (parse-nat)
 import offline/inputs (gather)
 import raw-json (object)
 import text/json as json
@@ -42,6 +43,8 @@ with-machine: forall a. (port: String) -> (reachable: List String) -> (Machine -
 with-machine port reachable action = do
   let network = string/join ("pasta:-4" : map ("-T," <> _) reachable) ","
   id <- podman ["run", "--detach", "--pull=never", "--restart=always", "--read-only", "--network", network,
+    -- The kernel of a small Machine keeps less for its connections.
+    "--sysctl=net.ipv4.tcp_wmem=4096 16384 262144",
     "--publish", string/concat-all ["127.0.0.1:", port, ":8080"], "--volume", "/data", "podunk-post"]
   let machine = Machine { id, address = "http://127.0.0.1:" <> port }
   outcome <- try-result (do
@@ -176,6 +179,38 @@ exposure = with-account-on (\machine -> do
     expect (string/concat-all [program, " has no privileges: ", found]) (found == unprivileged)) ["start.sh", "server", "caddy"]
   port <- port-of machine.address
   besieged port (\number -> through-fly "192.0.2.1" ("198.51.100." <> nat-to-string number)) (through-fly "192.0.2.2" "192.0.2.2"))
+
+-- | More downloads than the Machine could keep in memory, which nobody reads.
+-- Caddy stays below half of the 512 MB, and a relay still gets its events.
+unread: [IO, Throw String] Unit
+unread = with-account-on (\machine -> do
+  each (fill machine _) [1 .. 4]
+  port <- port-of machine.address
+  with-subscriber port "" (\follower -> reluctant port 1200 (\_ -> do
+    pause 3000
+    _ <- write machine plc-subject "beside unread downloads"
+    received <- events 1 follower
+    _ <- commit-number received
+    printed <- console machine "awk '/^VmHWM/ {print $2}' /proc/$(pgrep -x caddy)/status" ""
+    peak <- need "a number of kilobytes" (parse-nat 53 printed)
+    expect (string/concat-all ["Caddy used ", printed, " kB"]) (peak < 262144))))
+
+-- | Add 840 kB to the account's archive.
+fill: Machine -> Nat -> [IO, Throw String] Unit
+fill machine batch = do
+  let value = text-record (string/repeat 60000 "x")
+  let one key = batch-step "create" [("rkey", JStr (string/concat-all [nat-to-string batch, "-", nat-to-string key])), ("value", value)]
+  _ <- console machine "cat >/tmp/body.json" (json/print (with-fields [("repo", JStr plc-subject.did)] (batch-of (map one [1 .. 14]))))
+  _ <- post-from machine "repo.applyWrites" "@/tmp/body.json"
+  ()
+
+-- | Run an action beside this many clients that ask for the archive and never
+-- read it.
+reluctant: U64 -> Nat -> (Unit -> [IO, Throw String] Unit) -> [IO, Throw String] Unit
+reluctant port count action = if count == 0 then action () else with-socket port (\sock -> do
+  let path = "/xrpc/com.atproto.sync.getRepo?did=" <> plc-subject.did
+  write-socket sock (get-request path "127.0.0.1" (through-fly "192.0.2.1" "192.0.2.1"))
+  reluctant port (count - 1) action)
 
 -- | What Fly's proxy says about a client. It replaces the first header and adds to
 -- what the client claims in the second.
@@ -402,6 +437,7 @@ rehearsal = with-network (\network -> do
 cases: [IO] List test/Case
 cases = scenarios [
   ("what the image for Fly exposes", \_ -> exposure),
+  ("downloads that nobody reads", \_ -> unread),
   ("the image after a restart", \_ -> restarts),
   ("an account that isn't ready", \_ -> held),
   ("a launch and a restore without the live network", \_ -> rehearsal)]

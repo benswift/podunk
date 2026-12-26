@@ -78,12 +78,16 @@ The server handles one request at a time.
   on Caddy.
 - [Caddy](../deploy/routes.caddy) passes on 64 small requests at a time. Archives,
   images, blocks and lists of records can be large and stay in its memory until
-  the client has read them, so it passes on 32 of those. The others wait for up to
-  five seconds and then get a 503 response. With 700 clients that never read a
-  4 MB archive, the container for Fly used 270 MiB.
+  the client has read them, so it passes on eight of those. The others wait for
+  up to five seconds and then get a 503 response.
 - Caddy cuts off a client that hasn't read its answer after 30 seconds. Until
-  then 32 such clients can keep everyone else from downloading. Small requests
+  then eight such clients can keep everyone else from downloading. Small requests
   and subscriptions continue.
+- [On Fly](../deploy/fly/start.sh) Caddy also has a limit on its open files and a
+  target for its memory. In a test 16,000 clients asked for a 3.8 MB archive, each
+  with 15 kB of headers, and never read it. The container used 254 of its 512 MiB,
+  and a connected relay still got its event. Other clients waited for 15 seconds or
+  more. Set both on any small server.
 - There is no limit on the requests of each client. The development host answers
   about 400 small requests a second, and a flood delays everyone's requests. Relays
   that are connected still get each event.

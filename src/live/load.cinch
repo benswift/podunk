@@ -62,9 +62,9 @@ slow-clients = behind-edge "127.0.0.1/32" (\account address edge -> do
     pause 300
     prompt ("bodies withheld from " <> path) edge)) [head-path, events-path]
   -- The kernel takes the first answer. The second stays in the edge's memory,
-  -- which has room for 32.
+  -- which has room for eight.
   let download = get-request archive-path host ""
-  beside 32 edge (download <> download) (do
+  beside 8 edge (download <> download) (do
     pause 1000
     prompt "unread downloads" edge
     _ <- fetch edge "GET" archive-path 503

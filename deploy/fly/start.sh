@@ -4,6 +4,8 @@
 set -eu
 umask 077
 ulimit -c 0
+# Each connection takes memory in Caddy. More clients than this wait outside it.
+ulimit -n 1024
 trap 'exit 0' INT TERM
 
 # The operator writes /data/did once the account is complete, and /data/hold to
@@ -35,8 +37,9 @@ bot() {
 
 podunk &
 server=$!
-# Caddy has no certificates to store, but wants a folder for them.
-XDG_DATA_HOME=/tmp /opt/podunk/bin/caddy run --config /opt/podunk/fly/Caddyfile &
+# Caddy has no certificates to store, but wants a folder for them. The limit is a
+# target for its memory: without one it grows to twice what it needs.
+GOMEMLIMIT=200MiB XDG_DATA_HOME=/tmp /opt/podunk/bin/caddy run --config /opt/podunk/fly/Caddyfile &
 caddy=$!
 bot &
 wait -n "$server" "$caddy" || true
