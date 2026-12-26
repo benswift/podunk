@@ -165,7 +165,8 @@ write took about four seconds to get in and then reached the connected relay
 within 0.1 seconds.
 
 Fly holds the volume and its snapshots, which contain the account's keys without
-encryption by podunk. The rotation key is never on the Machine, so its owner can
+encryption by podunk. Every member of the app's Fly organisation can log in to the
+Machine and read them. The rotation key is never on the Machine, so its owner can
 take the account back.
 
 ## Backup trust
@@ -197,8 +198,8 @@ A server whose owner depends on the account needs all of these first.
 - Serve requests concurrently before exposing the server to many clients.
 - Add blob quotas and per-client limits at the ingress.
 
-The account of [Podunk Post](../deploy/fly/README.md) goes public before all of them
-are met, and its owner has accepted the risks below. The server holds nothing else,
+The account of [Podunk Post](../deploy/fly/README.md) went public before all of them
+were met, and its owner has accepted the risks below. The server holds nothing else,
 and nobody depends on the account.
 
 | Condition | For Podunk Post |

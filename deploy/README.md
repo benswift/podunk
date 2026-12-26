@@ -4,7 +4,9 @@ For isolated testing on Linux. Use a disposable identity. The server binds to
 127.0.0.1. Anyone on the host can read published records and linked images.
 Use app passwords for general writes. Loopback OAuth supports identity
 access and post creation for a pinned HTTPS client with
-operator approval. Public-network operation has not been tested.
+operator approval. On the public network, podunk has only run as
+[an image for Fly](https://github.com/benswift/podunk/tree/main/deploy/fly), since
+26 December 2026.
 
 ## Run
 
@@ -16,6 +18,10 @@ bin/init-local.sh "$HOME/.podunk-test" repository.test
 server="$PWD/bin/server"
 (cd "$HOME/.podunk-test" && "$server" local did:web:repository.test 2583)
 ```
+
+If the machine's memory and swap add up to less than 1 GiB, first run
+`export CINCH_STACK_SIZE=256M`. Without it, each command ends with
+`cinch: exhausted: threads`.
 
 Initialise a fresh directory only once. Restart with the same DID. Connect
 an AT Protocol client to `http://127.0.0.1:2583`. Use `repository.test` and

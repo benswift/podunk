@@ -2,8 +2,9 @@
 
 This folder runs one account and the [news bot](../../docs/development.md#the-news-bot)
 on one Fly Machine with one volume. `mise run test:fly` tests the image in Podman
-and rehearses the launch below without the live network. None of it has run on
-Fly yet.
+and rehearses the launch below without the live network.
+[Podunk Post](https://bsky.app/profile/podunk-post.fly.dev) has run this way since
+26 December 2026.
 
 Fly's proxy ends TLS for `podunk-post.fly.dev` and sends each request to Caddy on
 port 8080. Caddy passes the [public routes](../routes.caddy) to podunk, which
@@ -11,7 +12,7 @@ listens on 127.0.0.1. The other routes need `fly ssh console`.
 
 [start.sh](start.sh) runs podunk, Caddy and the bot as one unprivileged user, and
 starts the bot again every hour. When podunk or Caddy ends, the script ends and
-Fly restarts the Machine. An [hourly workflow](../../.github/workflows/podunk-post.yml)
+Fly restarts the Machine. A [scheduled workflow](../../.github/workflows/podunk-post.yml)
 on GitHub copies the account and checks that Bluesky has its newest post. The
 volume holds everything that must last:
 
@@ -25,7 +26,9 @@ Run the commands below in this folder, where `fly` finds fly.toml.
 
 ## Launch
 
-Create the app. Then build the image, test it and push it.
+Create the app. Then build the image, test it and push it. The login from
+`fly auth docker` expires after six minutes. Later, a push fails with "app
+repository not found".
 
 ```sh
 fly apps create podunk-post
@@ -89,7 +92,7 @@ rm bot.stop
 runuser -u podunk -- /opt/podunk/bin/bot run "$(cat /data/did)" 2583
 ```
 
-Last, start the hourly copies.
+Last, start the copies.
 
 ```sh
 gh variable set PODUNK_POST_DID --body did:plc:...
@@ -102,6 +105,8 @@ account, and compares the server with Bluesky's relay and AppView. A step that
 hasn't succeeded after five minutes fails the run. GitHub then emails whoever last
 changed the workflow's cron line, if their
 [settings](https://github.com/settings/notifications) ask for failed workflows.
+GitHub starts a run only every four to eight hours, so an alert can take that long.
+`gh workflow run podunk-post.yml` starts one now.
 
 To test the alert, give the workflow a DID that doesn't exist and run it by hand.
 

@@ -15,10 +15,12 @@ a pinned client to write records in chosen collections.
 
 ## Current status
 
-Podunk is an experiment and has no published release. The main account,
+Podunk is an experiment and has no published release. Since 26 December 2026 it
+has served one public account, the Cinch news bot
+[Podunk Post](https://bsky.app/profile/podunk-post.fly.dev). The main account,
 repository and sync workflows pass against the official client, an Indigo relay
 and the official AppView in isolated tests. The server handles one request at a
-time, and nobody outside the project has reviewed it. Run it on an isolated
+time, and nobody outside the project has reviewed it. Run your own on an isolated
 network with a disposable account.
 
 The [roadmap](ROADMAP.md) lists what is done and what comes next. See also the

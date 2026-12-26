@@ -34,12 +34,9 @@ AppView proxying beyond the current four queries, email and private data.
 | Are types generated from Lexicons?    | Later, as an example. Nothing waits for it.                                                            |
 | How far does the comparison go?       | Three areas in one document.                                                                           |
 
-Tell Ian about the bot before launch.
-
 Ben approves each of these steps when it comes up: a PLC operation, a Fly
-deployment, the first crawl request, the bot's first post, and anything else on
-the live network. Approving the launch covers the crawl requests that the bot
-repeats by itself. An entry in the PLC directory can never be removed.
+deployment, and anything else on the live network that the bot doesn't do by
+itself. An entry in the PLC directory can never be removed.
 
 ## Where podunk is now
 
@@ -73,7 +70,7 @@ These facts, checked at version 0.2.0, shape the plan.
 | 10.7  | The bot                                                   | 10.1                       |
 | 10.8  | A container for Fly, tested locally                       | 10.4 to 10.7               |
 | 10.9  | Copies, alerts and a rehearsed restore                    | 10.8                       |
-| 10.10 | Launch, then a month of running                           | all of the above           |
+| 10.10 | A month of running in public                              | all of the above           |
 | 11    | Work chosen from what the month shows                     | 10.10                      |
 | 12    | The comparison with diamondback                           | can start during the month |
 
@@ -227,8 +224,8 @@ The bot never replies, likes, follows or mentions anyone, and it reposts only
 posts that tag it. Anyone can tag it, so Ben's like keeps spam out. The profile
 has the `bot` self-label, as the
 [bot tutorial](https://atproto.com/guides/bot-tutorial) recommends. The display
-name is Podunk Post. The description says that the bot is unofficial, who runs
-it, and that people can tag it to share what they have made.
+name is Podunk Post. The description says what the bot posts, who runs it and
+where its source is.
 
 Tests: replay saved GitHub responses through a local podunk; kill the bot
 between posting and saving, run it again and find one post; check long titles,
@@ -270,7 +267,7 @@ and with lookups in the local directory.
 Everything in the repository is public, so a copy needs no credentials and no
 encryption.
 
-- An hourly GitHub Actions workflow fetches the head, the archive and the blobs
+- A scheduled GitHub Actions workflow fetches the head, the archive and the blobs
   through the public routes and keeps them for 90 days. It imports the archive
   into an empty folder under a throwaway key, which shows that the copy
   restores.
@@ -281,37 +278,16 @@ encryption.
   password manager.
 
 A restore needs those files, the latest copy and `server import`. Sessions, the
-app password and up to an hour of posts are lost.
+app password and the posts since that copy are lost. GitHub starts the workflow
+every four to eight hours, though it's asked for every hour.
 
 Rehearse a restore from the workflow's copy onto an empty volume, ending with
-the relay following the restored server. Do it before launch and once during the
-month.
+the relay following the restored server. Do it once during the month.
 
-### 10.10 Launch
+### 10.10 A month in public
 
-Go or no-go, on the exact image that will run:
-
-- every suite that covers the image passes, including the launch rehearsal
-- a second reviewer, in a fresh session, has attacked the container's public
-  port and the findings are fixed
-- the restore rehearsal has passed
-- an alert has reached Ben from a test failure
-- docs/security.md says which of its conditions for a public deployment are met,
-  and which are accepted for this one account
-- Ben's own launch list is clear
-- Ben has approved the DID, the deployment, the crawl request and the first post
-
-Then:
-
-1. Deploy the image. It waits for an account.
-2. Create the signing key on the Machine and save the keys that Ben keeps.
-3. Sign the genesis operation on Ben's computer, review it and submit it.
-4. Give the Machine the account's DID and check the public routes from outside.
-5. Request the crawl and wait for the relay to connect. A new host gets no
-   cursor, so events from before that moment may never arrive.
-6. Write the profile, make the first post and find it through the public
-   AppView.
-7. Tag the account from Ben's account, like that post and see it reposted.
+Podunk Post has been on the public network since 26 December 2026. The steps of
+the launch are in [deploy/fly](../deploy/fly/README.md#launch).
 
 To back out, deactivate the account, which relays report, and stop the Machine.
 The DID stays, and the rotation key can move it to another server.
@@ -365,12 +341,12 @@ it. Share a draft with Hailey before publishing claims about diamondback.
 | Risk                                                            | Response                                                                                                                  |
 | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | An upstream change breaks the build or changes behaviour        | The daily build shows it within a day, and every suite runs before the pin moves                                          |
-| The volume or the Machine is lost                               | Hourly public copies, the keys in Ben's password manager, and a rehearsed import                                          |
+| The volume or the Machine is lost                               | Public copies every few hours, the keys in Ben's password manager, and a rehearsed import                                 |
 | Two Machines run at once and fork the repository                | One Machine and one volume, with no automatic scaling                                                                     |
 | The rotation key leaks or is lost                               | A thief could take over the identity, and without the key it can't move or change keys. Accepted for a bot                |
 | The signing key leaks                                           | Replace it with a PLC operation, rehearsed on the local directory, and an import under the new key                        |
-| The server hangs without exiting                                | The workflow reports it within an hour or two, and Ben restarts the Machine                                               |
-| The bot annoys people or misrepresents Cinch                    | At most one digest a day, reposts only after Ben's like, "unofficial" in the description, a stop file, and Ian told first |
+| The server hangs without exiting                                | The workflow reports it within about eight hours, and Ben restarts the Machine                                            |
+| The bot annoys people or misrepresents Cinch                    | At most one digest a day, reposts only after Ben's like, Ben's name in the description, a stop file, and Ian told first   |
 | Fly takes the hostname back, or someone else gets it            | The DID and the followers don't depend on it. Move the account to another name with one PLC operation                     |
 | Nobody independent has reviewed the cryptography or the runtime | Only the bot's account uses the server until someone has                                                                  |
 
