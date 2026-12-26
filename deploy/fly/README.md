@@ -2,7 +2,8 @@
 
 This folder runs one account and the [news bot](../../docs/development.md#the-news-bot)
 on one Fly Machine with one volume. `mise run test:fly` tests the image in Podman
-and rehearses the launch below without the live network.
+and rehearses the launch below without the live network. It needs
+`mise run setup:appview` once.
 [Podunk Post](https://bsky.app/profile/podunk-post.fly.dev) has run this way since
 26 December 2026.
 
@@ -122,8 +123,16 @@ gh workflow run podunk-post.yml
 
 ## Update
 
+If src/sql/migrations has a new file, first
+[try it](../../docs/development.md#change-the-database) on a copy of
+/data/podunk/repo.sqlite, which `fly ssh sftp get` fetches. The copy holds the
+account's sessions, so delete it afterwards.
+
 Run `mise run test:fly`, push the image under a new tag and deploy that tag with
 `--ha=false`. The account stays on the volume.
+
+To go back, deploy the previous tag on the same volume, if that version can still
+use the database. Never go back to a snapshot: see [Restore](#restore).
 
 ## Stop and repair
 
