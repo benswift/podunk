@@ -11,6 +11,7 @@ import content
 import credentials (Operator)
 import data/bytes as bytes
 import data/result as result
+import database (Database)
 import event (commit-event, slice-of)
 import head
 import identifiers
@@ -107,23 +108,23 @@ results catalog request source =
     Many items -> [("results", array (map (\write -> object (("$type", JStr (result-type write)) : describe write)) items))]
 
 -- Sign the draft, check that the commit event proves the step, then store it.
-persist: Identity -> Head -> Tid -> Draft -> [IO] Result WriteError Head
-persist identity head rev draft = do
+persist: Database -> Identity -> Head -> Tid -> Draft -> [IO] Result WriteError Head
+persist database identity head rev draft = do
   -- Unchanged records had their blobs checked when they were written.
   _ <-? map-err (const InvalidWrite) (check-stored (concat-map (\item -> blobs/references item.value) (draft-records draft)))
   let source = verified head
   next <-? result/from-option WriteUnavailable (next-repo identity source rev draft)
   slice <-? result/from-option InvalidWrite (slice-of next (draft-changes draft))
   event <-? result/from-option WriteUnavailable (commit-event identity source next slice)
-  result <- store-next head next event
+  result <- store-next database head next event
   case result of
     Ok stored -> Ok stored
     Err Stale -> Err SwapConflict
     Err SaveFailed -> Err WriteUnavailable
 
 -- | Carry out a request. Gives the response and the head it leaves behind.
-write-records: Catalog -> Identity -> Head -> Authority -> Procedure -> Bytes -> [IO] Result WriteError (Json, Head)
-write-records catalog identity head authority procedure body = do
+write-records: Database -> Catalog -> Identity -> Head -> Authority -> Procedure -> Bytes -> [IO] Result WriteError (Json, Head)
+write-records database catalog identity head authority procedure body = do
   _ <-? expect (bytes/len body <= max-request-bytes) InvalidWrite
   input <-? result/from-option InvalidWrite (parse body)
   let source = verified head
@@ -141,6 +142,6 @@ write-records catalog identity head authority procedure body = do
       draft <-? result/from-option InvalidWrite (repository/draft source wanted)
       -- Writing only what the repository already holds commits nothing either.
       if is-empty (draft-changes draft) then Ok (object (results catalog request source), head) else do
-        next <-? persist identity head rev draft
+        next <-? persist database identity head rev draft
         let after = verified next
         Ok (object (append (results catalog request after) [("commit", commit-json after)]), next)

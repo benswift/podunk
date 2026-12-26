@@ -15,11 +15,13 @@ import live/package as package
 import live/plc as plc
 import live/relay as relay
 import live/repository as repository
+import live/storage as storage
 import live/stub as stub
 import live/workload as workload
 
 suite-named: String -> [IO] Option (List test/Case)
 suite-named name = case name of
+  "storage" -> Some storage/cases
   "accounts" -> Some accounts/cases
   "repository" -> Some repository/cases
   "moves" -> Some moves/cases

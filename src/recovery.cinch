@@ -6,6 +6,7 @@ import config (read-file)
 import content
 import data/path as path
 import data/result as result
+import database (open-database)
 import effect/fs as fs
 import identifiers
 import identity
@@ -32,10 +33,11 @@ recover-account did expected pin-file = do
   seed <-? result/from-option BackupMissing (read-file "mldsa.seed")
   public <-? result/from-option BackupInvalid (public-bytes seed)
   _ <-? expect (public == pinned) BackupInvalid
-  snapshot <-? result/from-option BackupInvalid load-snapshot
+  database <-? result/from-option BackupInvalid open-database
+  snapshot <-? result/from-option BackupInvalid (load-snapshot database)
   _ <-? expect (authentic pinned snapshot.archive snapshot.attestation) BackupInvalid
   key <-? result/from-option BackupInvalid local-public
   source <-? result/from-option BackupInvalid (verify-repo (Identity { did, key }) snapshot.archive)
   _ <-? expect (repository/head-cid source == expected) BackupInvalid
   _ <-? map-err (const BlobMissing) (check-stored (linked-blobs source))
-  map-err (const GrantsNotCleared) (clear-restored-grants snapshot.packed)
+  map-err (const GrantsNotCleared) (clear-restored-grants database snapshot.packed)

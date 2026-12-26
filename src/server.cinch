@@ -7,6 +7,7 @@ import crypto/tls as tls
 import data/path as path
 import data/result as result
 import data/string as string
+import database (Database, open-database)
 import effect/fs as fs
 import effect/http/server as server
 import effect/net (Listener)
@@ -94,12 +95,12 @@ bound-port bound = do
 
 -- | Make relays read the DID document again if it has changed since the server
 -- last ran.
-refresh-identity: Address -> Identity -> [IO] Option Unit
-refresh-identity address identity = do
-  found <- public-document address identity
+refresh-identity: Address -> Account -> [IO] Option Unit
+refresh-identity address account = do
+  found <- public-document address account.identity
   case found of
     None -> Some ()
-    Some document -> announce document
+    Some document -> announce account.database document
 
 serve: Site -> Option Hostname -> Option Head -> Listener -> [IO] Result Failure Unit
 serve site host first listener = do
@@ -115,11 +116,12 @@ serve site host first listener = do
       _ <-? map-err (const NetworkFailed) (server/serve-listener-n http-limits listener 0 hdl)
       Ok ()
     Local account -> do
-      _ <-? result/from-option InvalidData (refresh-identity address account.identity)
+      _ <-? result/from-option InvalidData (refresh-identity address account)
       case account.transport of
         Plain -> do
           print-url "http" bound
-          serve-local (Service { listener, address, respond = respond server, identity = account.identity }) first
+          let answer = respond server
+          serve-local (Service { listener, address, respond = answer, database = account.database, identity = account.identity }) first
           Err NetworkFailed
         Hybrid -> do
           tls <-? result/from-option TlsUnavailable load-tls
@@ -147,10 +149,11 @@ run-local transport did port = do
   owner <-? parse-owner did
   chosen <-? result/from-option InvalidData settings
   _ <-? map-err (const FileMissing) (fs/metadata (path/from-string "repo.sqlite"))
-  (identity, first) <-? result/from-option InvalidData (startup owner)
+  database <-? result/from-option InvalidData open-database
+  (identity, first) <-? result/from-option InvalidData (startup database owner)
   schemas <-? result/from-option InvalidData (parse (string/to-bytes catalog/text))
   catalog <-? result/from-option InvalidData (parse-catalog schemas)
-  listen (Local (Account { identity, transport, catalog })) chosen.host (Some first) port
+  listen (Local (Account { database, identity, transport, catalog })) chosen.host (Some first) port
 
 -- | Print the did:key of the account's signing key.
 run-key: [IO] Result Failure Unit

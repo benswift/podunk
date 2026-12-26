@@ -1,6 +1,7 @@
 -- What OAuth remembers between requests, and the ways a request can fail.
 import check
 import clients
+import database
 import dpop (Thumbprint)
 import identifiers
 import scopes (Permissions)
@@ -12,7 +13,7 @@ export Pending (..), Approved (..), Grant (..), requests, approvals, codes, acce
 export ticket-failure, store, find-issued
 
 -- | What every OAuth endpoint needs to know.
-data Context = { origin: String, owner: Did, now: Nat }
+data Context = { database: Database, origin: String, owner: Did, now: Nat }
 
 -- | The two parts this server plays. They ask for a new proof differently.
 data Role
@@ -74,11 +75,11 @@ ticket-failure rejected error = case error of
   StoreFailed -> Unavailable
 
 store: forall a. (ToJSON a) => Context -> Table a -> String -> a -> [IO] Result Failure Unit
-store context table name value = map-err (const Unavailable) (issue table name value context.now)
+store context table name value = map-err (const Unavailable) (issue context.database table name value context.now)
 
 -- | Read a ticket and check that it was issued under this origin.
 find-issued: forall a. (FromJSON a) => Context -> (a -> String) -> Failure -> Table a -> String -> [IO] Result Failure a
 find-issued context issuer rejected table name = do
-  item <-? map-err (ticket-failure rejected) (peek table name context.now)
+  item <-? map-err (ticket-failure rejected) (peek context.database table name context.now)
   _ <-? expect (issuer item == context.origin) rejected
   Ok item

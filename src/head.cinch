@@ -2,6 +2,7 @@
 import assemble
 import clock
 import data/result as result
+import database
 import event (CheckedEvent)
 import identifiers
 import identity
@@ -31,27 +32,27 @@ open-head identity packed = do
 
 -- | The stored head, given the last one that verified. Equal bytes need no
 -- new check.
-current: Identity -> Option Head -> [IO] Option Head
-current identity held = do
-  packed <-? load-stored
+current: Database -> Identity -> Option Head -> [IO] Option Head
+current database identity held = do
+  packed <-? load-stored database
   case held of
     Some head | head.snapshot.packed == packed -> held
     _ -> open-head identity packed
 
 -- | Store the next version in place of a head, with its event.
-store-next: Head -> VerifiedRepo -> CheckedEvent -> [IO] Result SaveError Head
-store-next head next event = do
-  snapshot <-? replace-head head.snapshot.packed next event
+store-next: Database -> Head -> VerifiedRepo -> CheckedEvent -> [IO] Result SaveError Head
+store-next database head next event = do
+  snapshot <-? replace-head database head.snapshot.packed next event
   Ok (Head { repo = next, snapshot })
 
 -- | Derive the account's identity from its signing key and verify its head. This
 -- never makes one, because a server that lost its database would then publish an
 -- empty repository in place of the account's.
-startup: Did -> [IO] Option (Identity, Head)
-startup did = do
+startup: Database -> Did -> [IO] Option (Identity, Head)
+startup database did = do
   key <-? local-public
   let identity = Identity { did, key }
-  first <-? current identity None
+  first <-? current database identity None
   Some (identity, first)
 
 -- | Give a new account an empty repository. `Stale` means that it has one.

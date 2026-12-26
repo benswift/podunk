@@ -6,6 +6,7 @@ import config (local-handle)
 import data/option as option
 import data/result as result
 import data/string as string
+import database (Database)
 import dpop (Thumbprint)
 import forms
 import grants
@@ -30,11 +31,11 @@ data Endpoint
   -- | The one session method that takes an OAuth token.
   | Profile
 
-respond: String -> Did -> Endpoint -> WireRequest -> [IO] WireResponse
-respond origin owner endpoint request = case now-seconds of
+respond: Database -> String -> Did -> Endpoint -> WireRequest -> [IO] WireResponse
+respond database origin owner endpoint request = case now-seconds of
   None -> unavailable
   Some now ->
-    let context = Context { origin, owner, now }
+    let context = Context { database, origin, owner, now }
     in case handle-endpoint context endpoint request of
       Ok response -> response
       Err failure -> failure-response context failure
@@ -70,10 +71,10 @@ signed-form context request = do
   Ok (key, form)
 
 -- | What a request's access token allows.
-granted: String -> Did -> WireRequest -> [IO] Result WireResponse Permissions
-granted origin owner request = do
+granted: Database -> String -> Did -> WireRequest -> [IO] Result WireResponse Permissions
+granted database origin owner request = do
   now <-? result/from-option unavailable now-seconds
-  let context = Context { origin, owner, now }
+  let context = Context { database, origin, owner, now }
   found <- granted-permissions context request
   case found of
     Ok permissions -> Ok permissions

@@ -159,8 +159,55 @@ upgrade = with-account (\account -> do
   again <- with-database account (\db -> sql db "SELECT group_concat(seq || kind) FROM event_v1")
   expect ("one event follows the highest number: " <> again) (again == "7sync"))
 
+-- | Everything that an account's database holds beside its open logins.
+holdings: String
+holdings = string/concat-all [
+  "SELECT hex(archive) FROM head_v1; SELECT seq, time, kind, hex(body) FROM event_v1;",
+  "SELECT active FROM account_v1; SELECT hex(document) FROM identity_v1;",
+  "SELECT hex(access), hex(refresh), access_exp, refresh_exp FROM session_v1;",
+  "SELECT seq FROM sqlite_sequence"]
+
+-- | 0.3.0 had the tables of a new account, without a record of the migrations
+-- that lead to them. A server adds that record and changes nothing else. It
+-- doesn't open a database that a later version has changed.
+unrecorded: [IO, Throw String] Unit
+unrecorded = with-account (\account -> do
+  token <- token-of account
+  login <- login-body account
+  session <- serve account (\address -> do
+    _ <- post address "putRecord" token (note "one" "first") 200
+    procedure address "createSession" "" login 200)
+  access <- text-at ["accessJwt"] session
+  run "mv" [account <> "/repo.sqlite", account <> "/new.sqlite"]
+  schema <- load-text "fixtures/storage-0.3.0.sql"
+  before <- with-database account (\db -> do
+    _ <- sql db (string/concat-all [schema, "ATTACH '", account, "/new.sqlite' AS new;",
+      "INSERT INTO head_v1 SELECT * FROM new.head_v1; INSERT INTO event_v1 SELECT * FROM new.event_v1;",
+      "INSERT INTO session_v1 SELECT * FROM new.session_v1; INSERT INTO identity_v1 SELECT * FROM new.identity_v1"])
+    sql db holdings)
+  serve account (\_ -> ())
+  with-database account (\db -> do
+    after <- sql db holdings
+    expect "the account is as it was" (after == before)
+    let record = "SELECT group_concat(name) FROM _cinch_migrations"
+    made <- sql db record
+    expect ("the migrations are recorded: " <> made) (made == "0001-first,0002-commits,0003-events")
+    _ <- sql db "INSERT INTO _cinch_migrations VALUES (4, '0004-later', '', '')"
+    program <- server-path
+    exits-with 4 account program ["local", test-did]
+    exits-with 5 account program ["create", test-did]
+    kept <- sql db holdings
+    expect "a later version's account is as it was" (kept == before)
+    _ <- sql db "DELETE FROM _cinch_migrations WHERE number = 4"
+    ())
+  serve account (\address -> do
+    _ <- query address "repo.getRecord" (record-at test-did "one") 200
+    _ <- post address "putRecord" access (note "two" "second") 200
+    ()))
+
 cases: [IO] List test/Case
 cases = scenarios [
   ("import from the official PDS", \_ -> migration),
   ("a new signing key for a did:web account", \_ -> rotation),
-  ("databases from 0.1.0 and 0.2.0", \_ -> upgrade)]
+  ("databases from 0.1.0 and 0.2.0", \_ -> upgrade),
+  ("databases from 0.3.0 and a later version", \_ -> unrecorded)]

@@ -21,6 +21,7 @@ sealed = [
   ("clients", ["Client"]),
   ("content", ["Cid", "Block"]),
   ("credentials", ["Operator"]),
+  ("database", ["Database"]),
   ("dpop", ["Thumbprint"]),
   ("event", ["CheckedEvent"]),
   ("genesis", ["SignedGenesis"]),

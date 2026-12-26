@@ -9,11 +9,13 @@ import data/bytes/build as build
 import data/nat as nat
 import data/result as result
 import data/string as string
+import database
 import event (CheckedEvent, event-bytes)
-import foreign/managed (with-alive)
 import identifiers (tid-micros)
 import repository (VerifiedRepo)
 import repository as repository
+import sql as sql
+import sqlite as sqlite
 import text/json as json
 
 export Stored, load-stored
@@ -35,62 +37,80 @@ data SaveError
   | Stale
   | SaveFailed
 
-foreign import ccall "pds_create" create-raw: I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
-foreign import ccall "pds_replace" replace-raw: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
-foreign import ccall "pds_read" read-raw: I64 -> I64 -> [IO] I64
-foreign import ccall "pds_announce" announce-raw: I64 -> I64 -> [IO] I64
-foreign import ccall "pds_clear_grants" clear-grants-raw: I64 -> I64 -> [IO] I64
+-- | The most bytes in a stored head.
+max-stored-bytes: Nat
+max-stored-bytes = 4194304
 
--- | Attest an archive and store it with one of the shim's functions.
-save: Bytes -> (Bytes -> [IO] I64) -> [IO] Result SaveError Snapshot
-save archive write = case attest archive of
+stored: Bytes -> Option Stored
+stored raw = do
+  _ <-? ensure (bytes/len raw <= max-stored-bytes)
+  Some (Stored raw)
+
+-- | Attest an archive, for storage to hold with its signature.
+attested: Bytes -> [IO] Option Snapshot
+attested archive = do
+  sig <-? attest archive
+  packed <-? stored (build/concat [sig, archive])
+  Some (Snapshot { packed, archive, attestation = sig })
+
+saved: Snapshot -> Option Bool -> Result SaveError Snapshot
+saved snapshot changed = case changed of
+  Some True -> Ok snapshot
+  Some False -> Err Stale
   None -> Err SaveFailed
-  Some sig -> do
-    let next = build/concat [sig, archive]
-    status <- with-alive next (write next)
-    case status of
-      1 -> Ok (Snapshot { packed = Stored next, archive, attestation = sig })
-      0 -> Err Stale
-      _ -> Err SaveFailed
 
--- | Store the first head. `Stale` means the account already has one. Its
+-- | Store the first head, and the events with which the account announces
+-- itself. `Stale` means the account already has one. Its
 -- events are numbered from the microsecond of its revision. An import makes a
 -- later revision, so the account continues past every number it has used.
 create-head: VerifiedRepo -> [IO] Result SaveError Snapshot
 create-head repo = do
   first <-? result/from-option SaveFailed (nat/checked-to-i64 (tid-micros (repository/rev repo)))
-  let commit = repository/commit-archive repo
-  save (repository/archive repo) (\packed -> with-alive commit (create-raw
-    (bytes-data packed) (bytes/len-i64 packed)
-    (bytes-data commit) (bytes/len-i64 commit)
-    first))
+  -- Zero stands for no event.
+  _ <-? expect (first > 0) SaveFailed
+  snapshot <-? result/from-option SaveFailed (attested (repository/archive repo))
+  -- The file is made when there is a head for it.
+  database <-? result/from-option SaveFailed create-database
+  added <- change database
+    (\db -> sqlite/exec-count db sql/add-head (raw-bytes snapshot.packed))
+    (\db -> sqlite/exec db sql/add-first-events (sql/AddFirstEventsParams {
+      first, commit = repository/commit-archive repo }))
+  saved snapshot added
 
 -- | Replace a head if its stored bytes are still those the caller verified,
 -- and keep the event of the new commit.
-replace-head: Stored -> VerifiedRepo -> CheckedEvent -> [IO] Result SaveError Snapshot
-replace-head (Stored previous) next event = do
-  let body = event-bytes event
-  save (repository/archive next) (\packed -> with-alive previous (with-alive body (replace-raw
-    (bytes-data previous) (bytes/len-i64 previous)
-    (bytes-data packed) (bytes/len-i64 packed)
-    (bytes-data body) (bytes/len-i64 body))))
+replace-head: Database -> Stored -> VerifiedRepo -> CheckedEvent -> [IO] Result SaveError Snapshot
+replace-head database previous next event = do
+  snapshot <-? result/from-option SaveFailed (attested (repository/archive next))
+  replaced <- change database
+    (\db -> sqlite/exec-count db sql/replace-head (sql/ReplaceHeadParams {
+      next = raw-bytes snapshot.packed, previous = raw-bytes previous }))
+    (\db -> sqlite/exec db sql/add-commit-event (event-bytes event))
+  saved snapshot replaced
+
+raw-bytes: Stored -> Bytes
+raw-bytes (Stored raw) = raw
+
+-- | The largest DID document that storage accepts.
+max-document-bytes: Nat
+max-document-bytes = 65536
 
 -- | Remember the DID document of an account that has a head. If relays may
 -- have read another one, this adds the event that makes them read it again.
-announce: Json -> [IO] Option Unit
-announce document = do
+announce: Database -> Json -> [IO] Option Unit
+announce database document = do
   let text = string/to-bytes (json/print document)
-  status <- with-alive text (announce-raw (bytes-data text) (bytes/len-i64 text))
-  ensure (status == 1)
+  _ <-? ensure (bytes/len text <= max-document-bytes)
+  with-database database (\db -> sqlite/transaction db (\_ -> do
+    _ <-? sqlite/exec db sql/add-identity-event text
+    sqlite/exec db sql/keep-document text))
 
 -- | The stored bytes, before any check.
-load-stored: [IO] Option Stored
-load-stored = do
-  size <- read-raw 0 0
-  n <-? nat/checked-from-i64 size
-  let out = bytes/new n
-  count <- with-alive out (read-raw (bytes-data out) size)
-  if count == size then Some (Stored out) else None
+load-stored: Database -> [IO] Option Stored
+load-stored database = do
+  found <-? with-database database (\db -> sqlite/query-opt db sql/stored-head ())
+  raw <-? found
+  stored raw
 
 -- | Split stored bytes and check the attestation.
 open-snapshot: Stored -> [IO] Option Snapshot
@@ -100,13 +120,17 @@ open-snapshot (Stored raw) = do
   _ <-? ensure (authentic trusted archive attestation)
   Some (Snapshot { packed = Stored raw, archive, attestation })
 
-load-snapshot: [IO] Option Snapshot
-load-snapshot = do
-  packed <-? load-stored
+load-snapshot: Database -> [IO] Option Snapshot
+load-snapshot database = do
+  packed <-? load-stored database
   open-snapshot packed
 
 -- | Drop every credential if the head is still the one just verified.
-clear-restored-grants: Stored -> [IO] Result SaveError Unit
-clear-restored-grants (Stored packed) = do
-  status <- with-alive packed (clear-grants-raw (bytes-data packed) (bytes/len-i64 packed))
-  expect (status == 1) SaveFailed
+clear-restored-grants: Database -> Stored -> [IO] Result SaveError Unit
+clear-restored-grants database (Stored packed) = do
+  cleared <- change database
+    (\db -> sqlite/query-one db sql/count-same-heads packed)
+    (\db -> do
+      _ <-? sqlite/exec db sql/clear-sessions ()
+      sqlite/exec db sql/clear-tickets ())
+  expect (cleared == Some True) SaveFailed

@@ -19,15 +19,6 @@ clang -Wall -Wextra -Werror -I"$headers" -c probes/sqlite.c -o .work/sqlite.o
 cinch build probes/sqlite.cinch --native-object .work/sqlite.o \
     --native-object "$archive" -o .work/sqlite-test
 .work/sqlite-test
-clang -Wall -Wextra -Werror -I"$headers" probes/storage.c native/storage.c \
-    "$archive" -lm -o .work/storage-test
-(
-    probe="$PWD/.work/storage-test"
-    dir=$(mktemp -d)
-    trap 'rm -f "$dir/repo.sqlite"; rmdir "$dir"' EXIT
-    cd "$dir"
-    "$probe"
-)
 cinch build probes/websocket.cinch -o .work/ws-probe
 .work/ws-probe
 cinch build probes/workers.cinch -o .work/workers

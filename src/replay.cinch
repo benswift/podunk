@@ -2,19 +2,16 @@
 import account
 import buffer
 import check
-import data/bytes as bytes
 import data/nat as nat
-import data/string as string
+import data/option as option
+import database
 import event
-import foreign/managed (with-alive)
 import formats (parse-datetime)
 import identity
-import text/scan (string-strip)
+import sql as sql
+import sqlite as sqlite
 
 export earliest, latest, Next (..), next-event
-
-foreign import ccall "pds_bound" bound-raw: I64 -> [IO] I64
-foreign import ccall "pds_event" event-raw: I64 -> I64 -> I64 -> [IO] I64
 
 -- | What storage holds of an event beside its number and time.
 data Entry
@@ -37,18 +34,18 @@ data Next (last: Nat)
   -- | The next message and its number.
   | Event { seq: Nat | seq == last + 1 } Bytes
 
--- | The last retained sequence number.
-latest: [IO] Option Nat
-latest = do
-  seq <- bound-raw 1
-  nat/checked-from-i64 seq
+-- | The last retained sequence number, or zero if there is none.
+latest: Database -> [IO] Option Nat
+latest database = do
+  seq <-? with-database database (\db -> sqlite/query-one db sql/latest-event ())
+  nat/checked-from-i64 (option/from 0 seq)
 
--- | The first retained sequence number. Zero from the shim means there is none.
-earliest: [IO] Option Nat
-earliest = do
-  seq <- bound-raw 0
-  first <-? nat/checked-from-i64 seq
-  if first == 0 then None else Some first
+-- | The first retained sequence number.
+earliest: Database -> [IO] Option Nat
+earliest database = do
+  seq <-? with-database database (\db -> sqlite/query-one db sql/earliest-event ())
+  first <-? seq
+  nat/checked-from-i64 first
 
 parse-entry: (kind: String) -> (body: Bytes) -> Option Entry
 parse-entry kind body = case kind of
@@ -59,43 +56,35 @@ parse-entry kind body = case kind of
   "deactivated" -> Some (AccountEntry Deactivated)
   _ -> None
 
--- | Read an event. The shim copies its time in 24 bytes, its kind in 11 and
--- then its body. None means that there is no such event or that storage failed.
-load-entry: Nat -> [IO] Option (Stamp, Entry)
-load-entry position = do
+-- | Read an event. None means that there is no such event or that storage failed.
+load-entry: Database -> Nat -> [IO] Option (Stamp, Entry)
+load-entry database position = do
   seq <-? nat/checked-to-i64 position
-  size <- event-raw seq 0 0
-  n <-? nat/checked-from-i64 size
-  let raw = bytes/new n
-  count <- with-alive raw (event-raw seq (bytes-data raw) size)
-  _ <-? ensure (count == size)
-  (written, rest) <-? split-bytes 24 raw
-  (name, body) <-? split-bytes 11 rest
-  text <-? string/from-bytes written
-  time <-? parse-datetime text
-  kind <-? string/from-bytes name
-  entry <-? parse-entry (string-strip kind) body
+  found <-? with-database database (\db -> sqlite/query-opt db sql/stored-event seq)
+  row <-? found
+  time <-? parse-datetime row.time
+  entry <-? parse-entry row.kind row.body
   Some (Stamp { seq, time }, entry)
 
 -- | What follows `last` when `high` is the latest number. None means that the
 -- event could not be read or verified.
-next-event: Identity -> (high: Nat) -> (last: Nat) -> [IO] Option (Next last)
-next-event identity high last =
+next-event: Database -> Identity -> (high: Nat) -> (last: Nat) -> [IO] Option (Next last)
+next-event database identity high last =
   if last > high then Some Future
   else if last == high then Some CaughtUp
   else do
-    first <-? earliest
+    first <-? earliest database
     if last + 1 < first then Some (Pruned (first - 1)) else do
-      frame <-? frame-after identity first last
+      frame <-? frame-after database identity first last
       seq <-? nat/checked-from-i64 frame.seq
       if seq == last + 1 then Some (Event seq frame.bytes) else None
 
 -- | The message that follows a sequence number. A subscriber may have missed
 -- the commits before the first retained event, so a commit there goes out as a
 -- sync event, which doesn't build on another commit.
-frame-after: Identity -> (first: Nat) -> (last: Nat) -> [IO] Option Frame
-frame-after identity first last = do
-  (stamp, entry) <-? load-entry (last + 1)
+frame-after: Database -> Identity -> (first: Nat) -> (last: Nat) -> [IO] Option Frame
+frame-after database identity first last = do
+  (stamp, entry) <-? load-entry database (last + 1)
   case entry of
     AccountEntry status -> Some (account-frame stamp identity.did status)
     IdentityEntry -> Some (identity-frame stamp identity.did)

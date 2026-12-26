@@ -141,7 +141,7 @@ decide context request form = do
     (Some _, Unstated) | identity-only item.scope -> approve context uri
     (None, Allow) -> do
       code <-? result/from-option NotApproved (param form "approval")
-      approved <-? map-err (ticket-failure NotApproved) (consume approvals code context.now)
+      approved <-? map-err (ticket-failure NotApproved) (consume context.database approvals code context.now)
       _ <-? expect (approved == uri) NotApproved
       approve context uri
     (None, Deny) -> do
@@ -151,7 +151,7 @@ decide context request form = do
 
 -- | Take a request, so that nobody can decide on it again.
 spend: Context -> String -> [IO] Result Failure Pending
-spend context uri = map-err (ticket-failure InvalidRequestUri) (consume requests uri context.now)
+spend context uri = map-err (ticket-failure InvalidRequestUri) (consume context.database requests uri context.now)
 
 approve: Context -> String -> [IO] Result Failure WireResponse
 approve context uri = do

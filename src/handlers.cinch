@@ -9,6 +9,7 @@ import config (local-handle)
 import credentials
 import data/bytes as bytes
 import data/result as result
+import database (Database)
 import formats (parse-datetime)
 import head
 import identifiers
@@ -34,7 +35,7 @@ data Transport
   -- | TLS with a post-quantum key exchange.
   | Hybrid
 
-data Account = { identity: Identity, transport: Transport, catalog: Catalog }
+data Account = { database: Database, identity: Identity, transport: Transport, catalog: Catalog }
 
 -- | What a server process answers for.
 data Site
@@ -51,7 +52,7 @@ respond: Server -> Option Head -> WireRequest -> [IO] (WireResponse, Option Head
 respond server held request = case server.site of
   ReadOnly source -> (settle (read-only server source request), held)
   Local account -> do
-    admitted <- admit server.address request
+    admitted <- admit account.database server.address request
     case admitted of
       Err refusal -> (refusal, held)
       Ok (status, route) -> do
@@ -67,13 +68,13 @@ read-only server source request = do
     _ -> Err unknown-method
 
 -- | The checks that come before any route's own.
-admit: Address -> WireRequest -> [IO] Result WireResponse (Status, Route)
-admit address request = do
+admit: Database -> Address -> WireRequest -> [IO] Result WireResponse (Status, Route)
+admit database address request = do
   trusted <- trusted-host address request
   _ <-? expect trusted (invalid "Unrecognised host")
   route <-? parse-route request
-  _ <-? charge (budget route request)
-  status <-? result/from-option (internal "Account state unavailable") account/status
+  _ <-? charge database (budget route request)
+  status <-? result/from-option (internal "Account state unavailable") (account/status database)
   _ <-? expect (status == Active || stays-open route) (problem 400 "RepoDeactivated" "Account is deactivated")
   Ok (status, route)
 
@@ -82,7 +83,7 @@ account-response server account status route held request =
   let
     identity = account.identity
     owner = identity.did
-    reading = with-head identity held
+    reading = with-head account held
   in case route of
     GetAttestation -> reading (\head ->
       Ok (http/response-bytes 200 "application/octet-stream" (attestation head)))
@@ -99,15 +100,15 @@ account-response server account status route held request =
     DescribeServer -> keep held (Ok (describe-server server.address))
     GetRepoStatus -> keep held (status-query owner status request)
     Resolve lookup -> keep held (identity-query lookup server.address identity request)
-    View method -> keep held (view-response owner method request)
-    Session action -> keep held (session-response (Parties { service = service-did server.address, owner }) action request)
+    View method -> keep held (view-response account method request)
+    Session action -> keep held (session-response account.database (Parties { service = service-did server.address, owner }) action request)
     OAuth endpoint -> keep held (do
       origin <-? result/from-option (invalid "Loopback OAuth only") (oauth-origin server account)
-      Ok (oauth/respond origin owner endpoint request))
+      Ok (oauth/respond account.database origin owner endpoint request))
     UploadBlob -> keep held (do
       allowed <-? authority server account request
       upload-response allowed request)
-    ChangeStatus wanted -> keep held (change-status identity held wanted request)
+    ChangeStatus wanted -> keep held (change-status account held wanted request)
 
 -- | The origin for OAuth, which works over plain HTTP on this machine only.
 oauth-origin: Server -> Account -> Option String
@@ -122,9 +123,9 @@ keep held action = do
   (answer, held)
 
 -- | Answer from the stored head.
-with-head: Identity -> Option Head -> (Head -> [IO] Answer) -> [IO] (Answer, Option Head)
-with-head identity held action = do
-  found <- stored identity held
+with-head: Account -> Option Head -> (Head -> [IO] Answer) -> [IO] (Answer, Option Head)
+with-head account held action = do
+  found <- stored account held
   case found of
     Err refusal -> (Err refusal, held)
     Ok head -> do
@@ -132,13 +133,13 @@ with-head identity held action = do
       (answer, Some head)
 
 -- | The stored repository, verified again if it is not the one held.
-stored: Identity -> Option Head -> [IO] Result WireResponse Head
-stored identity held = result/from-option (internal "Cannot verify stored repository") (current identity held)
+stored: Account -> Option Head -> [IO] Result WireResponse Head
+stored account held = result/from-option (internal "Cannot verify stored repository") (current account.database account.identity held)
 
-charge: Option Budget -> [IO] Result WireResponse Unit
-charge drawn = case drawn of
+charge: Database -> Option Budget -> [IO] Result WireResponse Unit
+charge database drawn = case drawn of
   None -> Ok ()
-  Some budget -> case spend budget of
+  Some budget -> case spend database budget of
     Allowed -> Ok ()
     Exhausted -> Err (resp-with-header (problem 429 "RateLimitExceeded" "Request budget exhausted") "Retry-After" "60")
     BudgetUnavailable -> Err (problem 503 "InternalServerError" "Rate limit unavailable")
@@ -154,20 +155,20 @@ empty = http/response-bytes 200 "application/octet-stream" (bytes/new 0)
 unauthenticated: String -> WireResponse
 unauthenticated message = problem 401 "AuthenticationRequired" message
 
-view-response: Did -> ViewMethod -> WireRequest -> [IO] Answer
-view-response owner method request = do
-  _ <-? live-session request "Session required"
-  result/from-option (problem 502 "UpstreamFailure" "AppView unavailable") (view-query owner method (req-raw-query request))
+view-response: Account -> ViewMethod -> WireRequest -> [IO] Answer
+view-response account method request = do
+  _ <-? live-session account.database request "Session required"
+  result/from-option (problem 502 "UpstreamFailure" "AppView unavailable") (view-query account.identity.did method (req-raw-query request))
 
-session-response: Parties -> SessionAction -> WireRequest -> [IO] Answer
-session-response parties action request = do
+session-response: Database -> Parties -> SessionAction -> WireRequest -> [IO] Answer
+session-response database parties action request = do
   let typed = case action of
         Login -> json-input request
         Inspect -> True
         Refresh -> True
         Logout -> True
   _ <-? expect typed (invalid "Expected JSON")
-  granted <-? map-err session-problem (session/perform parties action (credential request) (req-body request))
+  granted <-? map-err session-problem (session/perform database parties action (credential request) (req-body request))
   Ok (maybe empty (private-reply 200) granted)
 
 session-problem: SessionError -> WireResponse
@@ -178,8 +179,8 @@ session-problem error = case error of
   SessionUnavailable -> internal "Session unavailable"
 
 -- | Let a live session through and answer anything else with this message.
-live-session: WireRequest -> String -> [IO] Result WireResponse LiveSession
-live-session request message = case check-live (credential request) of
+live-session: Database -> WireRequest -> String -> [IO] Result WireResponse LiveSession
+live-session database request message = case check-live database (credential request) of
   Ok session -> Ok session
   Err SessionUnavailable -> Err (session-problem SessionUnavailable)
   Err _ -> Err (unauthenticated message)
@@ -191,12 +192,12 @@ authority server account request =
   in case presented of
     DPoP _ -> do
       origin <-? result/from-option (problem 401 "InvalidToken" "Loopback OAuth only") (oauth-origin server account)
-      permissions <-? granted origin account.identity.did request
+      permissions <-? granted account.database origin account.identity.did request
       Ok (ByGrant permissions)
     _ -> case operator presented of
       Some who -> Ok (ByOperator who)
       None -> do
-        session <-? live-session request "Expected access token"
+        session <-? live-session account.database request "Expected access token"
         Ok (BySession session)
 
 outside-grant: WireResponse
@@ -222,8 +223,8 @@ write-response server account procedure held request = do
   allowed <-? authority server account request
   _ <-? expect (may-call allowed procedure) outside-grant
   _ <-? expect (json-input request) (invalid "Expected JSON")
-  head <-? stored account.identity held
-  (written, next) <-? map-err write-problem (write-records account.catalog account.identity head allowed procedure (req-body request))
+  head <-? stored account held
+  (written, next) <-? map-err write-problem (write-records account.database account.catalog account.identity head allowed procedure (req-body request))
   Ok (reply 200 written, next)
 
 write-problem: WriteError -> WireResponse
@@ -234,8 +235,8 @@ write-problem error = case error of
   WriteUnavailable -> internal "Cannot commit repository"
 
 -- | Activate or deactivate the account.
-change-status: Identity -> Option Head -> Status -> WireRequest -> [IO] Answer
-change-status identity held wanted request = do
+change-status: Account -> Option Head -> Status -> WireRequest -> [IO] Answer
+change-status account held wanted request = do
   who <-? result/from-option (unauthenticated "Operator token required") (operator (credential request))
   let body = req-body request
   let valid = case wanted of
@@ -243,9 +244,9 @@ change-status identity held wanted request = do
         Deactivated -> json-input request && valid-advice body
   _ <-? expect valid (invalid "Invalid account request")
   transition <-? case wanted of
-    Active -> result/map (\head -> Activate (verified head)) (stored identity held)
+    Active -> result/map (\head -> Activate (verified head)) (stored account held)
     Deactivated -> Ok Deactivate
-  _ <-? map-err (const (internal "Account transition failed")) (set-status who transition)
+  _ <-? map-err (const (internal "Account transition failed")) (set-status account.database who transition)
   Ok empty
 
 -- | The optional `deleteAfter` advice. It is checked and not acted on.

@@ -40,17 +40,17 @@ bound-key: Context -> Role -> WireRequest -> Option String -> [IO] Result Failur
 bound-key context role request access = do
   let unproven = ProofNeeded role
   (nonce, verified) <-? result/from-option unproven (presented context request access)
-  origin <-? map-err (ticket-failure unproven) (consume nonces nonce context.now)
+  origin <-? map-err (ticket-failure unproven) (consume context.database nonces nonce context.now)
   _ <-? expect (origin == context.origin) unproven
   let name = string/concat-all [render-thumbprint verified.key, ":", verified.id]
-  _ <-? map-err (ticket-failure unproven) (issue replays name "seen" context.now)
+  _ <-? map-err (ticket-failure unproven) (issue context.database replays name "seen" context.now)
   Ok verified.key
 
 -- | Ask for a proof with a new nonce.
 challenge: Context -> Role -> [IO] Option WireResponse
 challenge context role = do
   nonce <- random/hex 24
-  _ <-? to-option (issue nonces nonce context.origin context.now)
+  _ <-? to-option (issue context.database nonces nonce context.origin context.now)
   let problem = object [("error", JStr "use_dpop_nonce")]
   let response = case role of
         AuthorizationServer -> private-reply 400 problem

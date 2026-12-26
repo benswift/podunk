@@ -7,15 +7,16 @@ import config (local-handle, read-file)
 import credentials
 import crypto/hmac as hmac
 import data/bytes as bytes
-import data/bytes/build as build
 import data/nat as nat
 import data/result as result
 import data/string as string
+import database
 import effect/random as random
-import foreign/managed (with-alive)
 import identifiers
 import jwt
 import raw-json (object, parse, text-field)
+import sql as sql
+import sqlite as sqlite
 
 export Parties (..), SessionAction (..), SessionError (..)
 export perform, LiveSession, check-live
@@ -53,7 +54,7 @@ digest token = Digest (sha256-bytes (string/to-bytes token))
 
 data Pair = { access: Digest, refresh: Digest }
 
--- | One statement against the table of live sessions.
+-- | What a statement does with the live sessions.
 data Statement
   | FindAccess Digest
   | Remove Digest
@@ -61,34 +62,27 @@ data Statement
   -- | Replace the session with this refresh token.
   | Rotate Digest Pair
 
--- | The number native/storage.c gives a statement, and its digests.
-operands: Statement -> (I64, Bytes)
-operands statement = case statement of
-  FindAccess (Digest access) -> (0, access)
-  Remove (Digest refresh) -> (1, refresh)
-  -- There is no earlier session to name, so the first digest is unused.
-  Open fresh -> (2, digests (Digest (bytes/new 32)) fresh)
-  Rotate previous fresh -> (3, digests previous fresh)
-
-digests: Digest -> Pair -> Bytes
-digests (Digest previous) fresh = case (fresh.access, fresh.refresh) of
-  (Digest access, Digest refresh) -> build/concat [previous, access, refresh]
-
-foreign import ccall "pds_session" session-raw: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
+hash: Digest -> Bytes
+hash (Digest bytes) = bytes
 
 -- | Run a statement that has to find or change a session.
-run: Statement -> Nat -> [IO] Result SessionError Unit
-run statement now = do
-  let (code, hashes) = operands statement
-  let instant = \n -> result/from-option SessionUnavailable (nat/checked-to-i64 n)
-  issued <-? instant now
-  access-expiry <-? instant (now + lifetime AccessToken)
-  refresh-expiry <-? instant (now + lifetime RefreshToken)
-  status <- with-alive hashes (session-raw code (bytes-data hashes) (bytes/len-i64 hashes) issued access-expiry refresh-expiry)
-  case status of
-    1 -> Ok ()
-    0 -> Err InvalidToken
-    _ -> Err SessionUnavailable
+run: Database -> Statement -> Nat -> [IO] Result SessionError Unit
+run database statement instant = do
+  let time = \n -> result/from-option SessionUnavailable (nat/checked-to-i64 n)
+  now <-? time instant
+  access-exp <-? time (instant + lifetime AccessToken)
+  refresh-exp <-? time (instant + lifetime RefreshToken)
+  count <-? result/from-option SessionUnavailable (with-database database (\db -> case statement of
+    FindAccess token -> sqlite/query-one db sql/count-session (sql/CountSessionParams { access = hash token, now })
+    Remove token -> sqlite/exec-count db sql/remove-session (sql/RemoveSessionParams { refresh = hash token, now })
+    Open fresh -> do
+      _ <-? sqlite/exec db sql/expire-sessions now
+      sqlite/exec-count db sql/add-session (sql/AddSessionParams {
+        access = hash fresh.access, refresh = hash fresh.refresh, access-exp, refresh-exp })
+    Rotate previous fresh -> sqlite/exec-count db sql/rotate-session (sql/RotateSessionParams {
+      previous = hash previous, now,
+      access = hash fresh.access, refresh = hash fresh.refresh, access-exp, refresh-exp })))
+  expect (count > 0) InvalidToken
 
 presented-digest: Credential -> Result SessionError Digest
 presented-digest presented = case presented of
@@ -101,11 +95,11 @@ presented-digest presented = case presented of
 data LiveSession
   | LiveSession
 
-check-live: Credential -> [IO] Result SessionError LiveSession
-check-live presented = do
+check-live: Database -> Credential -> [IO] Result SessionError LiveSession
+check-live database presented = do
   token <-? presented-digest presented
   now <-? result/from-option SessionUnavailable now-seconds
-  _ <-? run (FindAccess token) now
+  _ <-? run database (FindAccess token) now
   Ok LiveSession
 
 profile: Did -> Handle -> List (String, Json)
@@ -129,13 +123,13 @@ mint secret parties now kind = do
   attach input (hmac/sha256-once secret (string/to-bytes input))
 
 -- | Mint a token pair and store it with the given statement.
-issue: Parties -> Handle -> Nat -> (Pair -> Statement) -> [IO] Result SessionError Json
-issue parties name now store = do
+issue: Database -> Parties -> Handle -> Nat -> (Pair -> Statement) -> [IO] Result SessionError Json
+issue database parties name now store = do
   secret <-? result/from-option SessionUnavailable (read-file "session.key")
   _ <-? expect (bytes/len secret == 32) SessionUnavailable
   access <- mint secret parties now AccessToken
   refresh <- mint secret parties now RefreshToken
-  _ <-? run (store (Pair { access = digest access, refresh = digest refresh })) now
+  _ <-? run database (store (Pair { access = digest access, refresh = digest refresh })) now
   Ok (object (("accessJwt", JStr access) : ("refreshJwt", JStr refresh) : profile parties.owner name))
 
 -- | The longest login body.
@@ -153,22 +147,22 @@ check-login owner name body = do
   expect (matched && known) WrongCredentials
 
 -- | Carry out an action. The result is the JSON to answer with, if any.
-perform: Parties -> SessionAction -> Credential -> Bytes -> [IO] Result SessionError (Option Json)
-perform parties action presented body = do
+perform: Database -> Parties -> SessionAction -> Credential -> Bytes -> [IO] Result SessionError (Option Json)
+perform database parties action presented body = do
   name <-? result/from-option SessionUnavailable local-handle
   now <-? result/from-option SessionUnavailable now-seconds
   case action of
     Login -> do
       _ <-? check-login parties.owner name body
-      Some <$> issue parties name now Open
+      Some <$> issue database parties name now Open
     Refresh -> do
       previous <-? presented-digest presented
-      Some <$> issue parties name now (Rotate previous)
+      Some <$> issue database parties name now (Rotate previous)
     Inspect -> do
       token <-? presented-digest presented
-      _ <-? run (FindAccess token) now
+      _ <-? run database (FindAccess token) now
       Ok (Some (object (profile parties.owner name)))
     Logout -> do
       token <-? presented-digest presented
-      _ <-? run (Remove token) now
+      _ <-? run database (Remove token) now
       Ok None

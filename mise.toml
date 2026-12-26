@@ -23,7 +23,7 @@ depends = ["offline-build", "live-build", "server-build", "plc-build", "bot-buil
 
 [tasks.offline-build]
 run = "sh tools/build-native.sh offline"
-sources = ["src/*.cinch", "src/offline/*.cinch", "native/*.c", "tools/build-native.sh", "tools/cinch-revision"]
+sources = ["src/*.cinch", "src/sql.json", "src/offline/*.cinch", "native/*.c", "tools/build-native.sh", "tools/cinch-revision", "tools/cinch-sqlite-revision"]
 outputs = [".work/offline"]
 
 [tasks.check]
@@ -51,7 +51,7 @@ run = "rm -rf src/build probes/build .work/*.o .work/offline .work/offline.ll* .
 
 [tasks."test:integration"]
 depends = ["server-build", "live-build"]
-run = [".work/live repository", ".work/live accounts"]
+run = [".work/live storage", ".work/live repository", ".work/live accounts"]
 timeout = "5m"
 
 [tasks."test:smoke"]
@@ -62,13 +62,13 @@ run = "sh tools/probes.sh"
 
 [tasks.live-build]
 run = "sh tools/build-native.sh live"
-sources = ["src/*.cinch", "src/live/*.cinch", "src/offline/inputs.cinch", "native/*.c", "tools/build-native.sh", "tools/cinch-revision"]
+sources = ["src/*.cinch", "src/sql.json", "src/live/*.cinch", "src/offline/inputs.cinch", "native/*.c", "tools/build-native.sh", "tools/cinch-revision", "tools/cinch-sqlite-revision"]
 outputs = [".work/live"]
 
 [tasks.server-build]
 depends = ["pq-build"]
 run = "sh tools/build-native.sh server"
-sources = ["src/*.cinch", "native/*.c", "tools/build-native.sh", "tools/cinch-revision"]
+sources = ["src/*.cinch", "src/sql.json", "native/*.c", "tools/build-native.sh", "tools/cinch-revision", "tools/cinch-sqlite-revision"]
 outputs = [".work/server"]
 
 [tasks.plc-build]

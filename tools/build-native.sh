@@ -15,23 +15,24 @@ case "$target" in
     server)
         clang -Wall -Wextra -Werror -pthread -c native/accept.c -o .work/accept.o
         set -- "$@" --native-object .work/accept.o
-        database=storage
+        database=yes
         ;;
     live)
         # With the precompiled library, this program refers to a function that
         # nothing defines. See "Building" in CINCH.md.
         export CINCH_BASE_ARTIFACT=0
-        database=testing
+        clang -Wall -Wextra -Werror -I"${SQLITE_INCLUDE:-.work/sqlite/usr/include}" -c native/testing.c -o .work/testing.o
+        set -- "$@" --native-object .work/testing.o
+        database=yes
         ;;
     *) database= ;;
 esac
 if [ "$database" ]; then
-    clang -Wall -Wextra -Werror -I"${SQLITE_INCLUDE:-.work/sqlite/usr/include}" -c "native/$database.c" -o ".work/$database.o"
-    if pkg-config --exists sqlite3; then
-        sqlite="$(pkg-config --variable=libdir sqlite3)/libsqlite3.$extension"
-    else
-        sqlite=$(clang -print-file-name=libsqlite3.so.0)
-    fi
-    set -- "$@" --native-object ".work/$database.o" --native-object "${SQLITE_ARCHIVE:-$sqlite}"
+    clang -Wall -Wextra -Werror -c native/folder.c -o ".work/$target-folder.o"
+    set -- "$@" --native-object ".work/$target-folder.o" --native-object "$(sh tools/sqlite.sh)"
 fi
-cinch build "src/$target.cinch" "$@" -o ".work/$target"
+# One of the optimiser's passes can call a function that a record holds with the wrong
+# layout, and the statements in src/sql are such records.
+# https://github.com/iand675/cinch/pull/400 fixes it.
+# workaround: closure-with-old-layout
+cinch build "src/$target.cinch" --no-specialise-arguments "$@" -o ".work/$target"

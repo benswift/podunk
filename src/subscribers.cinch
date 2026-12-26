@@ -5,6 +5,7 @@ import data/nat as nat
 import data/time/duration (from-millis)
 import effect/time (Deadline, deadline-after, deadline-expired)
 
+import database (Database)
 import event (FutureCursor, OutdatedCursor, notice-frame)
 import identity (Identity)
 import origin (Network)
@@ -86,13 +87,13 @@ data Wait
 -- gets it, so a turn checks one event at most, however many follow. Gives back
 -- those that are still there, and how long the server may wait before it calls
 -- this again.
-attend: Identity -> (turn: Nat) -> List Subscriber %1 -> [IO] (Wait, List Subscriber)
-attend identity turn subscribers = case subscribers of
+attend: Database -> Identity -> (turn: Nat) -> List Subscriber %1 -> [IO] (Wait, List Subscriber)
+attend database identity turn subscribers = case subscribers of
   [] -> (Forever, [])
   first : rest -> do
     let others = size rest
     present <- check (nat/rem turn (1 + others)) (Cons first rest)
-    found <- latest
+    found <- latest database
     case found of
       None -> do
         dismiss present
@@ -102,7 +103,7 @@ attend identity turn subscribers = case subscribers of
         served <- case point of
           None -> present
           Some last -> do
-            next <- next-event identity high last
+            next <- next-event database identity high last
             enough <- deadline-after (from-millis 100)
             deliver enough last next present
         let wait = patience high served

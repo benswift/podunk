@@ -1,0 +1,110 @@
+-- The account's database, `repo.sqlite` in the working directory. The modules that need it
+-- run their statements in `with-database`.
+import data/list as list
+import sql as sql
+import sqlite (Conn, Error, Mode, ReadWrite)
+import sqlite as sqlite
+
+export Database, open-database, create-database, with-database, change
+
+-- | A database with the tables that this program was built for. Only this module makes one.
+data Database
+  | Database
+
+-- | The database of an account that has one, brought up to date.
+open-database: [IO] Option Database
+open-database = do
+  _ <-? use sqlite/existing (\db -> do
+    -- This fails if there is no such table. The file isn't an account's then, and the
+    -- migrations would make it one.
+    _ <-? sqlite/query-one db sql/count-heads ()
+    prepare db)
+  Some Database
+
+-- | The database of a new account. This makes the file if there is none.
+create-database: [IO] Option Database
+create-database = do
+  _ <-? use sqlite/creating prepare
+  Some Database
+
+-- | Use the database. None means that it failed. Each use opens the file anew, so none goes
+-- on with a file that is gone or in a folder that is no longer private.
+with-database: forall a. Database -> (Ref (Conn ReadWrite) -> [IO] Result Error a) -> [IO] Option a
+with-database _ act = use sqlite/existing act
+
+-- | Make a change that counts its rows and then another, both or neither. The second only
+-- runs if the first changed something. Gives whether it did.
+change: Database
+  -> (Ref (Conn ReadWrite) -> [IO] Result Error I64)
+  -> (Ref (Conn ReadWrite) -> [IO] Result Error Unit)
+  -> [IO] Option Bool
+change database first second = with-database database (\db -> sqlite/transaction db (\_ -> do
+  count <-? first db
+  if count == 0 then Ok False else do
+    _ <-? second db
+    Ok True))
+
+-- Opening the file
+
+foreign import ccall "pds_private_folder" private-folder: [IO] I64
+
+use: forall a. Mode ReadWrite -> (Ref (Conn ReadWrite) -> [IO] Result Error a) -> [IO] Option a
+use mode act = do
+  private <- private-folder
+  if private /= 1 then None else do
+    outcome <- on-file mode act
+    to-option outcome
+
+on-file: forall a. Mode ReadWrite -> (Ref (Conn ReadWrite) -> [IO] Result Error a) -> [IO] Result Error a
+on-file mode act = do
+  db <-? sqlite/open-with (sqlite/no-links mode) "repo.sqlite"
+  -- The server has one thread, which mustn't wait for another program.
+  sqlite/busy-timeout (borrow db) 0
+  ready <- sqlite/pragma (borrow db) "synchronous = FULL"
+  outcome <- (case ready of
+    Ok _ -> act (borrow db)
+    Err failed -> Err failed)
+  sqlite/close db
+  outcome
+
+-- Its tables
+
+-- | Bring the tables to those of this version.
+prepare: Ref (Conn ReadWrite) -> [IO] Result Error Unit
+prepare db = do
+  mended <-? mend db
+  run <-? sqlite/migrate db sql/migrations
+  if not mended && list/is-empty run then Ok () else do
+    -- Give back the space of the tables that are gone. The rest is complete without it.
+    freed <- sqlite/exec-script db "VACUUM"
+    ignore freed
+    Ok ()
+
+-- | Drop the tables that an earlier version has added to a database of this one. Gives
+-- whether there were any.
+mend: Ref (Conn ReadWrite) -> [IO] Result Error Bool
+mend db = do
+  count <-? sqlite/query-one db sql/count-event-tables ()
+  if count < 2 then Ok False else sqlite/transaction db (\_ -> do
+    _ <-? sqlite/exec-script db drop-earlier
+    Ok True)
+
+-- | What src/sql/migrations/0003-events.sql does with the same tables, for a database that
+-- has both kinds of events. The numbers go on from the higher of the two.
+drop-earlier: String
+drop-earlier = """
+  DELETE FROM event_v1;
+  INSERT INTO event_v1 (seq, kind, body)
+  SELECT
+    (SELECT max(seq) + 1 FROM sqlite_sequence WHERE name IN ('history_v1', 'event_v1')),
+    iif(active, 'sync', 'deactivated'),
+    iif(active, substr(archive, 3310), x'')
+  FROM head_v1, account_v1;
+  DROP TRIGGER history_create;
+  DROP TRIGGER history_append;
+  DROP TRIGGER account_transition;
+  DROP TRIGGER clear_grants;
+  DROP TABLE IF EXISTS commit_event_v1;
+  DROP TABLE account_event_v1;
+  DROP TABLE history_time_v1;
+  DROP TABLE history_v1"""

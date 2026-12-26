@@ -1,11 +1,13 @@
 -- Expiring OAuth state, most of it single-use. SQLite holds a digest of each
 -- ticket's name, never the name itself.
-import buffer
+import check
 import data/bytes as bytes
 import data/nat as nat
 import data/result as result
 import data/string as string
-import foreign/managed (with-alive)
+import database
+import sql as sql
+import sqlite as sqlite
 import text/json/types (FromJSON, ToJSON, either-decode-string, encode-string)
 
 export Table (..), TicketError (..), issue, peek, consume, consume-pair
@@ -21,64 +23,56 @@ data TicketError
   | NotStored
   | StoreFailed
 
-data Operation
-  | Read
-  | Take
-  | Insert
-  | TakePair
-
-operation-code: Operation -> I64
-operation-code operation = case operation of
-  Read -> 0
-  Take -> 1
-  Insert -> 2
-  TakePair -> 3
-
--- | The largest value native/storage.c stores.
+-- | The largest value that storage accepts.
 max-value-bytes: Nat
 max-value-bytes = 4096
 
-foreign import ccall "pds_ticket" ticket-raw: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> [IO] I64
+digest: forall a. Table a -> String -> Bytes
+digest table name = sha256-bytes (string/to-bytes (string/concat table.prefix name))
 
--- | The number of bytes read or rows changed. None means that storage failed.
-run: forall a. Operation -> Table a -> String -> Bytes -> Nat -> [IO] Option Nat
-run operation table name buffer now = do
-  let key = sha256-bytes (string/to-bytes (string/concat table.prefix name))
-  stamp <-? nat/checked-to-i64 now
-  expiry <-? nat/checked-to-i64 (now + table.lifetime)
-  status <- with-alive key (with-alive buffer (ticket-raw (operation-code operation)
-    (bytes-data key) (bytes/len-i64 key)
-    (bytes-data buffer) (bytes/len-i64 buffer)
-    stamp expiry))
-  nat/checked-from-i64 status
+time: Nat -> Result TicketError I64
+time seconds = result/from-option StoreFailed (nat/checked-to-i64 seconds)
 
 -- | Store a value under a new name.
-issue: forall a. (ToJSON a) => Table a -> String -> a -> Nat -> [IO] Result TicketError Unit
-issue table name value now = case run Insert table name (string/to-bytes (encode-string value)) now of
-  Some 0 -> Err NotStored
-  Some _ -> Ok ()
-  None -> Err StoreFailed
-
-read-with: forall a. (FromJSON a) => Operation -> Table a -> String -> Nat -> [IO] Result TicketError a
-read-with operation table name now = do
-  let buffer = bytes/new max-value-bytes
-  size <-? result/from-option StoreFailed (run operation table name buffer now)
-  if size == 0 then Err Missing else result/from-option StoreFailed (do
-    bytes <-? try-slice buffer 0 size
-    text <-? string/from-bytes bytes
-    to-option (either-decode-string text))
+issue: forall a. (ToJSON a) => Database -> Table a -> String -> a -> Nat -> [IO] Result TicketError Unit
+issue database table name content instant = do
+  let value = string/to-bytes (encode-string content)
+  _ <-? expect (bytes/len value <= max-value-bytes) StoreFailed
+  now <-? time instant
+  expires <-? time (instant + table.lifetime)
+  added <-? result/from-option StoreFailed (with-database database (\db -> do
+    _ <-? sqlite/exec db sql/expire-tickets now
+    sqlite/exec-count db sql/add-ticket (sql/AddTicketParams { id = digest table name, value, expires })))
+  expect (added > 0) NotStored
 
 -- | Read a ticket and leave it in place.
-peek: forall a. (FromJSON a) => Table a -> String -> Nat -> [IO] Result TicketError a
-peek table name now = read-with Read table name now
+peek: forall a. (FromJSON a) => Database -> Table a -> String -> Nat -> [IO] Result TicketError a
+peek database table name instant = do
+  now <-? time instant
+  found <- with-database database (\db ->
+    sqlite/query-opt db sql/stored-ticket (sql/StoredTicketParams { id = digest table name, now }))
+  parse-value found
 
 -- | Read and delete in one statement, so only one caller can succeed.
-consume: forall a. (FromJSON a) => Table a -> String -> Nat -> [IO] Result TicketError a
-consume table name now = read-with Take table name now
+consume: forall a. (FromJSON a) => Database -> Table a -> String -> Nat -> [IO] Result TicketError a
+consume database table name instant = do
+  now <-? time instant
+  taken <- with-database database (\db ->
+    sqlite/query-opt db sql/take-ticket (sql/TakeTicketParams { id = digest table name, now }))
+  parse-value taken
+
+parse-value: forall a. (FromJSON a) => Option (Option Bytes) -> Result TicketError a
+parse-value found = do
+  row <-? result/from-option StoreFailed found
+  raw <-? result/from-option Missing row
+  text <-? result/from-option StoreFailed (string/from-bytes raw)
+  map-err (const StoreFailed) (either-decode-string text)
 
 -- | Delete a ticket and the other one that holds the same value.
-consume-pair: forall a. (ToJSON a) => Table a -> String -> a -> Nat -> [IO] Result TicketError Unit
-consume-pair table name value now = case run TakePair table name (string/to-bytes (encode-string value)) now of
-  Some 0 -> Err Missing
-  Some _ -> Ok ()
-  None -> Err StoreFailed
+consume-pair: forall a. (ToJSON a) => Database -> Table a -> String -> a -> Nat -> [IO] Result TicketError Unit
+consume-pair database table name content instant = do
+  now <-? time instant
+  let value = string/to-bytes (encode-string content)
+  taken <-? result/from-option StoreFailed (with-database database (\db ->
+    sqlite/exec-count db sql/take-pair (sql/TakePairParams { id = digest table name, value, now })))
+  expect (taken > 0) Missing

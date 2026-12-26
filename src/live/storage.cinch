@@ -1,0 +1,274 @@
+-- The account's database, through the server's own modules. A process has one
+-- working directory, so each scenario moves into its account's folder and back.
+import account
+import algebra/semigroup ((<>))
+import assemble (local-repo)
+import batch (PutRecord, SwapConflict, WriteError)
+import catalog as catalog
+import credentials (Anonymous, Bearer, Operator, operator)
+import data/bytes as bytes
+import data/path as path
+import data/string as string
+import database (Database, open-database)
+import effect/file (fs-chdir, fs-getwd)
+import effect/test as test
+import effect/throw (Throw, try-throw)
+import head (Head, current, startup, verified)
+import identifiers
+import identity (Identity)
+import lexicon (parse-catalog)
+import live/database (sql, with-database)
+import live/harness
+import live/local
+import live/web (text-at)
+import raw-json (parse)
+import repository as repository
+import session (
+  InvalidToken, Login, Logout, Parties, Refresh, SessionAction, SessionError, check-live, perform
+)
+import storage (Stale, clear-restored-grants, create-head, load-stored)
+import text/json as json
+import tickets (Table)
+import tickets as tickets
+import writes (ByOperator, write-records)
+
+export cases
+
+-- | Run an action in a folder.
+inside: forall a. String -> ([IO, Throw String] a) -> [IO, Throw String] a
+inside folder action = do
+  here <- fs-getwd
+  back <- need "the working directory" (to-option here)
+  enter (path/from-string folder)
+  outcome <- try-result action
+  enter back
+  try-throw outcome
+
+enter: Path -> [IO, Throw String] Unit
+enter folder = do
+  moved <- fs-chdir folder
+  need ("cannot enter " <> path/to-string folder) (to-option moved)
+
+-- | The first row of a query on the database in the working directory.
+row: String -> [IO, Throw String] String
+row query = with-database "." (\db -> sql db query)
+
+-- | Check what a query gives.
+gives: String -> String -> [IO, Throw String] Unit
+gives query wanted = do
+  found <- row query
+  expect (string/concat-all [query, " gives ", found, ", expected ", wanted]) (found == wanted)
+
+test-owner: [Throw String] Did
+test-owner = need "a DID" (parse-did test-did)
+
+-- | What a server holds of the account in the working directory.
+opened: [IO, Throw String] (Database, Identity, Head)
+opened = do
+  owner <- test-owner
+  found <- open-database
+  database <- need "the database opens" found
+  started <- startup database owner
+  (identity, head) <- need "the head verifies" started
+  (database, identity, head)
+
+the-operator: [IO, Throw String] Operator
+the-operator = do
+  token <- load-text "access.token"
+  found <- operator (Bearer token)
+  need "the operator" found
+
+first-head: [IO, Throw String] Unit
+first-head = with-folder (\root -> do
+  let account = root <> "/account"
+  prepare-account web-subject account
+  inside account (do
+    missing <- open-database
+    expect "opening makes no database" (is-none missing)
+    absent "repo.sqlite"
+    owner <- test-owner
+    rev <- need "a revision" (parse-tid "3l6oveex3ii2l")
+    built <- local-repo owner rev []
+    repo <- need "a repository" built
+    created <- create-head repo
+    expect "the head is stored" (is-some (to-option created))
+    let first = tid-micros rev
+    let number = \n -> nat-to-string (first + n)
+    let size = nat-to-string (bytes/len (repository/commit-archive repo))
+    let events = "SELECT group_concat(concat_ws(' ', seq, kind, length(body))) FROM event_v1"
+    let wanted = string/concat-all [number 0, " identity 0,", number 1, " active 0,", number 2, " sync ", size]
+    gives events wanted
+    again <- create-head repo
+    expect "an account has one first head" (case again of
+      Err Stale -> True
+      _ -> False)
+    gives events wanted))
+
+-- | Write a record over the version of the repository that a client saw.
+write: Database -> Identity -> Head -> String -> [IO, Throw String] Result WriteError Head
+write database identity head key = do
+  who <- the-operator
+  schemas <- need "the Lexicons" (parse (string/to-bytes catalog/text))
+  known <- need "a catalog" (parse-catalog schemas)
+  let body = string/to-bytes (json/print (note key "text"))
+  outcome <- write-records database known identity head (ByOperator who) PutRecord body
+  case outcome of
+    Ok (_, next) -> Ok next
+    Err problem -> Err problem
+
+is-conflict: forall a. Result WriteError a -> Bool
+is-conflict outcome = case outcome of
+  Err SwapConflict -> True
+  _ -> False
+
+-- | Of two writes to one version, the second fails and leaves nothing.
+stale-write: [IO, Throw String] Unit
+stale-write = with-account (\account -> inside account (do
+  (database, identity, head) <- opened
+  first <- write database identity head "first"
+  next <- need "the first write" (to-option first)
+  second <- write database identity head "second"
+  expect "a write to an old version fails" (is-conflict second)
+  found <- current database identity None
+  kept <- need "the head" found
+  expect "the first write is kept" (repository/head-cid (verified kept) == repository/head-cid (verified next))
+  gives "SELECT group_concat(kind) FROM event_v1" "identity,active,sync,commit"))
+
+-- | Tickets that last ten seconds.
+short: Table String
+short = Table { prefix = "test:", lifetime = 10 }
+
+expiring-tickets: [IO, Throw String] Unit
+expiring-tickets = with-account (\account -> inside account (do
+  (database, _, _) <- opened
+  let stores = \name value now -> (do
+        stored <- tickets/issue database short name value now
+        expect ("a ticket is stored: " <> name) (is-some (to-option stored)))
+  stores "a" "one" 100
+  taken <- tickets/issue database short "a" "two" 100
+  expect "its name is taken" (case taken of
+    Err tickets/NotStored -> True
+    _ -> False)
+  seen <- tickets/peek database short "a" 109
+  expect "it can be read until it expires" (to-option seen == Some "one")
+  late <- tickets/consume database short "a" 110
+  expect "it can't be used after that" (is-missing late)
+  stores "a" "two" 110
+  used <- tickets/consume database short "a" 111
+  expect "it can be used" (to-option used == Some "two")
+  twice <- tickets/consume database short "a" 111
+  expect "it can be used once" (is-missing twice)
+  -- Two tickets with one value go together, by the name of either.
+  stores "a" "pair" 120
+  stores "b" "pair" 125
+  other <- tickets/consume-pair database short "a" "other" 126
+  expect "a pair has the same value" (is-missing other)
+  expired <- tickets/consume-pair database short "a" "pair" 130
+  expect "an expired ticket takes nothing" (is-missing expired)
+  gives "SELECT count(*) FROM ticket_v1" "2"
+  both <- tickets/consume-pair database short "b" "pair" 130
+  expect "a ticket takes the other one with it" (is-some (to-option both))
+  gives "SELECT count(*) FROM ticket_v1" "0"))
+
+is-missing: forall a. Result tickets/TicketError a -> Bool
+is-missing outcome = case outcome of
+  Err tickets/Missing -> True
+  _ -> False
+
+-- | The access token and the refresh token of a session.
+tokens: Result SessionError (Option Json) -> [Throw String] (String, String)
+tokens answer = do
+  found <- need "a session" (to-option answer)
+  body <- need "its tokens" found
+  access <- text-at ["accessJwt"] body
+  refresh <- text-at ["refreshJwt"] body
+  (access, refresh)
+
+is-invalid: forall a. Result SessionError a -> Bool
+is-invalid outcome = case outcome of
+  Err InvalidToken -> True
+  _ -> False
+
+expiring-sessions: [IO, Throw String] Unit
+expiring-sessions = with-account (\account -> inside account (do
+  (database, _, _) <- opened
+  owner <- test-owner
+  login <- login-body "."
+  let parties = Parties { service = loopback-service 1, owner }
+  let asks = \action token -> perform database parties action (Bearer token) (string/to-bytes (json/print login))
+  started <- asks Login ""
+  (access, refresh) <- tokens started
+  live <- check-live database (Bearer access)
+  expect "a new session is live" (is-some (to-option live))
+  crossed <- check-live database (Bearer refresh)
+  expect "a refresh token gives no access" (is-invalid crossed)
+  swapped <- asks Refresh access
+  expect "an access token gives no new session" (is-invalid swapped)
+  renewed <- asks Refresh refresh
+  (later, next) <- tokens renewed
+  replaced <- check-live database (Bearer access)
+  expect "a refresh replaces the access token" (is-invalid replaced)
+  twice <- asks Refresh refresh
+  expect "a refresh token works once" (is-invalid twice)
+  _ <- row "UPDATE session_v1 SET access_exp = 1"
+  stale <- check-live database (Bearer later)
+  expect "an access token expires" (is-invalid stale)
+  revived <- asks Refresh next
+  (_, last) <- tokens revived
+  _ <- row "UPDATE session_v1 SET refresh_exp = 1"
+  expired <- asks Refresh last
+  expect "a refresh token expires" (is-invalid expired)
+  again <- asks Login ""
+  (_, leaving) <- tokens again
+  gives "SELECT count(*) FROM session_v1" "1"
+  left <- asks Logout leaving
+  expect "a session ends" (is-some (to-option left))
+  gone <- asks Logout leaving
+  expect "it ends once" (is-invalid gone)))
+
+-- | Deactivation takes the sessions, the grants and the events. Doing it twice
+-- changes nothing, and nor does activating an active account.
+transitions: [IO, Throw String] Unit
+transitions = with-account (\account -> inside account (do
+  (database, identity, head) <- opened
+  who <- the-operator
+  before <- row "SELECT max(seq) FROM event_v1"
+  granted <- tickets/issue database short "a" "one" 100
+  expect "an active account gives grants" (is-some (to-option granted))
+  let moves = \transition -> (do
+        moved <- set-status database who transition
+        expect "the status is stored" (is-some (to-option moved)))
+  let events = string/concat-all ["SELECT group_concat((seq - ", before, ") || kind) FROM event_v1"]
+  moves Deactivate
+  moves Deactivate
+  gives events "1deactivated"
+  gives "SELECT count(*) FROM ticket_v1" "0"
+  refused <- tickets/issue database short "a" "one" 100
+  expect "a deactivated account gives no grants" (is-none (to-option refused))
+  hidden <- write database identity head "hidden"
+  expect "nor does it take writes" (is-conflict hidden)
+  moves (Activate (verified head))
+  moves (Activate (verified head))
+  gives events "1deactivated,2active,3sync"))
+
+-- | Each use of the database checks the folder first.
+open-folder: [IO, Throw String] Unit
+open-folder = with-account (\account -> inside account (do
+  (database, _, _) <- opened
+  let readable = \wanted -> (do
+        found <- status database
+        expect "whether the account can be read" (is-some found == wanted))
+  readable True
+  run "chmod" ["750", "."]
+  readable False
+  run "chmod" ["700", "."]
+  readable True))
+
+cases: [IO] List test/Case
+cases = scenarios [
+  ("the first head of an account", \_ -> first-head),
+  ("two writes to one version", \_ -> stale-write),
+  ("tickets that expire", \_ -> expiring-tickets),
+  ("sessions that expire", \_ -> expiring-sessions),
+  ("a change of status", \_ -> transitions),
+  ("a folder that others can use", \_ -> open-folder)]

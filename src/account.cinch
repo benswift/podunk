@@ -1,10 +1,13 @@
 -- The account status and the request budgets, both kept in SQLite.
 import check
+import clock
 import credentials (Operator)
-import data/bytes as bytes
-import foreign/managed (with-alive)
+import data/nat as nat
+import database
 import model
 import repository (VerifiedRepo, commit-archive)
+import sql as sql
+import sqlite as sqlite
 
 export Status (..), Transition (..), StatusError (..), status, set-status, status-fields
 export Budget (..), Allowance (..), spend
@@ -20,15 +23,13 @@ status-fields status = case status of
   Active -> [("active", Boolean True)]
   Deactivated -> [("active", Boolean False), ("status", Text "deactivated")]
 
-foreign import ccall "pds_active" active-raw: [IO] I64
-foreign import ccall "pds_activate" activate-raw: I64 -> I64 -> [IO] I64
-foreign import ccall "pds_deactivate" deactivate-raw: [IO] I64
-
-status: [IO] Option Status
-status = case active-raw of
-  1 -> Some Active
-  0 -> Some Deactivated
-  _ -> None
+status: Database -> [IO] Option Status
+status database = do
+  active <-? with-database database (\db -> sqlite/query-one db sql/active ())
+  case active of
+    1 -> Some Active
+    0 -> Some Deactivated
+    _ -> None
 
 -- | A change of status. An account becomes active again only with a repository
 -- that still verifies, because this sends its commit to every subscriber.
@@ -40,15 +41,22 @@ data StatusError
   | StatusNotStored
 
 -- | Record a transition and its events, or nothing if the account has that
--- status already.
-set-status: Operator -> Transition -> [IO] Result StatusError Unit
-set-status _ transition = do
-  result <- case transition of
-    Activate repo -> do
-      let commit = commit-archive repo
-      with-alive commit (activate-raw (bytes-data commit) (bytes/len-i64 commit))
-    Deactivate -> deactivate-raw
-  expect (result >= 0) StatusNotStored
+-- status already. A deactivated account keeps its head. Its sessions, its
+-- grants and the events up to now all go.
+set-status: Database -> Operator -> Transition -> [IO] Result StatusError Unit
+set-status database _ transition = do
+  changed <- case transition of
+    Activate repo -> change database
+      (\db -> sqlite/exec-count db sql/activate ())
+      (\db -> sqlite/exec db sql/add-active-events (commit-archive repo))
+    Deactivate -> change database
+      (\db -> sqlite/exec-count db sql/deactivate ())
+      (\db -> do
+        _ <-? sqlite/exec db sql/clear-sessions ()
+        _ <-? sqlite/exec db sql/clear-tickets ()
+        _ <-? sqlite/exec db sql/clear-events ()
+        sqlite/exec db sql/add-deactivated-event ())
+  expect (is-some changed) StatusNotStored
 
 -- | Independent 60-second request windows.
 data Budget
@@ -61,8 +69,6 @@ data Allowance
   | Exhausted
   | BudgetUnavailable
 
-foreign import ccall "pds_allow" allow-raw: I64 -> I64 -> [IO] I64
-
 -- | A window's number in SQLite and how many requests it allows.
 window: Budget -> (I64, I64)
 window budget = case budget of
@@ -70,10 +76,15 @@ window budget = case budget of
   OAuthRequests -> (2, 180)
   StatusChanges -> (3, 20)
 
-spend: Budget -> [IO] Allowance
-spend budget = do
-  let (number, limit) = window budget
-  case allow-raw number limit of
-    1 -> Allowed
-    0 -> Exhausted
-    _ -> BudgetUnavailable
+spend: Database -> Budget -> [IO] Allowance
+spend database budget = do
+  let (bucket, most) = window budget
+  counted <- (do
+    seconds <-? now-seconds
+    now <-? nat/checked-to-i64 seconds
+    with-database database (\db ->
+      sqlite/exec-count db sql/count-request (sql/CountRequestParams { bucket, now, most })))
+  case counted of
+    None -> BudgetUnavailable
+    Some 0 -> Exhausted
+    Some _ -> Allowed
