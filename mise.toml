@@ -14,6 +14,10 @@ _.path = [".work/llvm/usr/lib/llvm-21/bin", ".work/cinch/seed/target/release"]
 [tasks.setup]
 run = "sh tools/setup.sh"
 
+# Run this after a change to src/sql, and commit src/sql.json with it.
+[tasks.sql]
+run = "sh tools/sql.sh"
+
 [tasks.build]
 depends = ["offline-build", "live-build", "server-build", "plc-build", "bot-build"]
 
@@ -23,7 +27,7 @@ sources = ["src/*.cinch", "src/offline/*.cinch", "native/*.c", "tools/build-nati
 outputs = [".work/offline"]
 
 [tasks.check]
-run = 'printf "%s\n" server plc bot offline live | xargs -P 5 -I% cinch check src/%.cinch'
+run = ["sh tools/sql.sh --check", 'printf "%s\n" server plc bot offline live | xargs -P 5 -I% cinch check src/%.cinch']
 
 [tasks.test]
 depends = ["offline-build"]

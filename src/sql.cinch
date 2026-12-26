@@ -1,0 +1,9 @@
+-- The tables of an account's database, the migrations that lead to them and the statements
+-- that the server runs, from the files in src/sql.
+--
+-- `mise run sql` checks those files with SQLite and writes sql.json. From that the compiler
+-- makes `migrations` and a value for each statement: for `replace-head`, one that takes a
+-- `ReplaceHeadParams`.
+import sqlite/reflect
+
+snapshot sql = "sql.json"
