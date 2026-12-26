@@ -11,12 +11,13 @@ Fly's proxy ends TLS for `podunk-post.fly.dev` and sends each request to Caddy o
 port 8080. Caddy passes the [public routes](../routes.caddy) to podunk, which
 listens on 127.0.0.1. The other routes need `fly ssh console`.
 
-[start.sh](start.sh) runs podunk, Caddy and the bot as one unprivileged user, and
-starts the bot again every hour. When podunk or Caddy ends, the script ends and
-Fly restarts the Machine. After podunk was killed on 26 December 2026, the server
-was back in 15 seconds. A [scheduled workflow](../../.github/workflows/podunk-post.yml)
-on GitHub copies the account and checks that Bluesky has its newest post. The
-volume holds everything that must last:
+[start.sh](start.sh) runs podunk, Caddy and the bot as one unprivileged user. It
+starts the bot again every hour, or after five minutes if a run fails. When podunk
+or Caddy ends, the script ends and Fly restarts the Machine. After podunk was
+killed on 26 December 2026, the server was back in 15 seconds. A
+[scheduled workflow](../../.github/workflows/podunk-post.yml) on GitHub copies the
+account and checks that Bluesky has its newest post. The volume holds everything
+that must last:
 
 | Path | Purpose |
 |---|---|

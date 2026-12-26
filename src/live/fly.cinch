@@ -110,6 +110,12 @@ begin machine did = do
   _ <- console machine (string/concat-all ["echo ", did, " >/data/did"]) ""
   awaited "the server answers" (\_ -> answering machine)
 
+-- | Wait until the bot has run and waits this many seconds for its next run.
+bot-waits: Machine -> (seconds: String) -> [IO, Throw String] Unit
+bot-waits machine seconds = awaited (string/concat-all ["the bot waits ", seconds, " seconds"]) (\_ -> do
+  (code, _) <- status-of "podman" ["exec", machine.id, "pgrep", "-fx", "sleep " <> seconds] ""
+  code == 0)
+
 -- | Run an action beside a Machine that has an account and serves it.
 with-account-on: (Machine -> [IO, Throw String] Unit) -> [IO, Throw String] Unit
 with-account-on action = do
@@ -332,6 +338,7 @@ launched network machine = do
   let subject = Subject { did, name = public-name, host = Some public-name }
   _ <- console machine "cat >/data/podunk/bot.json" (settings network.stub network.stub network.stub network.relay.address)
   begin machine did
+  bot-waits machine "3600"
   agrees subject network.directory machine.address
   early <- missing network machine subject
   expect ("the relay doesn't know the account: " <> early) (string-contains "the relay has nothing" early)
@@ -370,10 +377,14 @@ introduced network machine subject = do
   complete <- missing network machine subject
   expect ("the relay and the AppView have everything: " <> complete) (complete == "")
   clear-asked network.answers
+  -- Without answers the bot's run fails, so the next one comes sooner.
+  answer-with network.answers []
   restart machine
   awaited "the bot runs on its own" (\_ -> do
     requests <- asked network.answers
     any (string-contains "app.bsky.feed.like" _) requests)
+  bot-waits machine "300"
+  answer-with network.answers (seen : news)
   written <- write machine subject "after a restart"
   resumed <- read-lines 1 network.relay.server
   expect ("the relay comes back: " <> string/join resumed ", ") (resumed == [written])

@@ -208,4 +208,4 @@ and nobody depends on the account.
 | Key rotation | Accepted. Tests change the handle and the key in a disposable directory. If the rotation key is lost, the bot needs a new account. |
 | Concurrent requests | Accepted. A flood of requests or slow downloads delays others, as described under [Availability](#availability). |
 | Blob quotas | Met. Only someone on the Machine can upload. |
-| Limits for each client | Met for subscriptions and accepted for other requests. One client can't disconnect a relay, and the bot tries again every hour after a flood. |
+| Limits for each client | Met for subscriptions and accepted for other requests. One client can't disconnect a relay, and a bot run that fails in a flood is tried again after five minutes. |

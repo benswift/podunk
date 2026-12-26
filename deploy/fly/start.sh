@@ -30,8 +30,13 @@ podunk() {
 bot() {
     until curl -fso /dev/null http://127.0.0.1:2583/xrpc/com.atproto.server.describeServer; do sleep 1; done
     while :; do
-        timeout 120 /opt/podunk/bin/bot run "$did" 2583 || true
-        sleep 3600
+        # The relay often refuses the first request after a start, because Fly's
+        # proxy doesn't lead here yet.
+        if timeout 120 /opt/podunk/bin/bot run "$did" 2583; then
+            sleep 3600
+        else
+            sleep 300
+        fi
     done
 }
 
