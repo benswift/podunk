@@ -17,6 +17,7 @@ checkout() {
     test "$(git -C "$1" rev-parse HEAD)" = "$3"
 }
 checkout .work/indigo bluesky-social/indigo 1d18feb3822471dc3d2185a29e79d88bc8d4ae92
+checkout .work/cinch-sqlite benswift/cinch-sqlite "$(cat tools/cinch-sqlite-revision)"
 checkout .work/atproto bluesky-social/atproto c359beb45a1565b88ccae524c5ba6215e45d2bff
 (cd .work/indigo && go build -mod=readonly -o ../indigo-history ../../tools/indigo/history.go)
 seed=.work/cinch/seed
@@ -44,5 +45,12 @@ else
         cargo build --release --locked -j "$(getconf _NPROCESSORS_ONLN)" --manifest-path "$seed/Cargo.toml" --bin cinch
         printf '%s\n' "$wanted" >"$stamp"
     fi
+fi
+# The library's tool, which tools/sql.sh runs
+checker=$PWD/.work/check-sql
+built="$(cat tools/cinch-sqlite-revision) $wanted"
+if [ "$(cat "$checker-stamp" 2>/dev/null || true)" != "$built" ]; then
+    SQLITE=$(sh tools/sqlite.sh) sh .work/cinch-sqlite/tools/module.sh build checker/main.cinch "$checker"
+    printf '%s\n' "$built" >"$checker-stamp"
 fi
 npm ci --prefix tools/reference --ignore-scripts --no-audit --no-fund
