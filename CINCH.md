@@ -56,7 +56,9 @@ These points add to the guide or say how podunk applies it.
 | linear resources in a list                        | `attend` in src/subscribers.cinch                                      |
 | a pure check inside a small effectful function    | `record-ok` in src/lexicon.cinch                                       |
 | early exit with one error type                    | `write-records` in src/writes.cinch                                    |
-| results from C turned into constructors           | `save` in src/storage.cinch                                            |
+| results from C turned into constructors           | `verify` in src/signatures.cinch                                       |
+| SQL with typed parameters and columns             | src/sql/statements.sql and `load-entry` in src/replay.cinch            |
+| changes to a database that happen together        | `change` in src/database.cinch                                         |
 | a type that ties a result to an argument          | `Next` in src/replay.cinch                                             |
 | facts that must agree, all made from one value    | `Address` in src/address.cinch                                         |
 | a position that lets a parser recurse             | `read-frame` in src/car.cinch                                          |
@@ -254,8 +256,12 @@ characters in the `alphabet` of src/base58.cinch gets a wrong answer this way.
 `CINCH_BASE_ARTIFACT=0` avoids it at any level. With that setting,
 `--opt-level 3` and `--no-specialise-arguments`, a write to a small account
 takes 2.8 ms instead of 4.1 to 4.7, and the server builds in 122 seconds instead
-of 71. Without the last flag, the seed can also read a closure with the wrong
-layout. Try these settings again once the pin has fixes for both bugs.
+of 71. Try these settings again once the pin has fixes for these bugs.
+
+Every build has `--no-specialise-arguments`. Without it the seed can read a
+closure with the wrong layout. At the default level that happens when a record
+holds the function, as each statement in src/sql does.
+[Pull request 400](https://github.com/iand675/cinch/pull/400) fixes it.
 
 With `CINCH_RC_DEBUG=1` in its environment, a program overwrites the memory that
 it frees, and keeps it. A later use of that memory ends the program with status

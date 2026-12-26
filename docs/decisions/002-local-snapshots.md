@@ -14,9 +14,10 @@ Limit signed archives to 4 MiB and request bodies to 1,000,000 bytes at the
 write handler. The HTTP library reads the body before that check.
 
 Only `server create` and `server import` make the database. The server stops if
-there is none, or if it has no `head_v1`. Otherwise it would put an empty
-repository in place of the account's after losing the database, or after a return
-from a version that keeps the head in another table.
+there is none, if it has no `head_v1`, or if its tables aren't those of this
+version or an earlier one. Otherwise it would put an empty repository in place
+of the account's after losing the database, or after a return from a version
+that keeps the head in another table.
 
 A block table will be needed for incremental sync. Migrate the archive by verifying it against the configured DID and
 key before importing any blocks. Until then, stop the process and back up
@@ -45,12 +46,20 @@ deleted since, and a subscriber can read them. A commit event has at most
 2,000,000 bytes of blocks, so the events take up to about 130 MB. Treat the
 database and backups as private.
 
-## Databases from 0.2.0 and earlier
+## Databases from earlier versions
 
-Those versions kept the whole archive with every event. The server converts
-their database in one transaction when it first opens it. It drops the old
-events and adds one with the next number, which is a sync event for an active
-account and the deactivation for any other. A relay that was up to date goes on
-from there. One that was behind gets an OutdatedCursor notice first. An earlier
-version of podunk that opens a converted database numbers its events from 1
-again.
+src/sql/migrations has the tables of 0.1.0, then the changes that 0.2.0 and
+0.3.0 made. The server runs those that a database lacks when it first opens it,
+all in one transaction, and records them in `_cinch_migrations`. Versions up to
+0.3.0 kept no record, so the server recognises their databases by the tables.
+
+0.2.0 and earlier kept the whole archive with every event. The migration from
+their tables drops the old events and adds one with the next number, which is a
+sync event for an active account and the deactivation for any other. A relay
+that was up to date goes on from there. One that was behind gets an
+OutdatedCursor notice first.
+
+0.3.0 ignores the record and can use a database that this version has opened.
+0.2.0 and earlier number its events from 1 again, in tables of their own. The
+server drops those tables when it next opens the database, and its next event
+follows the highest number in either.

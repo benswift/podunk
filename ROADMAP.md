@@ -33,6 +33,7 @@ Stages 10 to 12 have a [detailed plan](docs/plan.md).
 - [x] 5. Persist one signed snapshot and test rollback, stale writes and restart.
 - [x] 5. Keep the last 64 events in sequence and roll back a change whose event cannot be stored.
 - [x] 5. Convert a database from an earlier release when the server first opens it.
+- [x] 5. Check the SQL against the tables before the build, and keep a record of the migrations in the database.
 - [ ] 5. Add block storage and a blob lifecycle.
 - [x] 6. Exercise describeServer and XRPC errors over loopback against Cinch and the official PDS.
 - [x] 6. Serve getRecord, getLatestCommit and complete getRepo from a verified local snapshot.

@@ -2,8 +2,10 @@
 
 One process serves one account on one thread. Its working directory is the
 account directory, which holds the keys, settings, images and a SQLite
-database. The protocol logic is Cinch. C covers SQLite, OpenSSL ECDSA, ICU
-grapheme counting and a pthread that waits for a connection.
+database. The protocol logic is Cinch. C covers OpenSSL ECDSA, ICU grapheme
+counting, a pthread that waits for a connection and a check of who can use the
+account directory. SQLite is used through
+[cinch-sqlite](https://github.com/benswift/cinch-sqlite).
 
 ## Modules
 
@@ -11,6 +13,7 @@ The first lines of each file in src say what it holds. A module imports only
 from its own group or one above it. The compiler looks for imports beside the
 file it is given, so the modules are in one folder. The test cases are in
 subfolders, and `cinch check` reaches them only through their program.
+src/sqlite.cinch and src/sqlite are links to the checkout of cinch-sqlite.
 
 | Group | Modules |
 | --- | --- |
@@ -19,7 +22,7 @@ subfolders, and `cinch check` reaches them only through their program.
 | Repository | mst, tree, blockset, car, restore, commit, diff, undo, repository |
 | Lexicon | catalog (generated), graphemes, lexicon |
 | Time and network | clock, loopback, remote |
-| Account directory | config, signer, attestation, assemble, account, event, storage, blobs, tickets, credentials, session |
+| Account directory | config, signer, attestation, assemble, sql, database, account, event, storage, blobs, tickets, credentials, session |
 | Operations | head, replay, batch, listing, writes, migration, recovery |
 | HTTP | reply, origin, appview, queries |
 | OAuth | dpop, clients, forms, grants, possession, authorize, tokens, oauth |
@@ -155,6 +158,19 @@ each signature. Startup finds the public key by signing.
 Each stored archive also has a detached ML-DSA-65 signature. See
 [post-quantum signatures and TLS](docs/decisions/003-post-quantum.md) for
 its format and trust boundaries.
+
+## Database
+
+src/sql holds the tables, the migrations that lead to them and every statement.
+`mise run sql` checks these files with SQLite and writes src/sql.json. From that
+the compiler makes a value for each statement, with types for its parameters and
+its columns. src/sql.cinch exports these values.
+
+Only src/database.cinch opens the file. `open-database` runs the migrations that
+the file lacks and then gives a `Database`. The other modules pass that to
+`with-database` and `change` to run their statements. Each use checks that
+nobody else can use the account directory, opens the file and closes it again. A
+server whose database disappears answers with errors until it's back.
 
 ## Writes
 

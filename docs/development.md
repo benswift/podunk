@@ -34,11 +34,43 @@ against it once a day. When that fails, moving the pin comes before other work.
 
 ## Format the source
 
-Run `cinch fmt src probes` with the self-hosted compiler. The seed has no
-formatter. Download a [nightly](https://github.com/iand675/cinch/releases) of
-24 December 2026 or later. `cinch lint` gives useful hints and many false
-ones. It reads each `&&` and `||` as an `if`, and most of the imports that it
-calls unused are in use.
+Format with the self-hosted compiler, because the seed has no formatter.
+Download a [nightly](https://github.com/iand675/cinch/releases) of 24 December
+2026 or later. `cinch fmt src` can put a copy in place of the link
+src/sqlite.cinch, so name the files:
+
+```sh
+find src probes -name '*.cinch' -type f -exec cinch fmt {} +
+```
+
+`cinch lint` gives useful hints and many false ones. It reads each `&&` and `||`
+as an `if`, and most of the imports that it calls unused are in use.
+
+## Change the database
+
+After a change in src/sql, run `mise run sql` and commit src/sql.json with it.
+The compiler reads only that file. `mise run check` fails if it's out of date,
+or if it comes from another version of SQLite than the system's.
+
+To change the tables, change src/sql/schema.sql, and make the same change in a
+new file in src/sql/migrations. The tool runs the migrations and compares the
+result with the schema. Leave the files that a release has as they are, because
+the server rejects a database that has run another file of the same number. See
+[Migrations](https://github.com/benswift/cinch-sqlite/blob/main/docs/migrations.md)
+in cinch-sqlite.
+
+Before you install a version with a new migration, try it on a copy of the
+account's database:
+
+```sh
+.work/check-sql src/sql.json --try repo.sqlite
+```
+
+This prints what the server would run or why it would stop, and doesn't change
+the copy.
+
+To move to another revision of cinch-sqlite, write its full commit hash to
+tools/cinch-sqlite-revision, then run `mise run setup` and `mise run sql`.
 
 ## Reference fixtures
 
@@ -52,14 +84,14 @@ own command, `mise run fixtures:dpop`, and changes on every run because
 its signatures are random. The keys in the fixtures protect nothing.
 fixtures/github.json holds GitHub's answers about 23 December 2026, without
 people's names, and no command changes it.
-fixtures/storage-0.2.0.sql is the schema of that release, so that
-`mise run test:migration` can open a database from it.
+fixtures/storage-0.2.0.sql and fixtures/storage-0.3.0.sql have the schemas of
+those releases, so that `mise run test:migration` can open a database from each.
 
 ## Loopback HTTP
 
 Run `mise run serve` to listen on an ephemeral loopback port. Append `/xrpc/com.atproto.server.describeServer` to the printed URL. The [endpoint matrix](specs/endpoints.md) records coverage.
 
-Run `mise run setup:integration` once, then `mise run test:integration` to launch both the official TypeScript app and the Cinch server. src/live.cinch is the test program and `.work/live SUITE` runs one of its suites from the repository root. Each scenario in src/live is one case, and its first failed check ends it. A server that crashes fails its case, and a setting in the tests makes it crash as soon as it [uses freed memory](../CINCH.md#building). The suite provisions a disposable actor directly in the official PDS database. It does not register any public identity.
+Run `mise run setup:integration` once, then `mise run test:integration` to launch both the official TypeScript app and the Cinch server. src/live.cinch is the test program and `.work/live SUITE` runs one of its suites from the repository root. Each scenario in src/live is one case, and its first failed check ends it. A server that crashes fails its case, and a setting in the tests makes it crash as soon as it [uses freed memory](../CINCH.md#building). The storage suite starts no server. It calls the server's modules in its own process, with times that it chooses. The repository suite provisions a disposable actor directly in the official PDS database. It does not register any public identity.
 
 ## Add an endpoint
 
