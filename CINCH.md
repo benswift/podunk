@@ -290,7 +290,9 @@ ends the whole run.
 
 `effect/test/property` generates and shrinks inputs for pure properties. For an
 effectful one, `trials` in src/offline/properties.cinch draws values with
-`gen-run-live`, without shrinking.
+`gen-run-live`, without shrinking. A property that fails prints a list of
+choices, and `gen-run-replay` makes the input again from that list and the
+property's generator.
 
 `#[compile_fail(type)]` marks a declaration that must not type check. For each
 one the compiler checks the whole program again, which adds six to ten seconds

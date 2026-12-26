@@ -11,9 +11,10 @@ import data/option as option
 import data/string as string
 import effect/test (Check, assert, assert-eq)
 import effect/test as test
-import effect/test/property (gen-int, gen-list, gen-u64, prop-check)
+import effect/test/property (gen-int, gen-list, gen-u64)
 import model
 import offline/inputs
+import offline/properties (passes)
 import raw-json (field, members, object, text-field)
 import restore as restore
 import text/base32 as base32
@@ -130,13 +131,10 @@ survives n = do
 
 round-trip: test/Case
 round-trip = test/Case "generated integers and bytes survive a round trip" (\_ -> [
-  passes "integers" (prop-check (gen-int 9223372036854775807) (\n -> survives n == Some True)),
-  passes "payload CIDs" (prop-check (gen-list 40 gen-u64) (\words ->
+  passes "integers" (gen-int 9223372036854775807) (\n -> survives n == Some True),
+  passes "payload CIDs" (gen-list 40 gen-u64) (\words ->
     let payload = string/to-bytes (string/concat-all (map string/from-u64 words))
-    in link-ok (render-cid (identify Raw payload))))])
-
-passes: forall e a. String -> Result e a -> Check
-passes name result = assert name (is-ok result)
+    in link-ok (render-cid (identify Raw payload)))])
 
 empty-tree: Option Bytes
 empty-tree = (\(root, children) -> write-car root children) <$> tree/blocks []

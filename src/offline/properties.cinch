@@ -11,11 +11,11 @@ import data/nat as nat
 import data/option as option
 import data/string as string
 import diff
-import effect/test (assert)
+import effect/test (Check, Fail, Pass, assert)
 import effect/test as test
 import effect/test/property (
   Gen, PropSeed, gen-element, gen-i64, gen-list, gen-map, gen-nat, gen-one-of, gen-pair, gen-range,
-  gen-run-live, prop-check, prop-seed
+  gen-run-live, prop-check, prop-failure-choices, prop-seed
 )
 import identifiers (render-key)
 import lexicon
@@ -28,7 +28,7 @@ import restore as restore
 import tree hiding (entries)
 import undo
 
-export cases, write-cases
+export cases, write-cases, passes
 
 -- | Sizes on both sides of each change in the length of a CBOR head.
 gen-size: Gen Nat
@@ -112,7 +112,18 @@ damaged archive draw =
     in out
 
 holds-for: forall a. String -> Gen a -> (a -> Bool) -> test/Case
-holds-for name gen property = test/Case name (\_ -> [assert "every trial" (is-ok (prop-check gen property))])
+holds-for name gen property = test/Case name (\_ -> [passes "every trial" gen property])
+
+-- | A check of a property on generated values.
+passes: forall a. String -> Gen a -> (a -> Bool) -> Check
+passes name gen property = case prop-check gen property of
+  Ok _ -> Pass name
+  Err failure -> refuted name (prop-failure-choices failure)
+
+-- | A failed check, with the choices that lead the generator to the input.
+refuted: String -> List U64 -> Check
+refuted name choices = Fail name (string/concat-all [
+  "fails for the input that gen-run-replay makes from [", string/join (map string/from-u64 choices) ", ", "]"])
 
 -- | A path names one record, so an index that repeats a key has no tree.
 repeats-fail: List (TreeKey, Cid) -> Bool
@@ -253,17 +264,18 @@ follows catalog taken steps = case steps of
         (Err _, None) -> follows catalog taken rest
         _ -> False
 
--- | Run an effectful property on generated values. It cannot shrink them.
-trials: forall a. Gen a -> (a -> [IO] Bool) -> PropSeed -> Nat -> [IO] Bool
-trials gen holds seed left = if left == 0 then True else case gen-run-live seed 256 gen of
-  None -> False
-  Some (value, _, next) -> do
+-- | Check an effectful property on generated values. It cannot shrink them.
+trials: forall a. Gen a -> (a -> [IO] Bool) -> PropSeed -> Nat -> [IO] Check
+trials gen holds seed left = if left == 0 then Pass "every trial" else case gen-run-live seed 256 gen of
+  None -> Fail "every trial" "the generator made no input"
+  Some (value, choices, next) -> do
     good <- holds value
-    good && trials gen holds next (left - 1)
+    if good then trials gen holds next (left - 1)
+      else refuted "every trial" choices
 
 write-cases: [IO] List test/Case
 write-cases = case parse-catalog (object []) of
   None -> [broken "an empty catalogue"]
   Some catalog -> do
-    good <- trials gen-steps (follows catalog []) (prop-seed 9) 500
-    [test/Case "writes find the records they name" (\_ -> [assert "every trial" good])]
+    check <- trials gen-steps (follows catalog []) (prop-seed 9) 500
+    [test/Case "writes find the records they name" (\_ -> [check])]
