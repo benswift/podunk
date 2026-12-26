@@ -15,8 +15,7 @@ is a raw 1,952-byte FIPS 204 encoding. Pin it independently of the backup.
 The SQLite value in `head_v1.archive` contains a 3,309-byte detached
 signature followed by the CAR. The existing 4 MiB limit applies to the
 combined value. The conditional update compares the entire previous value.
-The server verifies both signatures on load. Only an explicit offline
-upgrade can add a signature to an existing classical snapshot.
+The server verifies both signatures on load.
 
 The standard getRepo response contains just the CAR. The local extension
 `GET /local/archive.mldsa65` returns just the signature. If a write lands

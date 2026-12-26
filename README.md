@@ -41,7 +41,7 @@ sh tools/init-local.sh .work/account
 The server prints its loopback URL. [Create your first record](docs/development.md#writable-local-account)
 from another shell. To restart, repeat the last command. Keep the account
 directory private. It contains unencrypted keys and the write token.
-See [hybrid TLS, ML-DSA backup verification and account upgrades](docs/development.md#post-quantum-signatures-and-hybrid-tls).
+See [hybrid TLS and ML-DSA backup verification](docs/development.md#post-quantum-signatures-and-hybrid-tls).
 
 ## Development
 

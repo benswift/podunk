@@ -514,31 +514,10 @@ tampered account program = do
   exits-with 4 account program start
   store pin trusted
 
--- | Upgrade an account from before signatures and event times.
-upgraded: String -> String -> String -> [IO, Throw String] Unit
-upgraded account token program = do
-  legacy <- load-bytes (account <> "/backup.car")
-  with-database account (\db -> do
-    _ <- sql db (string/concat-all [
-      "UPDATE head_v1 SET archive = substr(archive, ", nat-to-string (proof-size + 1), ");",
-      "DROP TRIGGER history_stamp; DROP TABLE history_time_v1"])
-    ())
-  exits-with 4 account program ["local", test-did]
-  exits-with 4 account program ["upgrade", "did:web:wrong.test"]
-  exits-with 0 account program ["upgrade", test-did]
-  exits-with 4 account program ["upgrade", test-did]
-  serve account (\address -> do
-    exported <- query-as car-type address "sync.getRepo" owner 200
-    expect "an upgrade keeps the archive" (exported == legacy)
-    attested address account legacy
-    pruned address account token)
-
 -- | The database keeps the last 64 snapshots.
 pruned: String -> String -> String -> [IO, Throw String] Unit
 pruned address account token = with-database account (\db -> do
   last <- sql db "SELECT max(seq) FROM history_v1"
-  stamped <- sql db "SELECT seq FROM history_time_v1"
-  expect "an upgrade stamps the head alone" (stamped == last)
   each (\index -> do
     _ <- post address "putRecord" token (note "self" (nat-to-string index)) 200
     ()) [1 ..65]
@@ -568,7 +547,7 @@ writes = with-account (\account -> do
   with-server secure (hybrid-tls account)
   with-database account (\db -> recorded db captures)
   tampered account program
-  upgraded account token program)
+  serve account (\address -> pruned address account token))
 
 -- | Run the official client against a new account, with a restart between phases.
 client: Subject -> [IO, Throw String] Unit
@@ -626,7 +605,7 @@ cases = scenarios [
   ("the same CIDs as the official PDS", \_ -> compared),
   ("serving signed repositories", \_ -> snapshots),
   ("TypeScript reads repositories signed in Cinch", \_ -> exported),
-  ("writes, rollback, events, TLS and upgrade", \_ -> writes),
+  ("writes, rollback, events and TLS", \_ -> writes),
   ("the official client", \_ -> client web-subject),
   ("the official client with a did:plc account", \_ -> client plc-subject),
   ("discovery on a server with a public name", \_ -> discovery),

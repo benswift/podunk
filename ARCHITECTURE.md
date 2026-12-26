@@ -154,7 +154,7 @@ each signature. Startup finds the public key by signing.
 
 Each stored archive also has a detached ML-DSA-65 signature. See
 [post-quantum signatures and TLS](docs/decisions/003-post-quantum.md) for
-its format, upgrade path and trust boundaries.
+its format and trust boundaries.
 
 ## Writes
 

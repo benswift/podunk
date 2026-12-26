@@ -14,7 +14,7 @@ import foreign/managed (with-alive)
 import identifiers (tid-micros)
 import text/json as json
 
-export Stored, unchecked, unattested, load-stored
+export Stored, unchecked, load-stored
 export Snapshot (..), load-snapshot, open-snapshot
 export SaveError (..), create-head, replace-head, clear-restored-grants, announce
 
@@ -26,10 +26,6 @@ data Stored
 
 unchecked: Bytes -> Stored
 unchecked raw = Stored raw
-
--- | The bytes of an archive from before attestations, for `Upgrade` only.
-unattested: Stored -> Bytes
-unattested (Stored raw) = raw
 
 -- | A stored head: the signed CAR and its detached ML-DSA signature.
 -- `packed` holds the exact stored bytes, which guard the next write.

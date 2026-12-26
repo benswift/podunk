@@ -141,22 +141,6 @@ Exit 0 means the signature verified, 1 means rejection and 2 means a file
 or invocation error. A concurrent write can separate the two downloads.
 Fetch both again if necessary. See [the format and trust boundaries](decisions/003-post-quantum.md).
 
-### Existing local accounts
-
-Stop the server and back up the whole private directory. Only upgrade a
-snapshot you trust. Use the original account DID. From the project root
-after `mise run server-build`, generate the extra keys once and run the
-offline upgrade.
-
-```sh
-sh tools/init-pq.sh .work/account
-(cd .work/account && ../server upgrade did:web:repository.test)
-```
-
-The upgrade verifies the original CAR with the local P-256 key and DID,
-then attaches an ML-DSA signature in one conditional update. If the upgrade
-fails, retain the generated keys and investigate before retrying.
-
 ## Continuous integration
 
 [GitHub Actions](../.github/workflows/ci.yml) runs on pushes to main, pull

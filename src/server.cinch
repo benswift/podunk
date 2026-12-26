@@ -143,7 +143,7 @@ run-local: Transport -> String -> U64 -> [IO] Result Failure Unit
 run-local transport did port = do
   owner <-? parse-owner did
   chosen <-? result/from-option InvalidData settings
-  (identity, first) <-? result/from-option InvalidData (startup Serve owner)
+  (identity, first) <-? result/from-option InvalidData (startup owner)
   schemas <-? result/from-option InvalidData (parse (string/to-bytes catalog/text))
   catalog <-? result/from-option InvalidData (parse-catalog schemas)
   listen (Local (Account { identity, transport, catalog })) chosen.host (Some first) port
@@ -153,12 +153,6 @@ run-key: [IO] Result Failure Unit
 run-key = do
   key <-? result/from-option InvalidData local-public
   ioWrite (string/to-bytes (string/concat (render-did-key key) "\n"))
-  Ok ()
-
-run-upgrade: String -> [IO] Result Failure Unit
-run-upgrade did = do
-  owner <-? parse-owner did
-  _ <-? result/from-option InvalidData (startup Upgrade owner)
   Ok ()
 
 run-recover: (did: String) -> (head: String) -> (pin-file: String) -> [IO] Result Failure Unit
@@ -189,7 +183,6 @@ run args = case args of
   [] -> listen (ReadOnly None) None None 0
   ["recover", did, head, pin-file] -> run-recover did head pin-file
   ["import", did, key, head, file] -> run-import did key head file
-  ["upgrade", did] -> run-upgrade did
   ["key"] -> run-key
   ["local", did] -> run-local Plain did 0
   ["secure", did] -> run-local Hybrid did 0

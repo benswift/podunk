@@ -9,8 +9,7 @@ import repository as repository
 import signer (local-public)
 import storage
 
-export Head, verified, attestation, open-head, current, store-next
-export Startup (..), startup
+export Head, verified, attestation, open-head, current, store-next, startup
 
 -- | The verified repository and the stored bytes it came from. Only this
 -- module makes one, so the two always agree.
@@ -45,21 +44,13 @@ store-next head next event = do
   snapshot <-? replace-head head.snapshot.packed (repository/archive next) (Some (event-bytes event))
   Ok (Head { repo = next, snapshot })
 
-data Startup
-  | Serve
-  -- | Attest an archive stored before attestations existed. Only an operator
-  -- can ask for this, with the server stopped.
-  | Upgrade
-
 -- | Derive the account's identity from its signing key, make sure there is a
 -- head and verify it.
-startup: Startup -> Did -> [IO] Option (Identity, Head)
-startup mode did = do
+startup: Did -> [IO] Option (Identity, Head)
+startup did = do
   key <-? local-public
   let identity = Identity { did, key }
-  _ <-? case mode of
-    Serve -> create-first did
-    Upgrade -> attest-stored identity
+  _ <-? create-first did
   first <-? current identity None
   Some (identity, first)
 
@@ -74,12 +65,3 @@ create-first did = do
     -- There is a head already.
     Err Stale -> Some ()
     Err SaveFailed -> None
-
--- | An archive from before attestations is stored on its own.
-attest-stored: Identity -> [IO] Option Unit
-attest-stored identity = do
-  stored <-? load-stored
-  let archive = unattested stored
-  _ <-? verify-repo identity archive
-  _ <-? to-option (replace-head stored archive None)
-  Some ()
