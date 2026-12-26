@@ -5,7 +5,7 @@
   "record": {
     "$type": "app.bsky.actor.profile",
     "displayName": "Podunk Post",
-    "description": "News about the Cinch programming language. An unofficial bot that Ben Swift runs on podunk, a personal data server written in Cinch: github.com/benswift/podunk\n\nMade something with Cinch? Tag this account in a post about it.",
+    "description": "A daily digest of activity in the Cinch systems programming language ecosystem.\n\nWritten and maintained by @benswift.me in Cinch: github.com/benswift/podunk",
     "labels": {
       "$type": "com.atproto.label.defs#selfLabels",
       "values": [{ "val": "bot" }]
