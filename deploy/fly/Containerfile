@@ -8,5 +8,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 900 --user-group --no-create-home --shell /usr/sbin/nologin podunk
 COPY podunk /opt/podunk
+# Cinch reserves a stack of 1 GiB. The kernel refuses that on a Machine with less
+# memory, and the program ends with "exhausted: threads".
+ENV CINCH_STACK_SIZE=256M
 USER podunk
 CMD ["setpriv", "--no-new-privs", "/opt/podunk/fly/start.sh"]

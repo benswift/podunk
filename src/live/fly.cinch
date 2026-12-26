@@ -48,8 +48,8 @@ with-machine port reachable action = do
     "--publish", string/concat-all ["127.0.0.1:", port, ":8080"], "--volume", "/data", "podunk-post"]
   let machine = Machine { id, address = "http://127.0.0.1:" <> port }
   outcome <- try-result (do
-    -- The programs on the Machine don't own its volume.
-    _ <- console machine "chown root:root /data" ""
+    -- Fly mounts a volume as the image's user.
+    _ <- console machine "chown podunk:podunk /data" ""
     action machine)
   _ <- podman ["rm", "--force", "--volumes", "--time=0", id]
   try-throw outcome
@@ -177,6 +177,8 @@ exposure = with-account-on (\machine -> do
   each (\program -> do
     found <- privileges machine program
     expect (string/concat-all [program, " has no privileges: ", found]) (found == unprivileged)) ["start.sh", "server", "caddy"]
+  -- The kernel of a Machine refuses to reserve more than all of its memory.
+  _ <- console machine "cd /data/podunk && ulimit -v 480000 && /opt/podunk/bin/server key" ""
   port <- port-of machine.address
   besieged port (\number -> through-fly "192.0.2.1" ("198.51.100." <> nat-to-string number)) (through-fly "192.0.2.2" "192.0.2.2"))
 
