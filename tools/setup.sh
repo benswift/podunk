@@ -17,22 +17,32 @@ checkout() {
     test "$(git -C "$1" rev-parse HEAD)" = "$3"
 }
 checkout .work/indigo bluesky-social/indigo 1d18feb3822471dc3d2185a29e79d88bc8d4ae92
-checkout .work/cinch iand675/cinch "$(cat tools/cinch-revision)"
 checkout .work/atproto bluesky-social/atproto c359beb45a1565b88ccae524c5ba6215e45d2bff
 (cd .work/indigo && go build -mod=readonly -o ../indigo-history ../../tools/indigo/history.go)
 seed=.work/cinch/seed
 stamp=$seed/target/release/podunk-stamp
 archive=$seed/runtime/target/release/libcinchruntime.a
 wanted="$(cat tools/cinch-revision) $(rustc --version)"
-if [ "$(cat "$stamp" 2>/dev/null || true)" = "$wanted" ]; then
-    # The compiler rebuilds its runtime when a source file is newer, and a
-    # restored cache is older than a fresh checkout.
-    if [ -f "$archive" ]; then
-        touch "$archive"
-    fi
+# A machine can keep one compiler of each revision for all its projects.
+shared=$HOME/.cache/cinch-toolchains/$(cut -c1-12 tools/cinch-revision)
+if [ -e "$shared/build/ready" ]; then
+    # `ln` would put the link inside a folder that's there.
+    [ -L .work/cinch ] || rm -rf .work/cinch
+    ln -sfn "$shared" .work/cinch
 else
-    # The seed's own Cargo configuration allows one job.
-    cargo build --release --locked -j "$(getconf _NPROCESSORS_ONLN)" --manifest-path "$seed/Cargo.toml" --bin cinch
-    printf '%s\n' "$wanted" >"$stamp"
+    # Never build through the link, in the folder that others use.
+    [ ! -L .work/cinch ] || rm .work/cinch
+    checkout .work/cinch iand675/cinch "$(cat tools/cinch-revision)"
+    if [ "$(cat "$stamp" 2>/dev/null || true)" = "$wanted" ]; then
+        # The compiler rebuilds its runtime when a source file is newer, and a
+        # restored cache is older than a fresh checkout.
+        if [ -f "$archive" ]; then
+            touch "$archive"
+        fi
+    else
+        # The seed's own Cargo configuration allows one job.
+        cargo build --release --locked -j "$(getconf _NPROCESSORS_ONLN)" --manifest-path "$seed/Cargo.toml" --bin cinch
+        printf '%s\n' "$wanted" >"$stamp"
+    fi
 fi
 npm ci --prefix tools/reference --ignore-scripts --no-audit --no-fund
