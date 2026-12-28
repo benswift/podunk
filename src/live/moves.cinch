@@ -119,8 +119,8 @@ rotation = with-folder (\root -> do
 -- | Move an account into the tables and triggers of 0.2.0, with three events.
 -- Only the last archive matters, so other bytes stand in for the older two.
 -- Starting the server must leave the tables of a new account.
-upgrade: [IO, Throw String] Unit
-upgrade = with-account (\account -> do
+older-tables: [IO, Throw String] Unit
+older-tables = with-account (\account -> do
   token <- token-of account
   serve account (\address -> do
     _ <- post address "putRecord" token (note "one" "first") 200
@@ -209,5 +209,5 @@ cases: [IO] List test/Case
 cases = scenarios [
   ("import from the official PDS", \_ -> migration),
   ("a new signing key for a did:web account", \_ -> rotation),
-  ("databases from 0.1.0 and 0.2.0", \_ -> upgrade),
+  ("databases from 0.1.0 and 0.2.0", \_ -> older-tables),
   ("databases from 0.3.0 and a later version", \_ -> unrecorded)]

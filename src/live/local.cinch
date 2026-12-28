@@ -11,7 +11,7 @@ import raw-json (array, object)
 export Subject (..), web-subject, hosted-subject, plc-subject, prepare-account, create-repository,
   create-account, with-subject, serve-subject, document-of
 export test-did, owner, new-account, with-account, serve, launch-local, official-pds, node, stream,
-  token-of, login-body, record-at, target, note, text-record, batch-step, batch-of, signing-key,
+  token-of, login-body, record-at, members-at, note, text-record, batch-step, batch-of, signing-key,
   export-to
 
 test-did: String
@@ -111,8 +111,8 @@ record-at: String -> String -> List (String, String)
 record-at did key = [("repo", did), ("collection", "app.example.record"), ("rkey", key)]
 
 -- | The members that name a record in the test collection.
-target: String -> List (String, Json)
-target key = [("repo", JStr test-did), ("collection", JStr "app.example.record"), ("rkey", JStr key)]
+members-at: String -> List (String, Json)
+members-at key = [("repo", JStr test-did), ("collection", JStr "app.example.record"), ("rkey", JStr key)]
 
 -- | A record for the test collection.
 text-record: String -> Json
@@ -120,7 +120,7 @@ text-record text = object [("$type", JStr "app.example.record"), ("text", JStr t
 
 -- | The body that writes a record.
 note: String -> String -> Json
-note key text = object (concat [target key, [("record", text-record text)]])
+note key text = object (concat [members-at key, [("record", text-record text)]])
 
 -- | One write of a batch to the test collection, such as a "create".
 batch-step: String -> List (String, Json) -> Json

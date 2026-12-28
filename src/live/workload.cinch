@@ -39,7 +39,7 @@ sample: String -> String -> Nat -> Nat -> Nat -> [IO, Throw String] (Nat, Nat)
 sample address token count size index = do
   let key = nat-to-string (count + index)
   let record = object [("$type", JStr "app.example.record"), ("index", JNum (to-int (index + count))), ("text", JStr (string/repeat size "y"))]
-  let body = object (concat [target key, [("record", record)]])
+  let body = object (concat [members-at key, [("record", record)]])
   start <- monotonic-ns
   receipt <- post address "putRecord" token body 200
   written <- monotonic-ns

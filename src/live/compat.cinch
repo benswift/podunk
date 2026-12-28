@@ -28,7 +28,7 @@ commits-nothing address name action = do
 idle-writes: String -> String -> [IO, Throw String] Unit
 idle-writes address token = do
   commits-nothing address "deleting nothing" (do
-    deleted <- post address "deleteRecord" token (object (target "absent")) 200
+    deleted <- post address "deleteRecord" token (object (members-at "absent")) 200
     same "the answer" deleted (object []))
   made <- post address "putRecord" token (note "self" "first") 200
   cid <- text-at ["cid"] made
@@ -152,7 +152,7 @@ full-node = with-account (\account -> do
       answer <- post address "createRecord" token (note extra "one more") 400
       error <- text-at ["error"] answer
       expect "the write is invalid" (error == "InvalidRequest"))
-    _ <- post address "deleteRecord" token (object (target "0")) 200
+    _ <- post address "deleteRecord" token (object (members-at "0")) 200
     ()))
 
 compatibility: [IO, Throw String] Unit

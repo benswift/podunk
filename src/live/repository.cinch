@@ -307,13 +307,13 @@ kept db item = do
 rolled-back: String -> String -> String -> List Capture -> String -> [IO, Throw String] Unit
 rolled-back address account token captures trigger = with-database account (\db -> do
   _ <- sql db (string/concat-all ["CREATE TRIGGER fail_write ", trigger, " BEGIN SELECT RAISE(ABORT, 'rollback'); END"])
-  _ <- post address "deleteRecord" token (object (target "self")) 500
+  _ <- post address "deleteRecord" token (object (members-at "self")) 500
   recorded db captures
   _ <- sql db "DROP TRIGGER fail_write"
   ())
 
 with-target: String -> List (String, Json) -> Json
-with-target key added = object (concat [target key, added])
+with-target key added = object (concat [members-at key, added])
 
 -- | The commit in the answer to a write must be the new head.
 commit-of: Json -> Capture -> [Throw String] Unit
