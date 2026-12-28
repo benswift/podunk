@@ -256,7 +256,9 @@ characters in the `alphabet` of src/base58.cinch gets a wrong answer this way.
 `CINCH_BASE_ARTIFACT=0` avoids it at any level. With that setting,
 `--opt-level 3` and `--no-specialise-arguments`, a write to a small account
 takes 2.8 ms instead of 4.1 to 4.7, and the server builds in 122 seconds instead
-of 71. Try these settings again once the pin has fixes for these bugs.
+of 71. But it also lets a program crash when it updates a record that was made
+of constants alone. Try these settings again once the pin has fixes for these
+bugs.
 
 Every build has `--no-specialise-arguments`. Without it the seed can read a
 closure with the wrong layout. At the default level that happens when a record
