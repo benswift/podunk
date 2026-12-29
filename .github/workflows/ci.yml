@@ -30,9 +30,8 @@ jobs:
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.6
-      - name: Select native toolchain
+      - name: Check the versions of the native libraries
         run: |
-          echo /usr/lib/llvm-21/bin >> "$GITHUB_PATH"
           pkg-config --atleast-version=3.5 libcrypto
           pkg-config --modversion sqlite3
       - name: Lint workflow and shell scripts
@@ -55,7 +54,6 @@ jobs:
           key: cinch-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/cinch-revision', 'tools/setup.sh', 'mise.lock') }}
       - name: Bootstrap Cinch and reference implementations
         run: |
-          clang --version
           mise run setup
           mise run setup:integration
       - name: Build native executables

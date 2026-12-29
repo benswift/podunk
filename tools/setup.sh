@@ -16,6 +16,9 @@ checkout() {
     fi
     test "$(git -C "$1" rev-parse HEAD)" = "$3"
 }
+# Cinch runs `clang`, and conda-forge's package only has `clang-21`.
+mkdir -p .work/bin
+ln -sfn "$(mise where conda:clang-21)/bin/clang-21" .work/bin/clang
 checkout .work/indigo bluesky-social/indigo 1d18feb3822471dc3d2185a29e79d88bc8d4ae92
 checkout .work/cinch-sqlite benswift/cinch-sqlite "$(cat tools/cinch-sqlite-revision)"
 checkout .work/atproto bluesky-social/atproto c359beb45a1565b88ccae524c5ba6215e45d2bff

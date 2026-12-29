@@ -28,7 +28,7 @@ The [roadmap](ROADMAP.md) lists what is done and what comes next. See also the
 
 ## Local test account
 
-On x86_64 Linux, install Git, mise, pkg-config, Clang 21, OpenSSL 3.5 and the
+On x86_64 Linux, install Git, mise, pkg-config, GCC, OpenSSL 3.5 and the
 development libraries for OpenSSL, ICU (libicu-dev) and SQLite.
 
 ```sh

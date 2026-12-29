@@ -236,9 +236,9 @@ self-hosted compiler can't build podunk yet, for the reasons in
 [decision 001](docs/decisions/001-toolchain.md). The build times in the author's
 blog posts are for that compiler.
 
-Use Clang 21. Clang 18 rejects the LLVM return attribute `range(i64 -1, 2)` in
-base.ll. The compiler keeps its cache outside the project. The first
-`cinch check` on a cold cache compiles the base library.
+mise installs Clang 21. Clang 18 rejects the LLVM return attribute
+`range(i64 -1, 2)` in base.ll. The compiler keeps its cache outside the project.
+The first `cinch check` on a cold cache compiles the base library.
 
 The seed links a precompiled standard library. When it makes a program its own
 copy of a library function that builds a closure, that copy can name a function

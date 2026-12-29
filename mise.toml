@@ -6,10 +6,12 @@ shellcheck = "latest"
 "aqua:rhysd/actionlint" = "latest"
 "github:bluesky-social/goat" = "latest"
 rust = "1.100.1"
+# Cinch needs Clang 19 or newer. tools/setup.sh links it as `clang`.
+"conda:clang-21" = { version = "21.1.8", os = ["linux"] }
 node = "26.15.1"
 
 [env]
-_.path = [".work/llvm/usr/lib/llvm-21/bin", ".work/cinch/seed/target/release"]
+_.path = [".work/cinch/seed/target/release", ".work/bin"]
 
 [tasks.setup]
 run = "sh tools/setup.sh"
