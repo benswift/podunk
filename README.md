@@ -6,7 +6,7 @@ and delete records over XRPC, restart the server and export the signed
 repository from SQLite.
 
 The official TypeScript client can log in with a local app password and publish
-a post with an image. The server supports 64 WebSocket subscribers, event replay
+a post with an image. The server supports WebSocket subscribers, event replay
 across restarts and authenticated reads from a local AppView. The
 [development guide](docs/development.md) covers offline migration, a read-only
 Caddy endpoint and loopback OAuth, where the operator can approve identity
@@ -14,13 +14,12 @@ access or let a pinned client write records in selected collections.
 
 ## Current status
 
-Podunk is experimental and has no binary releases. Since 26 December 2026 it has
-served one public account, the Cinch news bot
+Podunk is experimental. It serves one public account, the Cinch news bot
 [Podunk Post](https://bsky.app/profile/podunk-post.fly.dev). The main account,
 repository and sync workflows pass in isolated tests against the official
-client, an Indigo relay and, with two accounts, the official AppView. The server
-handles one request at a time and has had no independent review, so run your own
-on an isolated network with a disposable account.
+client, an Indigo relay and the official AppView. The server handles one request
+at a time and has had no independent review, so run your own on an isolated
+network with a disposable account.
 
 The [roadmap](ROADMAP.md) tracks completed and planned work; the
 [security review](docs/security.md) documents known limits.
@@ -43,8 +42,7 @@ sh tools/init-local.sh .work/account
 The server prints its loopback URL.
 [Create your first record](docs/development.md#writable-local-account) from
 another shell. Repeat the last command to restart, and keep `.work/account`
-private because it stores unencrypted keys, the app password and the write
-token.
+private because it holds unencrypted keys and passwords.
 
 For post-quantum signatures and TLS, see
 [hybrid TLS and ML-DSA backup verification](docs/development.md#post-quantum-signatures-and-hybrid-tls).
