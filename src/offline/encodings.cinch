@@ -40,7 +40,7 @@ value-checks item = do
     assert "block" (encoded value == Some block),
     assert "block with its members reversed" (encoded backwards == Some block),
     assert-eq "CID" cid (render-cid (identify DagCbor block)),
-    holds "decoded value" ((\found -> same-json (to-json found) value) <$> decode block)]
+    holds "decoded value" ((\found -> same-json (to-json (Fields found)) value) <$> decode block)]
 
 -- | Random bytes, with the CIDs made from a separate SHA-256.
 payload-checks: Json -> Option (List Check)
@@ -125,8 +125,8 @@ number n = object [("n", JNum n)]
 survives: Int -> Option Bool
 survives n = do
   block <-? encoded (number n)
-  value <-? decode block
-  Some (same-json (to-json value) (number n))
+  found <-? decode block
+  Some (same-json (to-json (Fields found)) (number n))
 
 round-trip: test/Case
 round-trip = test/Case "generated integers and bytes survive a round trip" (\_ -> [

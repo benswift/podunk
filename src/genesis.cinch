@@ -22,7 +22,7 @@ data Genesis = { rotation: PublicKey, signing: PublicKey, name: Handle, host: Ho
 data SignedGenesis = { genesis: Genesis, sig: Signature }
 
 -- | The keys, handle and server, as the directory stores them.
-state: Genesis -> List (String, Value)
+state: Genesis -> Members
 state genesis = [
   ("rotationKeys", Items [Text (render-did-key genesis.rotation)]),
   ("verificationMethods", Fields [("atproto", Text (render-did-key genesis.signing))]),
@@ -32,11 +32,11 @@ state genesis = [
     ("endpoint", Text (base-url (Public genesis.host)))])])]
 
 -- | The operation that gets signed. It is the first one, so none comes before.
-unsigned: Genesis -> List (String, Value)
+unsigned: Genesis -> Members
 unsigned genesis = ("type", Text "plc_operation") : ("prev", Null) : state genesis
 
-operation: SignedGenesis -> Value
-operation signed = Fields (("sig", Text (encode-base64url (signature-bytes signed.sig))) : unsigned signed.genesis)
+operation: SignedGenesis -> Members
+operation signed = ("sig", Text (encode-base64url (signature-bytes signed.sig))) : unsigned signed.genesis
 
 -- | The account that the operation creates.
 genesis-did: SignedGenesis -> Did
@@ -44,25 +44,25 @@ genesis-did signed = plc-did (encode (operation signed))
 
 -- | The operation as the directory takes it.
 genesis-operation: SignedGenesis -> Json
-genesis-operation signed = to-json (operation signed)
+genesis-operation signed = to-json (Fields (operation signed))
 
 -- | What the directory's data about the DID says after the operation.
-genesis-state: SignedGenesis -> Value
-genesis-state signed = Fields (("did", Text (render-did (genesis-did signed))) : state signed.genesis)
+genesis-state: SignedGenesis -> Members
+genesis-state signed = ("did", Text (render-did (genesis-did signed))) : state signed.genesis
 
 -- | The only way to a `SignedGenesis`. The rotation key has to sign, and it
 -- can't also be the signing key, which the server holds.
 checked: Genesis -> Signature -> [IO] Option SignedGenesis
 checked genesis sig = do
   _ <-? ensure (genesis.rotation /= genesis.signing)
-  _ <-? to-option (verify genesis.rotation (encode (Fields (unsigned genesis))) sig)
+  _ <-? to-option (verify genesis.rotation (encode (unsigned genesis)) sig)
   Some (SignedGenesis { genesis, sig })
 
 sign-genesis: RotationKey -> (signing: PublicKey) -> Handle -> Hostname -> [IO] Option SignedGenesis
 sign-genesis key signing name host = do
   rotation <-? rotation-public key
   let genesis = Genesis { rotation, signing, name, host }
-  signed <-? sign-rotation key (encode (Fields (unsigned genesis)))
+  signed <-? sign-rotation key (encode (unsigned genesis))
   checked genesis signed.sig
 
 -- | The DID and the operation, for a person to review and for `open-genesis`.

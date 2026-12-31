@@ -163,11 +163,11 @@ sign-sample sample = do
   built <- need "a signed repository" made
   with-fields [("publicKey", JStr (base64/encode (key-point built.public))), ("car", JStr (base64/encode built.archive))] sample
 
-named-record: (String, Json) -> Option (RepoPath, Value)
+named-record: (String, Json) -> Option (RepoPath, Members)
 named-record (name, json) = do
   path <-? parse-path name
-  value <-? record-from-json json
-  Some (path, value)
+  record <-? record-from-json json
+  Some (path, record)
 
 signed-sample: String -> List String -> Json -> [IO, Throw String] Unit
 signed-sample root keys sample = do

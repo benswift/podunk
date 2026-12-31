@@ -18,6 +18,7 @@ import identifiers
 import identity
 import lexicon (Catalog)
 import listing (commit-json)
+import model (Fields)
 import raw-json (array, object, parse)
 import repository (Draft, VerifiedRepo, draft-changes, draft-records)
 import repository as repository
@@ -111,7 +112,7 @@ results catalog request source =
 persist: Database -> Identity -> Head -> Tid -> Draft -> [IO] Result WriteError Head
 persist database identity head rev draft = do
   -- Unchanged records had their blobs checked when they were written.
-  _ <-? map-err (const InvalidWrite) (check-stored (concat-map (\item -> blobs/references item.value) (draft-records draft)))
+  _ <-? map-err (const InvalidWrite) (check-stored (concat-map (\item -> blobs/references (Fields item.value)) (draft-records draft)))
   let source = verified head
   next <-? result/from-option WriteUnavailable (next-repo identity source rev draft)
   slice <-? result/from-option InvalidWrite (slice-of next (draft-changes draft))

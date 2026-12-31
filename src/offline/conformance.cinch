@@ -102,10 +102,10 @@ check-block item = do
   expected <-? decode-base64 encoded
   cid <-? text-field "cid" item
   Some (option/from False (do
-    value <-? record-from-json json
-    let block = encode value
+    record <-? record-from-json json
+    let block = encode record
     decoded <-? decode block
-    Some (block == expected && same-json (to-json decoded) json && render-cid (identify DagCbor block) == cid)))
+    Some (block == expected && same-json (to-json (Fields decoded)) json && render-cid (identify DagCbor block) == cid)))
 
 parse-curve: String -> Option Curve
 parse-curve name = case name of

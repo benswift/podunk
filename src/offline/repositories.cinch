@@ -52,7 +52,7 @@ summarise source = object [
   ("did", JStr (render-did (repository/owner source))),
   ("rev", JStr (render-tid (repository/rev source))),
   ("root", JStr (render-cid (repository/head-cid source))),
-  ("records", object (map (\item -> (render-path item.path, to-json item.value)) (repository/records source)))]
+  ("records", object (map (\item -> (render-path item.path, to-json (Fields item.value))) (repository/records source)))]
 
 -- | Split a CAR into its header and the sections after it.
 sections: Bytes -> Nat -> List Bytes -> Option (List Bytes)
@@ -135,7 +135,7 @@ resign algorithm found = do
   curve <-? parse-algorithm algorithm
   own-repo curve (repository/owner source) (repository/rev source) (repository/contents source)
 
-own-repo: Curve -> Did -> Tid -> List (RepoPath, Value) -> [IO] Option VerifiedRepo
+own-repo: Curve -> Did -> Tid -> List (RepoPath, Members) -> [IO] Option VerifiedRepo
 own-repo curve owner rev records = do
   built <-? once-repo curve owner rev records
   verify-repo (Identity { did = owner, key = built.public }) built.archive
@@ -160,10 +160,10 @@ imported = do
 
 -- | Four records whose archive has an exact size in bytes once the last text
 -- is adjusted.
-wide-records: Nat -> Option (List (RepoPath, Value))
+wide-records: Nat -> Option (List (RepoPath, Members))
 wide-records size = traverse (\(key, i, length) -> do
     path <-? parse-path (string/concat "app.example.record/" key)
-    Some (path, Fields [("i", Integer i), ("text", Text (string/repeat length "x")), ("$type", Text "app.example.record")]))
+    Some (path, [("i", Integer i), ("text", Text (string/repeat length "x")), ("$type", Text "app.example.record")]))
   [("0", 0, 500000), ("1", 1, 500000), ("2", 2, 500000), ("3", 3, size)]
 
 -- | The archive size with four texts of 500,000 bytes, and the slice that
@@ -192,10 +192,10 @@ limit-case = do
 -- | A body with one member replaced, or without it.
 altered: String -> Option Value -> Bytes -> Bytes
 altered name wanted raw = case decode raw of
-  Some (Fields body) ->
+  Some body ->
     let others = filter (\(other, _) -> other /= name) body
-    in encode (Fields (maybe others (\value -> (name, value) : others) wanted))
-  _ -> raw
+    in encode (maybe others (\value -> (name, value) : others) wanted)
+  None -> raw
 
 -- | Storage gives an event back as it was, and one that does not prove itself
 -- is rejected.

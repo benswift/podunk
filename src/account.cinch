@@ -18,7 +18,7 @@ data Status
   deriving (Eq)
 
 -- | How events and queries describe a status.
-status-fields: Status -> List (String, Value)
+status-fields: Status -> Members
 status-fields status = case status of
   Active -> [("active", Boolean True)]
   Deactivated -> [("active", Boolean False), ("status", Text "deactivated")]

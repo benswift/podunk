@@ -19,7 +19,7 @@ section block = frame (build/concat [cid-bytes (block-cid block), block-bytes bl
 
 archive: List Cid -> List Block -> Bytes
 archive roots blocks =
-  let header = Fields [("roots", Items (map Link roots)), ("version", Integer 1)]
+  let header = [("roots", Items (map Link roots)), ("version", Integer 1)]
   in build/concat (frame (encode header) : map section blocks)
 
 -- | A CAR v1 archive with the first block as its root.
@@ -61,9 +61,9 @@ read-sections input pos acc =
 read-car: Bytes -> Option (Block, List Block)
 read-car input = do
   (header, next) <-? read-frame input 0
-  value <-? decode header
-  root <-? case value of
-    Fields [("roots", Items [Link cid]), ("version", Integer 1)] -> Some cid
+  members <-? decode header
+  root <-? case members of
+    [("roots", Items [Link cid]), ("version", Integer 1)] -> Some cid
     _ -> None
   blocks <-? read-sections input next []
   case break (\block -> block-cid block == root) blocks of

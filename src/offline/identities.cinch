@@ -11,7 +11,7 @@ import effect/test (Check, assert)
 import effect/test as test
 import genesis
 import identifiers
-import model (Value, record-from-json, to-json)
+import model (Fields, Members, record-from-json, to-json)
 import offline/inputs
 import raw-json (field, items, members, object, strings, text-field)
 import signatures (P256, render-did-key)
@@ -56,7 +56,7 @@ signed-example secret = do
   sign-genesis key other.public name host
 
 -- | An operation with another handle and the old signature.
-with-alias: String -> Json -> Option Value
+with-alias: String -> Json -> Option Members
 with-alias alias operation = do
   listed <-? members operation
   record-from-json (object (map (\(name, value) -> (name, if name == "alsoKnownAs" then strings [alias] else value)) listed))
@@ -79,7 +79,7 @@ key-checks (raw, public) = do
     first <-? signed
     operation <-? field "operation" (genesis-file first)
     renamed <-? with-alias "at://thief.test" operation
-    open-genesis (object [("did", JStr (render-did (plc-did (encode renamed)))), ("operation", to-json renamed)]))
+    open-genesis (object [("did", JStr (render-did (plc-did (encode renamed)))), ("operation", to-json (Fields renamed))]))
   [assert "the public key of the interop vector" ((render-did-key <$> derived) == Some public),
     assert "the file opens again" ((genesis-did <$> opened) == (genesis-did <$> signed) && is-some opened),
     assert "the DID is a did:plc" (((\made -> method-of (render-did (genesis-did made))) <$> signed) == Some (Some "directory")),

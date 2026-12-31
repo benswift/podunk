@@ -109,8 +109,9 @@ compare-keys (a, _) (b, _) =
     n = string/byte-length b
   in if m < n || (m == n && a < b) then LT else if a == b then EQ else GT
 
-encode: Value -> Bytes
-encode value = build/concat (pieces value)
+-- | The one encoding of a map.
+encode: Members -> Bytes
+encode members = build/concat (pieces (Fields members))
 
 -- | The parts of a value's encoding, in order.
 pieces: Value -> List Bytes
@@ -128,12 +129,10 @@ pieces value = case value of
     let encoded = sort-by compare-keys (map (\(key, item) -> (key, pieces item)) members)
     in write-head (MapOf (length-nat members)) : concat-map (\(key, item) -> append (text key) item) encoded
 
--- | Decode one canonical top-level map and nothing after it.
-decode: Bytes -> Option Value
+-- | Decode one canonical map and nothing after it.
+decode: Bytes -> Option Members
 decode input = case value-at input 0 (max-depth + 1) of
-  Some (Fields members, end) ->
-    let value = Fields members
-    in if end == bytes/len input && encode value == input then Some value else None
+  Some (Fields members, end) | end == bytes/len input && encode members == input -> Some members
   _ -> None
 
 -- | The value at a position, nested at most `depth` deep. Like the readers

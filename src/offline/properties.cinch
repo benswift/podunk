@@ -53,9 +53,9 @@ named items = Fields (zip ["bb", "c", "a", "é"] items)
 -- | A value comes back from its block with nothing changed.
 survives: Value -> Bool
 survives item =
-  let value = Fields [("value", item)]
-  in case decode (encode value) of
-    Some found -> same-json (to-json found) (to-json value)
+  let members = [("value", item)]
+  in case decode (encode members) of
+    Some found -> same-json (to-json (Fields found)) (to-json (Fields members))
     None -> False
 
 -- | Distinct keys at several heights, in the order that they were drawn.

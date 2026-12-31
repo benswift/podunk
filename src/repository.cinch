@@ -23,7 +23,7 @@ export owner, rev, head-cid, data-root, archive, records, contents
 export has-record, lookup-record, blocks, record-uri, record-proof, commit-archive
 export Draft, draft, draft-commit, draft-changes, draft-records, accept
 
-data Record = { path: RepoPath, cid: Cid, value: Value, block: Block }
+data Record = { path: RepoPath, cid: Cid, value: Members, block: Block }
 
 -- | A repository whose signature, tree and records have all been checked.
 -- Only `verify-repo` and `accept` construct one. The records are in key order.
@@ -51,7 +51,7 @@ records: VerifiedRepo -> List Record
 records repo = repo.records
 
 -- | Each record as a path and value, ready to sign again.
-contents: VerifiedRepo -> List (RepoPath, Value)
+contents: VerifiedRepo -> List (RepoPath, Members)
 contents repo = map (\item -> (item.path, item.value)) repo.records
 
 has-record: VerifiedRepo -> RepoPath -> Bool

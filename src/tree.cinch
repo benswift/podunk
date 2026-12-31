@@ -87,7 +87,7 @@ entry-values previous items = case items of
 node: Span -> Option Tree
 node span = do
   _ <-? ensure (length-nat span.entries <= max-entries)
-  let content = Fields [("l", link span.left), ("e", Items (entry-values "" span.entries))]
+  let content = [("l", link span.left), ("e", Items (entry-values "" span.entries))]
   Some (Tree { root = seal DagCbor (encode content), top = span })
 
 -- | A node as its parent holds it. There is none without children or entries.
@@ -385,9 +385,9 @@ open-tree cid blocks = do
 -- | The leftmost child and the entries in a node's block.
 parts: Block -> Option (Value, List Value)
 parts block = do
-  value <-? decode (block-bytes block)
-  case value of
-    Fields [("e", Items items), ("l", left)] -> Some (left, items)
+  members <-? decode (block-bytes block)
+  case members of
+    [("e", Items items), ("l", left)] -> Some (left, items)
     _ -> None
 
 -- | The height of the top node, which is that of its first key.

@@ -66,7 +66,7 @@ read-blob cid = do
 
 -- | Every blob in a repository, once for each reference to it.
 linked-blobs: VerifiedRepo -> List Blob
-linked-blobs source = concat-map (\item -> references item.value) (repository/records source)
+linked-blobs source = concat-map (\item -> references (Fields item.value)) (repository/records source)
 
 -- | The type and bytes of an image that a record links to.
 retrieve: VerifiedRepo -> Cid -> [IO] Option (String, Bytes)

@@ -5,7 +5,7 @@ import data/int as int
 import raw-json (array, object)
 import strings (decode-base64, encode-base64)
 
-export Value (..), fields, member, record-from-json, to-json
+export Value (..), Members, fields, member, record-from-json, to-json
 export Blob (..), as-blob, blob-value
 
 -- | The AT Protocol data model. Links, bytes and integers are already
@@ -19,6 +19,9 @@ data Value
   | Link Cid
   | Items (List Value)
   | Fields (List (String, Value))
+
+-- | The members of a map. Records, commits and tree nodes are maps.
+type Members = List (String, Value)
 
 member: String -> Value -> Option Value
 member key value = case value of
@@ -94,10 +97,9 @@ member-list json = case json of
   JObjEnd -> Some []
   _ -> None
 
--- | Records and tree inputs are maps at the top level.
-record-from-json: Json -> Option Value
+record-from-json: Json -> Option Members
 record-from-json json = case from-json json of
-  Some (Fields members) -> Some (Fields members)
+  Some (Fields members) -> Some members
   _ -> None
 
 to-json: Value -> Json

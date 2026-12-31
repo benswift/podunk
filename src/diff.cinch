@@ -8,7 +8,7 @@ import repo-path
 export Change (..), Edit, changed-path, operations, parse-operations
 
 -- | A path and its new value, or None to delete its record.
-type Edit = (RepoPath, Option Value)
+type Edit = (RepoPath, Option Members)
 
 data Change
   | Created RepoPath Cid

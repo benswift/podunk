@@ -13,7 +13,7 @@ export SignedCommit, open-commit, commit-fields, commit-block
 -- | The commit fields covered by the signature. `root` is the record tree.
 data Commit = { owner: Did, rev: Tid, root: Cid }
 
-members: Commit -> List (String, Value)
+members: Commit -> Members
 members commit = [
   ("did", Text (render-did commit.owner)),
   ("rev", Text (render-tid commit.rev)),
@@ -23,10 +23,10 @@ members commit = [
 
 -- | The bytes a commit signature covers.
 signed-bytes: Commit -> Bytes
-signed-bytes commit = encode (Fields (members commit))
+signed-bytes commit = encode (members commit)
 
 seal-commit: Commit -> Signature -> Block
-seal-commit commit sig = seal DagCbor (encode (Fields (("sig", Binary (signature-bytes sig)) : members commit)))
+seal-commit commit sig = seal DagCbor (encode (("sig", Binary (signature-bytes sig)) : members commit))
 
 -- | A commit that the account signed, with its block. Only `open-commit` makes
 -- one, so no commit can be read without a check of its signature.
@@ -41,17 +41,17 @@ commit-block signed = signed.block
 open-commit: Identity -> Block -> [IO] Option SignedCommit
 open-commit expected block = do
   _ <-? ensure (cid-codec (block-cid block) == DagCbor)
-  value <-? decode (block-bytes block)
-  (commit, sig) <-? parse-commit value
+  found <-? decode (block-bytes block)
+  (commit, sig) <-? parse-commit found
   _ <-? ensure (commit.owner == expected.did)
   _ <-? to-option (verify expected.key (signed-bytes commit) sig)
   Some (SignedCommit { commit, block })
 
 -- | What a commit block says, before any check. Decoding gives canonical key
 -- order, so one pattern covers the shape.
-parse-commit: Value -> Option (Commit, Signature)
-parse-commit value = case value of
-  Fields [
+parse-commit: Members -> Option (Commit, Signature)
+parse-commit found = case found of
+  [
     ("did", Text did), ("rev", Text revision), ("sig", Binary bytes),
     ("data", Link root), ("prev", Null), ("version", Integer 3)] -> do
     owner <-? parse-did did

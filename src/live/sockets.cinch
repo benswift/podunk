@@ -176,11 +176,11 @@ answers sock = do
 -- | The number of an event, if it is of this kind.
 event-number: String -> Bytes -> Option Nat
 event-number kind payload = do
-  let header = cbor/encode (Fields [("op", Integer 1), ("t", Text kind)])
+  let header = cbor/encode [("op", Integer 1), ("t", Text kind)]
   (start, rest) <-? split-bytes (bytes/len header) payload
   _ <-? ensure (start == header)
   body <-? cbor/decode rest
-  seq <-? member "seq" body
+  seq <-? lookup "seq" body
   case seq of
     Integer n -> nat/checked-from-i64 n
     _ -> None

@@ -93,13 +93,14 @@ changed after signing doesn't open.
 `text/json` parses input into a `Json` tree. src/model.cinch turns that into
 a `Value`: null, boolean, 64-bit integer, text, bytes, link, list or map. It
 checks integer bounds, links, blob references and the special `$link` and
-`$bytes` forms on the way in. A record is a `Value` whose top level is a map.
-Encoding a `Value` cannot fail. Code past this point works on `Value` and
+`$bytes` forms on the way in. Code past this point works on `Value` and
 converts back to `Json` only to answer a request. Lexicon validation runs on
 the `Json` before the conversion. `text/json` holds fractions as F64, so an
 extreme input can round before the integer test.
 
-The CBOR reader requires a complete top-level document. It checks declared
+Every record, commit, tree node and event is a map at the top, so
+src/cbor.cinch encodes and decodes the `Members` of a map. Encoding cannot
+fail. The reader requires one map and nothing after it. It checks declared
 lengths before copying and rejects adjacent duplicate keys. Encoding the
 result again must reproduce the input, which also rejects unsorted keys,
 other duplicates and longer spellings of an integer. The limits are 64

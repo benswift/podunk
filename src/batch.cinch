@@ -187,15 +187,15 @@ validation-status catalog validation path =
   else Some (if describes path.collection catalog then "valid" else "unknown")
 
 -- | The value to store for a record that suits its collection.
-accept: Catalog -> Validation -> RepoPath -> Json -> [IO] Result WriteError Value
+accept: Catalog -> Validation -> RepoPath -> Json -> [IO] Result WriteError Members
 accept catalog validation path record = do
   _ <-? expect (text-field "$type" record == Some (render-nsid path.collection)) InvalidWrite
   _ <-? validate catalog validation path record
   -- Keep what a reader will decode. The decoder limits length and nesting,
   -- and a record past them could be signed but never read back.
   result/from-option InvalidWrite (do
-    value <-? record-from-json record
-    decode (encode value))
+    members <-? record-from-json record
+    decode (encode members))
 
 -- | The edit for one write, given whether its path has a record.
 edit-for: Catalog -> Validation -> Bool -> Write -> [IO] Result WriteError Edit

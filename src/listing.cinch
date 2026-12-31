@@ -4,7 +4,7 @@ import category/functor ((<$>))
 import check
 import content
 import identifiers
-import model (to-json)
+import model (Fields, to-json)
 import numbers
 import raw-json (array, object, strings)
 import repository (Record, VerifiedRepo)
@@ -43,7 +43,7 @@ record-json: VerifiedRepo -> Record -> Json
 record-json source item = object [
   ("uri", JStr (repository/record-uri source item.path)),
   ("cid", JStr (render-cid item.cid)),
-  ("value", to-json item.value)]
+  ("value", to-json (Fields item.value))]
 
 key-of: Record -> String
 key-of item = render-key item.path.key

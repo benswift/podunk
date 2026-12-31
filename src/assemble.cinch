@@ -17,7 +17,7 @@ export Assembled (..), local-repo, once-repo, next-repo
 -- | A signed archive and the public key that verifies it.
 data Assembled = { public: PublicKey, archive: Bytes }
 
-assemble: (Bytes -> [IO] Option Signed) -> Did -> Tid -> List (RepoPath, Value) -> [IO] Option Assembled
+assemble: (Bytes -> [IO] Option Signed) -> Did -> Tid -> List (RepoPath, Members) -> [IO] Option Assembled
 assemble sign owner rev records = do
   let blocks = map (\(path, value) -> (path, seal DagCbor (encode value))) records
   tree <-? plant (map (\(path, block) -> (record-key path, block-cid block)) blocks)
@@ -28,13 +28,13 @@ assemble sign owner rev records = do
   Some (Assembled { public = signed.public, archive })
 
 -- | Build a repository signed by the account key, and check it.
-local-repo: Did -> Tid -> List (RepoPath, Value) -> [IO] Option VerifiedRepo
+local-repo: Did -> Tid -> List (RepoPath, Members) -> [IO] Option VerifiedRepo
 local-repo owner rev records = do
   built <-? assemble sign-local owner rev records
   verify-repo (Identity { did = owner, key = built.public }) built.archive
 
 -- | Build a repository signed by a key that is then discarded.
-once-repo: Curve -> Did -> Tid -> List (RepoPath, Value) -> [IO] Option Assembled
+once-repo: Curve -> Did -> Tid -> List (RepoPath, Members) -> [IO] Option Assembled
 once-repo curve owner rev records = assemble (sign-once curve) owner rev records
 
 -- | Sign a draft with the account key as the version after a repository.

@@ -26,7 +26,7 @@ numbered: Json -> Option Cid
 numbered json = case json of
   JNum n -> do
     small <-? int/checked-to-i64 n
-    Some (identify DagCbor (encode (Fields [("n", Integer small)])))
+    Some (identify DagCbor (encode [("n", Integer small)]))
   _ -> None
 
 -- | Apply one write: an action, a path and a number.
