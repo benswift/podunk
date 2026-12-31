@@ -163,38 +163,25 @@ nodes tree = below (open tree)
 
 below: Subtree -> List Block
 below subtree = case subtree of
-  Open block span -> block : append (below span.left) (below-items span.entries)
+  Open block (Span { left, entries }) ->
+    block : append (below left) (concat-map (\(Entry { right, .. }) -> below right) entries)
   Bare -> []
   Sealed _ -> []
-
-below-items: List Entry -> List Block
-below-items items = case items of
-  [] -> []
-  item : rest -> append (below item.right) (below-items rest)
 
 -- | The visible keys and record CIDs in key order.
 listed: Subtree -> List (String, Cid)
 listed subtree = case subtree of
-  Open _ span -> append (listed span.left) (listed-items span.entries)
+  Open _ (Span { left, entries }) ->
+    append (listed left) (concat-map (\(Entry { name, cid, right }) -> (name, cid) : listed right) entries)
   Bare -> []
   Sealed _ -> []
-
-listed-items: List Entry -> List (String, Cid)
-listed-items items = case items of
-  [] -> []
-  item : rest -> (item.name, item.cid) : append (listed item.right) (listed-items rest)
 
 -- | Whether every node of the tree is there.
 complete: Subtree -> Bool
 complete subtree = case subtree of
   Bare -> True
   Sealed _ -> False
-  Open _ span -> complete span.left && complete-items span.entries
-
-complete-items: List Entry -> Bool
-complete-items items = case items of
-  [] -> True
-  item : rest -> complete item.right && complete-items rest
+  Open _ (Span { left, entries }) -> complete left && all (\(Entry { right, .. }) -> complete right) entries
 
 -- | Every key and record CID in order. None if part of the tree is sealed.
 entries: Tree -> Option (List (TreeKey, Cid))
