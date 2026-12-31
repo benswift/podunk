@@ -6,7 +6,7 @@ import cbor (encode)
 import config (read-file)
 import content
 import data/int as int
-import data/list (concat)
+import data/list (concat, foldl-monadic)
 import data/option as option
 import data/string as string
 import effect/test (Check, assert)
@@ -42,13 +42,6 @@ apply index json = do
       if verb == "delete" then Some others else (\cid -> (key, cid) : others) <$> numbered n
     _ -> None
 
-apply-all: Index -> List Json -> Option Index
-apply-all index writes = case writes of
-  [] -> Some index
-  write : rest -> do
-    next <-? apply index write
-    apply-all next rest
-
 -- | Apply one write to a tree.
 edit: Tree -> Json -> Option Tree
 edit tree json = do
@@ -63,13 +56,6 @@ edit tree json = do
         insert key cid tree
     _ -> None
 
-edit-all: Tree -> List Json -> Option Tree
-edit-all tree writes = case writes of
-  [] -> Some tree
-  write : rest -> do
-    next <-? edit tree write
-    edit-all next rest
-
 -- | A list of records and the tree that the same writes made.
 type Version = (Index, Tree)
 
@@ -78,8 +64,8 @@ type Version = (Index, Tree)
 follow: Version -> Json -> Option (Version, Bool)
 follow (index, tree) commit = do
   writes <-? list-field "writes" commit
-  next <-? apply-all index writes
-  edited <-? edit-all tree writes
+  next <-? foldl-monadic apply index writes
+  edited <-? foldl-monadic edit tree writes
   recorded <-? text-field "root" commit
   Some ((next, edited), (render-cid <$> root-cid next) == Some recorded && render-cid (block-cid (root edited)) == recorded)
 

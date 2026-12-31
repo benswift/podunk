@@ -6,6 +6,7 @@ import cbor (decode, encode)
 import content
 import data/bytes as bytes
 import data/bytes/build as build
+import data/list (foldl-monadic)
 import data/nat as nat
 import data/option as option
 import data/string as string
@@ -149,13 +150,6 @@ edit-both (index, (tree, done)) (n, wanted) = do
     (None, Some cid) -> (\next -> ((key, cid) : others, (next, Created path cid : done))) <$> insert key cid tree
     (Some old, Some cid) -> (\next -> ((key, cid) : others, (next, Updated path old cid : done))) <$> insert key cid tree
 
-edit-all: Version -> List (Nat, Option Nat) -> Option Version
-edit-all version edits = case edits of
-  [] -> Some version
-  edit : rest -> do
-    next <-? edit-both version edit
-    edit-all next rest
-
 node-names: Tree -> List String
 node-names tree = map (\block -> render-cid (block-cid block)) (nodes tree)
 
@@ -163,7 +157,7 @@ node-names tree = map (\block -> render-cid (block-cid block)) (nodes tree)
 edits-agree: (List (TreeKey, Cid), List (Nat, Option Nat)) -> Bool
 edits-agree (index, edits) = option/from False (do
   tree <-? plant index
-  (final, (edited, _)) <-? edit-all (index, (tree, [])) edits
+  (final, (edited, _)) <-? foldl-monadic edit-both (index, (tree, [])) edits
   built <-? plant final
   Some (node-names edited == node-names built))
 
@@ -171,7 +165,7 @@ edits-agree (index, edits) = option/from False (do
 undoes: (List (TreeKey, Cid), List (Nat, Option Nat)) -> Bool
 undoes (index, edits) = option/from False (do
   tree <-? plant index
-  (_, (edited, done)) <-? edit-all (index, (tree, [])) edits
+  (_, (edited, done)) <-? foldl-monadic edit-both (index, (tree, [])) edits
   if is-empty done then Some True else do
     below <-? prove (map (\change -> record-key (changed-path change)) done) edited
     let found = root edited : below

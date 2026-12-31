@@ -2,6 +2,7 @@
 -- that came with it.
 import blockset
 import content
+import data/list (foldl-monadic)
 import data/option as option
 import diff
 import tree
@@ -9,8 +10,8 @@ import tree
 export inverts
 
 -- | Undo one change. A create or update must hold the CID it claims.
-undo: Change -> Tree -> Option Tree
-undo change tree =
+undo: Tree -> Change -> Option Tree
+undo tree change =
   let key = record-key (changed-path change)
   in case (change, lookup-key key tree) of
     (Created _ cid, Found held) | held == cid -> remove key tree
@@ -18,17 +19,10 @@ undo change tree =
     (Deleted _ old, Missing) -> insert key old tree
     _ -> None
 
-rewind: List Change -> Tree -> Option Tree
-rewind items tree = case items of
-  [] -> Some tree
-  change : rest -> do
-    earlier <-? undo change tree
-    rewind rest earlier
-
 -- | Whether a commit's blocks prove that these changes, and no others at
 -- those paths, lead from one tree root to the next.
 inverts: (before: Cid) -> (after: Cid) -> List Change -> BlockSet -> Bool
 inverts before after items blocks = option/from False (do
   tree <-? open-tree after blocks
-  earlier <-? rewind items tree
+  earlier <-? foldl-monadic undo tree items
   Some (block-cid (root earlier) == before))

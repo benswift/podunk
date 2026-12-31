@@ -1,6 +1,8 @@
 -- Reading a complete record tree back out of an archive's blocks.
 import blockset
+import category/functor ((<$>))
 import content
+import data/list (foldl-monadic)
 import tree
 
 export index
@@ -10,12 +12,5 @@ index: Cid -> BlockSet -> Option (Tree, BlockSet)
 index cid blocks = do
   tree <-? open-tree cid blocks
   _ <-? entries tree
-  others <-? take-all (nodes tree) blocks
+  others <-? foldl-monadic (\left block -> snd <$> take-block (block-cid block) left) blocks (nodes tree)
   Some (tree, others)
-
-take-all: List Block -> BlockSet -> Option BlockSet
-take-all wanted blocks = case wanted of
-  [] -> Some blocks
-  block : rest -> do
-    (_, others) <-? take-block (block-cid block) blocks
-    take-all rest others
