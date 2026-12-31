@@ -20,7 +20,6 @@ import effect/test/property (
 import identifiers (render-key)
 import lexicon
 import model
-import mst (key-height)
 import offline/inputs
 import raw-json (object)
 import record (record-path)
@@ -173,20 +172,11 @@ undoes (index, edits) = option/from False (do
     Some (inverts before after done (block-set found) &&
       not (any (\blocks -> inverts before after (drop 1 done) (block-set blocks)) given)))
 
--- | Keys that all belong in the lowest node.
-#[diverges]
-low-keys: Nat -> Nat -> List TreeKey
-low-keys count n = if count == 0 then [] else
-  let name = string/concat "a.b.c/" (nat-to-string n)
-  in case tree/key name of
-    Some key | key-height (string/to-bytes name) == 0 -> key : low-keys (count - 1) (n + 1)
-    _ -> low-keys count (n + 1)
-
 full-node: test/Case
 full-node = test/Case "a tree node holds 1,024 entries" (\_ ->
   let
     cid = identify DagCbor (bytes/new 0)
-    keys = low-keys 1025 0
+    keys = filter-map (\name -> tree/key (string/concat "a.b.c/" name)) (low-names "a.b.c")
     most = plant (map (\key -> (key, cid)) (take 1024 keys))
   in [
     assert "at the limit" (is-some most),

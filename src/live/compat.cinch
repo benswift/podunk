@@ -7,7 +7,7 @@ import effect/throw (Throw, throw)
 import live/harness
 import live/local
 import live/web
-import mst (key-height)
+import offline/inputs (low-names)
 import raw-json (array, field, items, object)
 import text/scan (string-starts-with)
 
@@ -123,21 +123,12 @@ media-types address token = each (\media -> do
   expect (string/concat "accepts " media) (http/status sent == 200))
   ["application/json", "application/json;charset=utf-8", "Application/JSON; charset=UTF-8"]
 
--- | Record keys that all belong in the lowest node of the tree.
-#[diverges]
-low-keys: (count: Nat) -> (n: Nat) -> List String
-low-keys count n = if count == 0 then [] else
-  let key = nat-to-string n
-  in if key-height (string/to-bytes (string/concat "app.example.record/" key)) == 0
-    then key : low-keys (count - 1) (n + 1)
-    else low-keys count (n + 1)
-
-#[diverges]
+-- | Create records in one write, which can hold 200 of them.
 create-all: (address: String) -> (token: String) -> List String -> [IO, Throw String] Unit
-create-all address token keys = if is-empty keys then () else do
-  let made = map (\key -> batch-step "create" [("rkey", JStr key), ("value", text-record "low")]) (take 200 keys)
+create-all address token keys = do
+  let made = map (\key -> batch-step "create" [("rkey", JStr key), ("value", text-record "low")]) keys
   _ <- post address "applyWrites" token (batch-of made) 200
-  create-all address token (drop 200 keys)
+  ()
 
 -- | A reader would reject a tree node with more than 1,024 entries. Refuse
 -- the write that would make one, and keep serving the repository.
@@ -145,8 +136,8 @@ full-node: [IO, Throw String] Unit
 full-node = with-account (\account -> do
   token <- token-of account
   serve account (\address -> do
-    let keys = low-keys 1025 0
-    create-all address token (take 1024 keys)
+    let keys = low-names "app.example.record"
+    each (\start -> create-all address token (take 200 (drop start (take 1024 keys)))) [0, 200 ..1000]
     extra <- need "one more key" (last keys)
     commits-nothing address "a full tree node" (do
       answer <- post address "createRecord" token (note extra "one more") 400

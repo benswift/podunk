@@ -12,6 +12,7 @@ import data/option as option
 import data/string as string
 import effect/test (Check, assert)
 import effect/test as test
+import mst (key-height)
 import raw-json (boolean, items, member, members, parse, text, text-field, texts)
 import repo-path
 import restore as restore
@@ -25,7 +26,7 @@ import tree as tree
 export load, suite, cases-for, broken, holds, gather
 export list-field, texts-field, bytes-field, bool-field, entries, tree-entries, repo-entries
 export parse-algorithm, parse-public-key
-export same-json, sorted-cids, root-cid, tree-archive, read-tree
+export same-json, sorted-cids, root-cid, tree-archive, read-tree, low-names
 
 -- | A JSON file, read from the repository root.
 load: String -> [IO] Option Json
@@ -141,3 +142,10 @@ read-tree archive = do
   (top, others) <-? read-car archive
   (tree, extra) <-? restore/index (block-cid top) (block-set (top : others))
   if is-empty (block-cids extra) then tree/entries tree else None
+
+-- | Names of 1,025 records whose keys all belong in the lowest node of a tree.
+-- That's one more than a node can hold.
+low-names: (collection: String) -> List String
+low-names collection =
+  let low name = key-height (string/to-bytes (string/concat-all [collection, "/", name])) == 0
+  in take 1025 (filter low (map nat-to-string [0 ..1999]))
