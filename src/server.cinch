@@ -12,7 +12,7 @@ import data/option as option
 import data/path as path
 import data/result as result
 import data/string as string
-import database (Database, SaveError, SaveFailed, Stale, open-database)
+import database (SaveError, SaveFailed, Stale, open-database)
 import effect/fs as fs
 import effect/http/server as server
 import effect/net (Listener)

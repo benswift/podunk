@@ -6,7 +6,7 @@ import assemble (local-repo)
 import batch (PutRecord, SwapConflict, WriteError)
 import catalog as catalog
 import config (settings)
-import credentials (Anonymous, Bearer, Operator, operator)
+import credentials (Bearer, Operator, operator)
 import data/bytes as bytes
 import data/path as path
 import data/string as string
@@ -27,10 +27,9 @@ import live/web (text-at)
 import raw-json (parse)
 import repository as repository
 import session (
-  ByOperator, InvalidToken, Login, Logout, Parties, Refresh, SessionAction, SessionError,
-  check-live, perform
+  ByOperator, InvalidToken, Login, Logout, Parties, Refresh, SessionError, check-live, perform
 )
-import storage (clear-restored-grants, create-head, load-stored)
+import storage (create-head)
 import text/json as json
 import tickets (Table)
 import tickets as tickets

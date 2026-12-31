@@ -1,7 +1,5 @@
 -- The retained events, read back as messages.
 import account
-import buffer
-import check
 import data/nat as nat
 import data/option as option
 import database
