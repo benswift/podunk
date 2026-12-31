@@ -79,7 +79,7 @@ paragraph: String -> String
 paragraph text = string/concat-all ["<p>", html/escape text, "</p>"]
 
 -- | A form field that the browser sends back. The value is escaped here.
-hidden: String -> String -> String
+hidden: (name: String) -> (value: String) -> String
 hidden name value = string/concat-all ["<input type=hidden name=", name, " value='", html/escape value, "'>"]
 
 consent-page: Context -> String -> Pending -> WireResponse

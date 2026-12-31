@@ -30,7 +30,7 @@ private-reply: Nat -> Json -> WireResponse
 private-reply code value = resp-with-header (reply code value) "Cache-Control" "no-store"
 
 -- | An XRPC error.
-problem: Nat -> String -> String -> WireResponse
+problem: Nat -> (name: String) -> (message: String) -> WireResponse
 problem code name message = reply code (object [("error", JStr name), ("message", JStr message)])
 
 invalid: String -> WireResponse
@@ -52,7 +52,7 @@ with-headers: List (String, String) -> WireResponse -> WireResponse
 with-headers headers response = foldl (\made (name, value) -> resp-with-header made name value) response headers
 
 -- | A query parameter, or a 400 with the given message.
-require: WireRequest -> String -> String -> Result WireResponse String
+require: WireRequest -> (name: String) -> (message: String) -> Result WireResponse String
 require request name message = result/from-option (invalid message) (req-query-param request name)
 
 -- | A header that appears exactly once.

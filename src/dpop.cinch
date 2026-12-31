@@ -63,7 +63,7 @@ split jwt = do
 absent: String -> Json -> Bool
 absent name json = is-none (field name json)
 
-has: Json -> String -> String -> Bool
+has: Json -> (name: String) -> (expected: String) -> Bool
 has json name expected = text-field name json == Some expected
 
 coordinate: String -> Json -> Option (String, Bytes)

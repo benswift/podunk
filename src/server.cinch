@@ -91,7 +91,7 @@ load-tls = do
   Some (tls/config-with-curves [tls/X25519MlKem768] (tls/config-with-certificate pair tls/config-server-default))
 
 -- | Print the URL, which tells whoever started the server that it is ready.
-print-url: String -> String -> [IO] Unit
+print-url: (scheme: String) -> (address: String) -> [IO] Unit
 print-url scheme address = ioWrite (string/to-bytes (string/concat-all [scheme, "://", address, "\n"]))
 
 bound-port: String -> Option Port

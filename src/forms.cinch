@@ -32,7 +32,7 @@ client-param params = do
 
 -- | Whether text is made of URI unreserved characters and has a length in
 -- the given range. Codes, tokens and verifiers all are.
-is-unreserved: Nat -> Nat -> String -> Bool
+is-unreserved: (least: Nat) -> (most: Nat) -> String -> Bool
 is-unreserved least most text =
   let size = string/byte-length text
   in size >= least && size <= most && all (\c -> is-ascii-alpha-numeric c || elem c ['-', '.', '_', '~']) (unpack text)

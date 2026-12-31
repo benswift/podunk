@@ -56,7 +56,7 @@ max-metadata-bytes = 16384
 -- | Whether the one configured HTTPS client matches the request. The proxy
 -- pins the HTTPS authority. No client-controlled address, header or path is
 -- forwarded to it.
-is-registered: Option OAuthClient -> String -> String -> Permissions -> [IO] Bool
+is-registered: Option OAuthClient -> (client: String) -> (callback: String) -> Permissions -> [IO] Bool
 is-registered configured client callback scope = is-some (do
   known <-? configured
   let base = string/concat "https://" (render-handle known.host)
@@ -71,7 +71,7 @@ is-registered configured client callback scope = is-some (do
   _ <-? record-from-json json
   ensure (metadata-ok json client callback scope))
 
-metadata-ok: Json -> String -> String -> Permissions -> Bool
+metadata-ok: Json -> (client: String) -> (callback: String) -> Permissions -> Bool
 metadata-ok json client callback scope =
   let
     has = \name expected -> text-field name json == Some expected
