@@ -10,9 +10,9 @@ import data/option as option
 import data/string as string
 import data/time/date (Date)
 import data/time/date as date
-import data/time/date-time (date-part)
+import data/time/date-time (date-part, from-date)
 import data/time/duration (from-seconds)
-import data/time/offset (timestamp-to-datetime, utc)
+import data/time/offset (datetime-to-timestamp, timestamp-to-datetime, utc)
 import data/time/timestamp (Timestamp, saturating-sub)
 import identifiers
 import raw-json (boolean, integer, items, member, object, strings, text-field)
@@ -111,7 +111,7 @@ left-out count = if count == 0 then [] else [string/concat-all ["and ", nat-to-s
 digest: Date -> (now: Timestamp) -> Merged -> Option Post
 digest day now merged = do
   _ <-? ensure (merged.count > 0)
-  start <-? to-option (timestamp-from-string (date-to-string day <> "T00:00:00Z"))
+  start <-? datetime-to-timestamp utc (from-date day)
   key <-? tid-at start 0
   let page = string/concat-all ["https://github.com/", project, "/pulls?q=", uri/encode (query day)]
   Some (Post { key, record = linking now (digest-text day merged) ("Pull requests merged on " <> day-text "%-d %B %Y" day) page })
