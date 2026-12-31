@@ -37,8 +37,7 @@ receive sock deadline size parts = do
 
 exchange: Socket -> Deadline -> Bytes -> [IO] Option WireResponse
 exchange sock deadline request = do
-  written <-? to-option (net/write-deadline sock request (nanoseconds deadline))
-  _ <-? ensure (wrapping-u64-to-i64 written == bytes/len-i64 request)
+  _ <-? to-option (net/write-deadline sock request (nanoseconds deadline))
   receive sock deadline 0 []
 
 -- | Send a request to a port on this host. The token, if any, becomes the
