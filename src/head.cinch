@@ -10,7 +10,7 @@ import repository (VerifiedRepo, verify-repo)
 import signer (local-public)
 import storage
 
-export Head, verified, attestation, current, store-next, startup, create-empty
+export Head, verified, attestation, current, store-next, startup, create-empty, clear-grants
 
 -- | The verified repository and the stored bytes it came from. Only this
 -- module makes one, so the two always agree.
@@ -53,6 +53,10 @@ startup database did = do
   packed <-? load-stored database
   first <-? open-head identity packed
   Some (identity, first)
+
+-- | Drop every credential of an account that still has this head.
+clear-grants: Database -> Head -> [IO] Result SaveError Unit
+clear-grants database head = clear-restored-grants database head.snapshot.packed
 
 -- | Give a new account an empty repository. `Stale` means that it has one.
 create-empty: Did -> [IO] Result SaveError Unit

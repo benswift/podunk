@@ -8,12 +8,9 @@ import data/path as path
 import data/result as result
 import database (open-database)
 import effect/fs as fs
+import head
 import identifiers
-import identity
-import repository (verify-repo)
 import repository as repository
-import signer (local-public)
-import storage
 
 export RecoveryError (..), recover-account
 
@@ -24,8 +21,7 @@ data RecoveryError
   | BlobMissing
 
 -- | Check a restored account against an independent head and a file that
--- pins its ML-DSA key, then drop its old credentials. This never calls
--- `startup`, because a missing backup must not create a new head.
+-- pins its ML-DSA key, then drop its old credentials.
 recover-account: Did -> Cid -> String -> [IO] Result RecoveryError Unit
 recover-account did expected pin-file = do
   _ <-? map-err (const BackupMissing) (fs/metadata (path/from-string "repo.sqlite"))
@@ -34,10 +30,9 @@ recover-account did expected pin-file = do
   public <-? result/from-option BackupInvalid (public-bytes seed)
   _ <-? expect (public == pinned) BackupInvalid
   database <-? result/from-option BackupInvalid open-database
-  snapshot <-? result/from-option BackupInvalid (load-snapshot database)
-  _ <-? expect (authentic pinned snapshot.archive snapshot.attestation) BackupInvalid
-  key <-? result/from-option BackupInvalid local-public
-  source <-? result/from-option BackupInvalid (verify-repo (Identity { did, key }) snapshot.archive)
+  (_, head) <-? result/from-option BackupInvalid (startup database did)
+  let source = verified head
+  _ <-? expect (authentic pinned (repository/archive source) (attestation head)) BackupInvalid
   _ <-? expect (repository/head-cid source == expected) BackupInvalid
   _ <-? map-err (const BlobMissing) (check-stored (linked-blobs source))
-  map-err (const GrantsNotCleared) (clear-restored-grants database snapshot.packed)
+  map-err (const GrantsNotCleared) (clear-grants database head)

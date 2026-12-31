@@ -19,7 +19,7 @@ import sqlite as sqlite
 import text/json as json
 
 export Stored, load-stored
-export Snapshot (..), load-snapshot, open-snapshot
+export Snapshot (..), open-snapshot
 export SaveError (..), create-head, replace-head, clear-restored-grants, announce
 
 -- | A signature and an archive as storage holds them. `open-snapshot` checks
@@ -119,11 +119,6 @@ open-snapshot (Stored raw) = do
   trusted <-? read-file "mldsa.pub"
   _ <-? ensure (authentic trusted archive attestation)
   Some (Snapshot { packed = Stored raw, archive, attestation })
-
-load-snapshot: Database -> [IO] Option Snapshot
-load-snapshot database = do
-  packed <-? load-stored database
-  open-snapshot packed
 
 -- | Drop every credential if the head is still the one just verified.
 clear-restored-grants: Database -> Stored -> [IO] Result SaveError Unit
