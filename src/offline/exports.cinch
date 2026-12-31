@@ -19,6 +19,7 @@ export cases
 sealed: List (String, List String)
 sealed = [
   ("clients", ["Client"]),
+  ("commit", ["SignedCommit"]),
   ("content", ["Cid", "Block"]),
   ("credentials", ["Operator"]),
   ("database", ["Database"]),

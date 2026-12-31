@@ -17,10 +17,9 @@ import identity
 import model
 import repo-path
 import restore as restore
-import signatures
 import tree
 
-export VerifiedRepo, Record (..), verify-repo, signed-commit
+export VerifiedRepo, Record (..), verify-repo
 export owner, rev, head-cid, data-root, archive, records, contents
 export has-record, lookup-record, blocks, record-uri, record-proof, commit-archive
 export Draft, draft, draft-commit, draft-changes, draft-records, accept
@@ -28,23 +27,22 @@ export Draft, draft, draft-commit, draft-changes, draft-records, accept
 data Record = { path: RepoPath, cid: Cid, value: Value, block: Block }
 
 -- | A repository whose signature, tree and records have all been checked.
--- Only `verify-repo` and `accept` construct one. `top` is the commit, and
--- the records are in key order.
-data VerifiedRepo = { commit: Commit, top: Block, tree: Tree, records: List Record, archive: Bytes }
+-- Only `verify-repo` and `accept` construct one. The records are in key order.
+data VerifiedRepo = { head: SignedCommit, tree: Tree, records: List Record, archive: Bytes }
 
 owner: VerifiedRepo -> Did
-owner repo = repo.commit.owner
+owner repo = (commit-fields repo.head).owner
 
 rev: VerifiedRepo -> Tid
-rev repo = repo.commit.rev
+rev repo = (commit-fields repo.head).rev
 
 -- | The CID of the signed commit.
 head-cid: VerifiedRepo -> Cid
-head-cid repo = block-cid repo.top
+head-cid repo = block-cid (commit-block repo.head)
 
 -- | The CID of the record tree.
 data-root: VerifiedRepo -> Cid
-data-root repo = repo.commit.root
+data-root repo = (commit-fields repo.head).root
 
 -- | The exact bytes that were signed.
 archive: VerifiedRepo -> Bytes
@@ -71,7 +69,7 @@ lookup-record path repo = find (\item -> item.path == path) repo.records
 
 -- | Every block, indexed for several lookups.
 blocks: VerifiedRepo -> BlockSet
-blocks repo = block-set (repo.top : append (nodes repo.tree) (map (.block) repo.records))
+blocks repo = block-set (commit-block repo.head : append (nodes repo.tree) (map (.block) repo.records))
 
 record-uri: VerifiedRepo -> RepoPath -> String
 record-uri repo path = render-uri (RecordUri (ByDid (owner repo)) path)
@@ -81,26 +79,16 @@ verify-repo: Identity -> Bytes -> [IO] Option VerifiedRepo
 verify-repo expected input = do
   -- Bytes is mutable, so keep a copy of what this checks.
   let archive = build/clone input
-  (head, sections) <-? read-car archive
-  _ <-? ensure (cid-codec head == DagCbor)
-  (top, others) <-? take-block head (block-set sections)
-  commit <-? signed-commit expected top
-  (tree, payloads) <-? restore/index commit.root others
+  (cid, sections) <-? read-car archive
+  _ <-? ensure (cid-codec cid == DagCbor)
+  (top, others) <-? take-block cid (block-set sections)
+  head <-? open-commit expected top
+  (tree, payloads) <-? restore/index (commit-fields head).root others
   listed <-? entries tree
   records <-? traverse (load-record payloads) listed
   let known = hash-map/from-pairs (map (\item -> (item.cid, True)) records)
   _ <-? ensure (all (\cid -> is-some (hash-map/lookup cid known)) (block-cids payloads))
-  Some (VerifiedRepo { commit, top, tree, records, archive })
-
--- | Read a commit block that the account signed.
-signed-commit: Identity -> Block -> [IO] Option Commit
-signed-commit expected block = do
-  value <-? decode (block-bytes block)
-  (commit, sig) <-? parse-commit value
-  _ <-? ensure (commit.owner == expected.did)
-  verdict <- verify expected.key (signed-bytes commit) sig
-  _ <-? ensure (verdict == Valid)
-  Some commit
+  Some (VerifiedRepo { head, tree, records, archive })
 
 load-record: BlockSet -> (TreeKey, Cid) -> Option Record
 load-record payloads (key, cid) = do
@@ -118,11 +106,11 @@ record-proof: VerifiedRepo -> List RepoPath -> Option Bytes
 record-proof repo paths = do
   found <-? prove (map record-key paths) repo.tree
   let payloads = foldl add-new [] (filter-map (\path -> (.block) <$> lookup-record path repo) paths)
-  Some (write-car repo.top (concat [take 1 found, reverse payloads, drop 1 found]))
+  Some (write-car (commit-block repo.head) (concat [take 1 found, reverse payloads, drop 1 found]))
 
 -- | An archive of the signed commit alone.
 commit-archive: VerifiedRepo -> Bytes
-commit-archive repo = write-car repo.top []
+commit-archive repo = write-car (commit-block repo.head) []
 
 add-new: List Block -> Block -> List Block
 add-new seen block = if any (\other -> block-cid other == block-cid block) seen then seen else block : seen
@@ -204,7 +192,8 @@ weave left right = case (left, right) of
 -- the account's signature, cover the draft's tree and have a later revision.
 accept: Identity -> VerifiedRepo -> Draft -> Block -> [IO] Option VerifiedRepo
 accept expected before next top = do
-  commit <-? signed-commit expected top
-  _ <-? ensure (commit.root == block-cid (root next.tree) && commit.rev > before.commit.rev)
+  head <-? open-commit expected top
+  let commit = commit-fields head
+  _ <-? ensure (commit.root == block-cid (root next.tree) && commit.rev > rev before)
   let archive = write-car top (append (nodes next.tree) (map (.block) next.records))
-  Some (VerifiedRepo { commit, top, tree = next.tree, records = next.records, archive })
+  Some (VerifiedRepo { head, tree = next.tree, records = next.records, archive })

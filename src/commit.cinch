@@ -1,11 +1,14 @@
 -- The signed version 3 commit at the root of every repository.
-import cbor (encode)
+import cbor (decode, encode)
+import check
 import content
 import identifiers
+import identity
 import model
 import signatures
 
-export Commit (..), signed-bytes, seal-commit, parse-commit
+export Commit (..), signed-bytes, seal-commit
+export SignedCommit, open-commit, commit-fields, commit-block
 
 -- | The commit fields covered by the signature. `root` is the record tree.
 data Commit = { owner: Did, rev: Tid, root: Cid }
@@ -25,8 +28,26 @@ signed-bytes commit = encode (Fields (members commit))
 seal-commit: Commit -> Signature -> Block
 seal-commit commit sig = seal DagCbor (encode (Fields (("sig", Binary (signature-bytes sig)) : members commit)))
 
--- | Read a decoded commit. Decoding gives canonical key order, so one
--- pattern covers the shape.
+-- | A commit that the account signed, with its block. Only `open-commit` makes
+-- one, so no commit can be read without a check of its signature.
+data SignedCommit = { commit: Commit, block: Block }
+
+commit-fields: SignedCommit -> Commit
+commit-fields signed = signed.commit
+
+commit-block: SignedCommit -> Block
+commit-block signed = signed.block
+
+open-commit: Identity -> Block -> [IO] Option SignedCommit
+open-commit expected block = do
+  value <-? decode (block-bytes block)
+  (commit, sig) <-? parse-commit value
+  _ <-? ensure (commit.owner == expected.did)
+  _ <-? to-option (verify expected.key (signed-bytes commit) sig)
+  Some (SignedCommit { commit, block })
+
+-- | What a commit block says, before any check. Decoding gives canonical key
+-- order, so one pattern covers the shape.
 parse-commit: Value -> Option (Commit, Signature)
 parse-commit value = case value of
   Fields [

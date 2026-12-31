@@ -5,7 +5,7 @@ import car (read-car, write-car)
 import cbor (decode, encode)
 import check
 import commit
-import content (Block, block-cid)
+import content (block-cid)
 import data/bytes as bytes
 import data/bytes/build as build
 import diff
@@ -109,29 +109,31 @@ open-event identity raw = do
     [("ops", ops), ("rev", Text rev), ("repo", Text did), ("blobs", Items []), ("since", Text since),
      ("blocks", Binary car), ("commit", Link cid), ("rebase", Boolean False), ("tooBig", Boolean False),
      ("prevData", Link before)] -> do
-      (commit, top, blocks) <-? open-commit identity car
+      (head, blocks) <-? open-head identity car
+      let commit = commit-fields head
       earlier <-? parse-tid since
       changes <-? parse-operations ops
-      _ <-? ensure (did == render-did identity.did && rev == render-tid commit.rev && cid == block-cid top)
+      _ <-? ensure (did == render-did identity.did && rev == render-tid commit.rev && cid == block-cid (commit-block head))
       _ <-? ensure (earlier < commit.rev && inverts before commit.root changes blocks)
       Some (CheckedEvent { body, car })
     _ -> None
 
--- | The signed commit at the root of a CAR, its block, and all of the blocks.
-open-commit: Identity -> (car: Bytes) -> [IO] Option (Commit, Block, BlockSet)
-open-commit identity car = do
+-- | The signed commit at the root of a CAR, and all of the blocks.
+open-head: Identity -> (car: Bytes) -> [IO] Option (SignedCommit, BlockSet)
+open-head identity car = do
   (cid, listed) <-? read-car car
   let blocks = block-set listed
   top <-? find-block cid blocks
-  commit <-? repository/signed-commit identity top
-  Some (commit, top, blocks)
+  head <-? open-commit identity top
+  Some (head, blocks)
 
 -- | The event that gives an account's head, from a CAR with the signed commit
 -- at its root. The message holds that commit alone.
 sync-frame: Identity -> Stamp -> (car: Bytes) -> [IO] Option Frame
 sync-frame identity stamp car = do
-  (commit, top, _) <-? open-commit identity car
-  let alone = write-car top []
+  (head, _) <-? open-head identity car
+  let commit = commit-fields head
+  let alone = write-car (commit-block head) []
   _ <-? ensure (bytes/len alone <= max-sync-bytes)
   Some (event "#sync" stamp [
     ("did", Text (render-did commit.owner)),

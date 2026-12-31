@@ -55,8 +55,7 @@ genesis-state signed = Fields (("did", Text (render-did (genesis-did signed))) :
 checked: Genesis -> Signature -> [IO] Option SignedGenesis
 checked genesis sig = do
   _ <-? ensure (genesis.rotation /= genesis.signing)
-  verdict <- verify genesis.rotation (encode (Fields (unsigned genesis))) sig
-  _ <-? ensure (verdict == Valid)
+  _ <-? to-option (verify genesis.rotation (encode (Fields (unsigned genesis))) sig)
   Some (SignedGenesis { genesis, sig })
 
 sign-genesis: RotationKey -> (signing: PublicKey) -> Handle -> Hostname -> [IO] Option SignedGenesis

@@ -12,7 +12,7 @@ export Curve (..), parse-algorithm, curve-code
 export Point, PublicKey, public-key, key-curve, key-point, parse-did-key, parse-public-key,
   render-multikey, render-did-key
 export Compact, Signature, compact-signature, parse-signature, signature-bytes
-export Verdict (..), verify
+export Refusal (..), verify
 
 data Curve
   | P256
@@ -31,11 +31,10 @@ type Compact = { bytes: Bytes | bytes/len bytes == 64 }
 data Signature
   | Signature Compact
 
-data Verdict
-  | Valid
+-- | Why a signature doesn't count.
+data Refusal
   | Invalid
   | VerifierFailed
-  deriving (Eq)
 
 public-key: Curve -> Point -> Option PublicKey
 public-key curve point =
@@ -105,7 +104,8 @@ curve-code curve = case curve of
   P256 -> 1
   K256 -> 2
 
-verify: PublicKey -> Bytes -> Signature -> [IO] Verdict
+-- | Whether the key made this signature over the message.
+verify: PublicKey -> Bytes -> Signature -> [IO] Result Refusal Unit
 verify key message (Signature sig) = do
   let point = key-point key
   status <- with-alive point (with-alive message (with-alive sig (verify-raw (curve-code key.curve)
@@ -113,6 +113,6 @@ verify key message (Signature sig) = do
     (bytes-data message) (bytes/len-i64 message)
     (bytes-data sig) (bytes/len-i64 sig))))
   case status of
-    1 -> Valid
-    0 -> Invalid
-    _ -> VerifierFailed
+    1 -> Ok ()
+    0 -> Err Invalid
+    _ -> Err VerifierFailed

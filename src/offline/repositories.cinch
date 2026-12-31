@@ -260,9 +260,9 @@ signature-verdict key message raw = do
     Some sig -> do
       verdict <- verify public body sig
       case verdict of
-        Valid -> Some True
-        Invalid -> Some False
-        VerifierFailed -> None
+        Ok _ -> Some True
+        Err Invalid -> Some False
+        Err VerifierFailed -> None
 
 item-key: Json -> Option PublicKey
 item-key item = do
