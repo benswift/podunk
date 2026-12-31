@@ -134,11 +134,11 @@ value-at input pos depth = if depth == 0 then None else do
   (head, next) <-? read-head input pos
   case head of
     Unsigned n -> do
-      size <-? nat/checked-to-i64 n
-      Some (Integer size, next)
+      value <-? nat/checked-to-i64 n
+      Some (Integer value, next)
     Negative n -> do
-      size <-? nat/checked-to-i64 n
-      Some (Integer (wrapping-sub-i64 (wrapping-neg-i64 size) 1), next)
+      value <-? int/checked-to-i64 (-1 - nat/to-int n)
+      Some (Integer value, next)
     ByteString n -> do
       bytes <-? try-slice input next n
       Some (Binary bytes, next + n)
