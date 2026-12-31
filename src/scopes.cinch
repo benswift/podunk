@@ -121,19 +121,12 @@ allows (Permissions scopes) actions collection = all (\action -> any (\scope -> 
   Atproto -> False
   Repo collections granted -> covers collections collection && elem action granted) scopes) actions
 
--- | Whether some collection can have all of these actions, before it is
--- known which one a request names.
+-- | Whether each of these actions is allowed somewhere, before it is known
+-- which collections a request names.
 allows-some: Permissions -> List Action -> Bool
-allows-some (Permissions scopes) actions =
-  let named = concat-map (\scope -> case scope of
-        Repo (Listed names) _ -> names
-        _ -> []) scopes
-  in any (allows (Permissions scopes) actions) named || allows-everywhere (Permissions scopes) actions
-
-allows-everywhere: Permissions -> List Action -> Bool
-allows-everywhere (Permissions scopes) actions = all (\action -> any (\scope -> case scope of
-  Repo Any granted -> elem action granted
-  _ -> False) scopes) actions
+allows-some (Permissions scopes) actions = all (\action -> any (\scope -> case scope of
+  Atproto -> False
+  Repo _ granted -> elem action granted) scopes) actions
 
 -- | Whether a client declared each scope that it asks for. A client may
 -- declare scopes that this server does not know.

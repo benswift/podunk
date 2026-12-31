@@ -79,14 +79,14 @@ respelt text canonical = holds text (do
 refused: String -> Check
 refused text = assert (string/concat "refused: " text) (is-none (parse-permissions text))
 
--- | What a grant allows for posts and for likes.
-grants: String -> List Action -> (posts: Bool) -> (likes: Bool) -> Check
-grants text actions posts likes = holds (string/concat text " grants") (do
+-- | What a grant allows for posts, for likes, and while the collection is unknown.
+grants: String -> List Action -> (posts: Bool) -> (likes: Bool) -> (some: Bool) -> Check
+grants text actions posts likes some = holds (string/concat text " grants") (do
   found <-? parse-permissions (string/concat "atproto " text)
   post <-? parse-nsid "app.bsky.feed.post"
   like <-? parse-nsid "app.bsky.feed.like"
   Some (allows found actions post == posts && allows found actions like == likes
-    && allows-some found actions == (posts || likes)))
+    && allows-some found actions == some))
 
 permission-cases: List test/Case
 permission-cases = [
@@ -125,13 +125,13 @@ permission-cases = [
     "atproto repo:*?action", "atproto repo:app.bsky.feed.post?collection=app.bsky.feed.like", "atproto repos:*",
     "atproto transition:generic", "atproto rpc:*?aud=*", string/concat "atproto" (string/repeat 32 " repo:*")]),
   test/Case "what a grant allows" (\_ -> [
-    grants "repo:app.bsky.feed.post?action=create" [Create] True False,
-    grants "repo:app.bsky.feed.post?action=create" [Create, Update] False False,
-    grants "repo:app.bsky.feed.post?action=create repo:app.bsky.feed.post?action=update" [Create, Update] True False,
-    grants "repo:app.bsky.feed.post?action=create repo:app.bsky.feed.like?action=update" [Create, Update] False False,
-    grants "repo:*?action=create repo:app.bsky.feed.like?action=update" [Create, Update] False True,
-    grants "repo:*" [Create, Update, Delete] True True,
-    grants "atproto" [Create] False False]),
+    grants "repo:app.bsky.feed.post?action=create" [Create] True False True,
+    grants "repo:app.bsky.feed.post?action=create" [Create, Update] False False False,
+    grants "repo:app.bsky.feed.post?action=create repo:app.bsky.feed.post?action=update" [Create, Update] True False True,
+    grants "repo:app.bsky.feed.post?action=create repo:app.bsky.feed.like?action=update" [Create, Update] False False True,
+    grants "repo:*?action=create repo:app.bsky.feed.like?action=update" [Create, Update] False True True,
+    grants "repo:*" [Create, Update, Delete] True True True,
+    grants "atproto" [Create] False False False]),
   test/Case "a client gets no more than it declares" (\_ ->
     let asks = \text declared -> maybe False (within declared) (parse-permissions text)
     in [
