@@ -11,24 +11,19 @@ import effect/http/server as server
 import effect/net (Listener, Socket, listener-handle)
 import effect/net as net
 import effect/time (Deadline, deadline-after)
+import handlers (Account, respond)
 import head (Head)
-import identity (Identity)
 import origin
 import replay (earliest, latest)
 import subscribers
-import text/http (WireRequest, WireResponse, req-method, req-path)
+import text/http (WireRequest, req-method, req-path)
 import text/http as http
 import wire
 
 export Service (..), serve-local, http-limits
 
--- | A listening socket and what answers on it.
-data Service = {
-  listener: Listener,
-  address: Address,
-  respond: Head -> WireRequest -> [IO] (WireResponse, Head),
-  database: Database,
-  identity: Identity}
+-- | A listening socket and the account that it serves.
+data Service = { listener: Listener, address: Address, account: Account }
 
 max-header-bytes: Nat
 max-header-bytes = 16384
@@ -77,7 +72,7 @@ subscribe service sock request = do
   case (allowed, handshake request, parse-start request) of
     (False, _, _) -> refuse sock "403 Forbidden"
     (True, Some response, Some start) -> do
-      found <- before service.database start
+      found <- before service.account.database start
       case found of
         Some last -> Some (Subscription { network = network-of request, response, last })
         None -> refuse sock "500 Internal Server Error"
@@ -99,7 +94,7 @@ dispatch service sock held request =
       subscription <- subscribe service sock request
       (subscription, held)
   else do
-    (response, next) <- service.respond held request
+    (response, next) <- respond service.address service.account held request
     let closing = http/resp-with-header response "Connection" "close"
     _ <- ignore (net/write sock (http/render-response-for (req-method request) closing))
     (None, next)
@@ -152,7 +147,7 @@ serve-local service held = serve service held 0 []
 #[diverges]
 serve: Service -> Head -> (turn: Nat) -> List Subscriber %1 -> [IO] Unit
 serve service held turn subscribers = do
-  (wait, present) <- attend service.database service.identity turn subscribers
+  (wait, present) <- attend service.account.database service.account.identity turn subscribers
   case accept service.listener wait of
     AcceptFailed -> dismiss present
     Idle -> serve service held (turn + 1) present

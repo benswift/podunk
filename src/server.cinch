@@ -129,7 +129,7 @@ serve site listener = do
       case account.transport of
         Plain -> do
           print-url "http" bound
-          serve-local (Service { listener, address, respond = respond address account, database = account.database, identity = account.identity }) first
+          serve-local (Service { listener, address, account }) first
           Err NetworkFailed
         Hybrid -> do
           tls <-? result/from-option TlsUnavailable load-tls
