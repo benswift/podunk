@@ -93,8 +93,8 @@ ask-home home path read = result/from-option NoServer (do
   json <-? parse (resp-body response)
   read json)
 
--- | Change one record. False means that it wasn't as expected.
-change: Home -> (method: String) -> (collection: String) -> Tid -> List (String, Json) -> [IO] Result Failure Bool
+-- | Change one record, or leave it as it is if it isn't as expected.
+change: Home -> (method: String) -> (collection: String) -> Tid -> List (String, Json) -> [IO] Result Failure Unit
 change home method collection key members = do
   let target = [("repo", JStr (render-did home.did)), ("collection", JStr collection), ("rkey", JStr (render-tid key))]
   let body = object (append target members)
@@ -106,22 +106,18 @@ change home method collection key members = do
   case (resp-status response, problem) of
     (200, _) -> do
       say (string/concat-all [method, " ", collection, "/", render-tid key])
-      Ok True
-    (_, Some "InvalidSwap") -> Ok False
+      Ok ()
+    (_, Some "InvalidSwap") -> Ok ()
     (_, Some name) -> Err (NotWritten name)
     (_, None) -> Err NoServer
 
 -- | Write a record unless its key is taken. A run that stopped early may have
 -- written it already.
 add: Home -> (collection: String) -> Tid -> Json -> [IO] Result Failure Unit
-add home collection key record = do
-  _ <-? change home "putRecord" collection key [("swapRecord", JNull), ("record", record)]
-  Ok ()
+add home collection key record = change home "putRecord" collection key [("swapRecord", JNull), ("record", record)]
 
 remove: Home -> (collection: String) -> Tid -> [IO] Result Failure Unit
-remove home collection key = do
-  _ <-? change home "deleteRecord" collection key []
-  Ok ()
+remove home collection key = change home "deleteRecord" collection key []
 
 -- | Run an action on each item until one fails.
 each-ok: forall a. (a -> [IO] Result Failure Unit) -> List a -> [IO] Result Failure Unit
