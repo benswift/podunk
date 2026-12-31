@@ -57,15 +57,12 @@ use mode act = do
 
 on-file: forall a. Mode ReadWrite -> (Ref (Conn ReadWrite) -> [IO] Result Error a) -> [IO] Result Error a
 on-file mode act = do
-  db <-? sqlite/open-with (sqlite/no-links mode) "repo.sqlite"
+  opened <-? sqlite/open-with (sqlite/no-links mode) "repo.sqlite"
+  using db <- opened with sqlite/close
   -- The server has one thread, which mustn't wait for another program.
-  sqlite/busy-timeout (borrow db) 0
-  ready <- sqlite/pragma (borrow db) "synchronous = FULL"
-  outcome <- (case ready of
-    Ok _ -> act (borrow db)
-    Err failed -> Err failed)
-  sqlite/close db
-  outcome
+  sqlite/busy-timeout db 0
+  _ <-? sqlite/pragma db "synchronous = FULL"
+  act db
 
 -- Its tables
 
