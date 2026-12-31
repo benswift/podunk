@@ -11,7 +11,7 @@ import live/web
 
 export cases
 
-client: String -> String -> String -> [IO, Throw String] Unit
+client: (address: String) -> (root: String) -> (phase: String) -> [IO, Throw String] Unit
 client address root phase = node ["tools/pds/migration.mjs", address, root, phase]
 
 -- | Import a repository and an image that the official PDS exported.

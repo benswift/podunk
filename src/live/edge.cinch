@@ -96,7 +96,7 @@ listening log port tries = do
         listening log port (tries - 1)
 
 -- | A request through the edge, which must have this status.
-fetch: Edge -> String -> String -> Nat -> [IO, Throw String] Bytes
+fetch: Edge -> (method: String) -> (path: String) -> Nat -> [IO, Throw String] Bytes
 fetch edge method path status = do
   port <- need "a port number" (checked-u64-to-nat edge.port)
   let request = MkHttpRequest method "127.0.0.1" port path [("Host", "repository.test")] None

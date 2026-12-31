@@ -66,17 +66,17 @@ times count action = if count == 0 then () else do
   times (count - 1) action
 
 -- | Run a program to its end with this standard input.
-status-of: String -> List String -> String -> [IO, Throw String] (U64, Bytes)
+status-of: (program: String) -> List String -> (input: String) -> [IO, Throw String] (U64, Bytes)
 status-of program args input = status-with program args [] input
 
-status-with: String -> List String -> List (String, String) -> String -> [IO, Throw String] (U64, Bytes)
+status-with: (program: String) -> List String -> List (String, String) -> (input: String) -> [IO, Throw String] (U64, Bytes)
 status-with program args env input = do
   finished <- process/run (command-with-env (path/from-string program) args env) input
   case finished of
     Ok result -> result
     Err _ -> throw (string/concat "cannot run " program)
 
-output-of: String -> List String -> String -> [IO, Throw String] Bytes
+output-of: (program: String) -> List String -> (input: String) -> [IO, Throw String] Bytes
 output-of program args input = do
   (code, output) <- status-of program args input
   expect (string/concat program " succeeds") (code == 0)
@@ -93,12 +93,12 @@ run-with program args env = do
 
 -- | Run a program in a folder, where it must print nothing and end with this
 -- status.
-exits-with: U64 -> String -> String -> List String -> [IO, Throw String] Unit
+exits-with: U64 -> (folder: String) -> (program: String) -> List String -> [IO, Throw String] Unit
 exits-with status folder program args = exits-saying "" status folder program args
 
 -- | Run a program in a folder, where it must print only this complaint and end
 -- with this status.
-exits-saying: String -> U64 -> String -> String -> List String -> [IO, Throw String] Unit
+exits-saying: (complaint: String) -> U64 -> (folder: String) -> (program: String) -> List String -> [IO, Throw String] Unit
 exits-saying complaint status folder program args =
   with-child (Launch { program, args, folder = Some folder, env = [] }) (\child -> do
     printed <- child-read child Stdout 4096

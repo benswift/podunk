@@ -47,14 +47,14 @@ lines: List String -> String
 lines texts = string/join texts "\n"
 
 -- | Write twice and compare what an independent subscriber gets from the relay.
-forwarded: Subject -> String -> String -> Child -> [IO, Throw String] Unit
+forwarded: Subject -> (address: String) -> (token: String) -> Child -> [IO, Throw String] Unit
 forwarded subject address token child = do
   first <- commit subject address token "first"
   second <- commit subject address token "second"
   printed <- read-rest child
   expect "the relay forwards both commits" (string-strip printed == lines [first, second])
 
-commit: Subject -> String -> String -> String -> [IO, Throw String] String
+commit: Subject -> (address: String) -> (token: String) -> (text: String) -> [IO, Throw String] String
 commit subject address token text = do
   result <- post address "putRecord" token (with-fields [("repo", JStr subject.did)] (note "one" text)) 200
   cid <- text-at ["commit", "cid"] result
@@ -119,7 +119,7 @@ restored = with-account (\old -> with-folder (\root -> do
       exits-with 0 new program ["import", test-did, key, cid, backup]
       serve new (after-restore new child)))))
 
-after-restore: String -> Child -> String -> [IO, Throw String] Unit
+after-restore: (account: String) -> Child -> (address: String) -> [IO, Throw String] Unit
 after-restore account child address = do
   document <- document-of web-subject address
   port <- port-text address
@@ -152,7 +152,7 @@ secure subject = with-subject subject (\account -> serve-subject subject account
 
 -- | Deactivation hides the repository from the public, and activation
 -- brings the same archive back.
-hidden: Subject -> String -> String -> Edge -> [IO, Throw String] Unit
+hidden: Subject -> (address: String) -> (token: String) -> Edge -> [IO, Throw String] Unit
 hidden subject address token edge = do
   let archive = "/xrpc/com.atproto.sync.getRepo?did=" <> subject.did
   before <- fetch edge "GET" archive 200
@@ -169,7 +169,7 @@ hidden subject address token edge = do
   expect "the archive is the same" (after == before)
 
 -- | Change the account's status, which gives an empty answer.
-switched: String -> String -> String -> Option Bytes -> [IO, Throw String] Unit
+switched: (address: String) -> (token: String) -> (operation: String) -> Option Bytes -> [IO, Throw String] Unit
 switched address token operation body = do
   response <- send address (Call { method = "POST", path = "/xrpc/com.atproto.server." <> operation,
     headers = json-type : bearer token, body })

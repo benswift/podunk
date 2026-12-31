@@ -25,7 +25,7 @@ commits-nothing address name action = do
   same name after before
 
 -- | Writes that change nothing succeed. A batch must find what it names.
-idle-writes: String -> String -> [IO, Throw String] Unit
+idle-writes: (address: String) -> (token: String) -> [IO, Throw String] Unit
 idle-writes address token = do
   commits-nothing address "deleting nothing" (do
     deleted <- post address "deleteRecord" token (object (members-at "absent")) 200
@@ -54,7 +54,7 @@ idle-writes address token = do
     ())
 
 -- | A batch says what became of each write, in order.
-described: String -> String -> [IO, Throw String] Unit
+described: (address: String) -> (token: String) -> [IO, Throw String] Unit
 described address token = do
   let value = ("value", text-record "second")
   answer <- post address "applyWrites" token (batch-of [
@@ -71,7 +71,7 @@ described address token = do
   removed <- at ["results"] last
   same "a deletion" removed (array [object [("$type", JStr "com.atproto.repo.applyWrites#deleteResult")]])
 
-result-is: String -> String -> Json -> [IO, Throw String] Unit
+result-is: (action: String) -> (key: String) -> Json -> [IO, Throw String] Unit
 result-is action key result = do
   kind <- text-at ["$type"] result
   uri <- text-at ["uri"] result
@@ -80,7 +80,7 @@ result-is action key result = do
     && uri == string/concat-all ["at://", test-did, "/app.example.record/", key])
 
 -- | A client can name the account by its handle, in any case.
-by-name: String -> String -> Json -> [IO, Throw String] Unit
+by-name: (address: String) -> (token: String) -> Json -> [IO, Throw String] Unit
 by-name address token login = do
   each (\name -> do
     _ <- post address "putRecord" token (with-fields [("repo", JStr name)] (note "named" name)) 200
@@ -99,7 +99,7 @@ photo: Bytes
 photo = build/concat [bytes/from-list [255, 216, 255], bytes/new 1500000]
 
 -- | Upload an image without saying what it is, then read it back.
-large-image: String -> String -> [IO, Throw String] Unit
+large-image: (address: String) -> (token: String) -> [IO, Throw String] Unit
 large-image address token = do
   sent <- send address (Call { method = "POST", path = "/xrpc/com.atproto.repo.uploadBlob",
     headers = ("Content-Type", "*/*") : bearer token, body = Some photo })
@@ -115,7 +115,7 @@ large-image address token = do
     && maybe False (string-starts-with "attachment;") (http/header got "Content-Disposition"))
 
 -- | JSON is JSON however the client spells its media type.
-media-types: String -> String -> [IO, Throw String] Unit
+media-types: (address: String) -> (token: String) -> [IO, Throw String] Unit
 media-types address token = each (\media -> do
   sent <- send address (Call { method = "POST", path = "/xrpc/com.atproto.repo.deleteRecord",
     headers = ("Content-Type", media) : bearer token,
@@ -125,7 +125,7 @@ media-types address token = each (\media -> do
 
 -- | Record keys that all belong in the lowest node of the tree.
 #[diverges]
-low-keys: Nat -> Nat -> List String
+low-keys: (count: Nat) -> (n: Nat) -> List String
 low-keys count n = if count == 0 then [] else
   let key = nat-to-string n
   in if key-height (string/to-bytes (string/concat "app.example.record/" key)) == 0
@@ -133,7 +133,7 @@ low-keys count n = if count == 0 then [] else
     else low-keys count (n + 1)
 
 #[diverges]
-create-all: String -> String -> List String -> [IO, Throw String] Unit
+create-all: (address: String) -> (token: String) -> List String -> [IO, Throw String] Unit
 create-all address token keys = if is-empty keys then () else do
   let made = map (\key -> batch-step "create" [("rkey", JStr key), ("value", text-record "low")]) (take 200 keys)
   _ <- post address "applyWrites" token (batch-of made) 200

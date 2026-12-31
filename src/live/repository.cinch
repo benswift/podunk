@@ -68,7 +68,7 @@ dotted json = case json of
   JStr domain -> string-starts-with "." domain
   _ -> False
 
-refused: String -> String -> String -> [IO, Throw String] Unit
+refused: (address: String) -> (method: String) -> (path: String) -> [IO, Throw String] Unit
 refused address method path = do
   response <- send address (Call { method, path, headers = [], body = None })
   let name = string/concat-all [method, " ", path]
@@ -79,7 +79,7 @@ refused address method path = do
   expect (name <> " has a message") (message /= "")
 
 -- | Create, replace and delete a record. Returns the CIDs of both versions.
-workflow: String -> String -> String -> [IO, Throw String] (String, String)
+workflow: (address: String) -> (did: String) -> (token: String) -> [IO, Throw String] (String, String)
 workflow address did token = do
   let named = [("repo", JStr did), ("collection", JStr collection), ("rkey", JStr "shared")]
   let body added = object (concat [named, added])
@@ -209,12 +209,12 @@ is-latest address head = do
   latest <- query address "sync.getLatestCommit" owner 200
   same "the latest commit" latest head
 
-rejected: String -> String -> List (String, String) -> String -> [IO, Throw String] Unit
+rejected: (address: String) -> (method: String) -> List (String, String) -> (error: String) -> [IO, Throw String] Unit
 rejected address method params error = do
   answer <- query address method params 400
   fails-with error answer
 
-served-record: String -> String -> Json -> (String, Json) -> [IO, Throw String] Unit
+served-record: (address: String) -> (head: String) -> Json -> (String, Json) -> [IO, Throw String] Unit
 served-record address head cids (path, value) = do
   key <- need "a path in the test collection" (strip-prefix (collection <> "/") path)
   cid <- text-at [path] cids
@@ -231,7 +231,7 @@ served-record address head cids (path, value) = do
 data Capture = { head: Json, seq: String, time: String, event: Bytes, archive: Bytes, records: List (String, Json) }
 
 -- | Read the head and its signature, and check the signature.
-capture: String -> String -> List (String, Json) -> [IO, Throw String] Capture
+capture: (address: String) -> (account: String) -> List (String, Json) -> [IO, Throw String] Capture
 capture address account records = do
   head <- query address "sync.getLatestCommit" owner 200
   archive <- query-as car-type address "sync.getRepo" owner 200
@@ -255,7 +255,7 @@ spki-prefix: String
 spki-prefix = "308207b2300b0609608648016503040312038207a100"
 
 -- | OpenSSL and the operator's tool verify the signature of an archive.
-attested: String -> String -> Bytes -> [IO, Throw String] Unit
+attested: (address: String) -> (account: String) -> Bytes -> [IO, Throw String] Unit
 attested address account archive = do
   response <- get address "/local/archive.mldsa65"
   expect "the signature is served" (http/status response == 200
@@ -306,7 +306,7 @@ kept db item = do
   expect (string/concat-all ["event ", item.seq, " keeps its time and body"]) (time == item.time && event == item.event)
 
 -- | Fail a write inside SQLite, which must leave the head and the events alone.
-rolled-back: String -> String -> String -> List Capture -> String -> [IO, Throw String] Unit
+rolled-back: (address: String) -> (account: String) -> (token: String) -> List Capture -> (trigger: String) -> [IO, Throw String] Unit
 rolled-back address account token captures trigger = with-database account (\db -> do
   script db (string/concat-all ["CREATE TRIGGER fail_write ", trigger, " BEGIN SELECT RAISE(ABORT, 'rollback'); END"])
   _ <- post address "deleteRecord" token (object (members-at "self")) 500
@@ -322,7 +322,7 @@ commit-of written item = do
   commit <- at ["commit"] written
   same "the commit" commit item.head
 
-first-writes: String -> String -> String -> [IO, Throw String] (List Capture, String)
+first-writes: (account: String) -> (token: String) -> (address: String) -> [IO, Throw String] (List Capture, String)
 first-writes account token address = do
   _ <- workflow address test-did token
   start <- capture address account []
@@ -356,12 +356,12 @@ first-writes account token address = do
   is-latest address replaced.head
   (captures, after)
 
-bad-write: String -> String -> String -> Json -> (String, String, Json) -> [IO, Throw String] Unit
+bad-write: (address: String) -> (token: String) -> (error: String) -> Json -> (String, String, Json) -> [IO, Throw String] Unit
 bad-write address token error body (operation, name, value) = do
   answer <- post address operation token (with-fields [(name, value)] body) 400
   fails-with error answer
 
-deletion: String -> String -> String -> Json -> String -> [IO, Throw String] Capture
+deletion: (account: String) -> (token: String) -> (cid: String) -> Json -> (address: String) -> [IO, Throw String] Capture
 deletion account token cid head address = do
   found <- query address "repo.getRecord" (record-at test-did "self") 200
   value <- at ["value"] found
@@ -385,7 +385,7 @@ apply-step state step =
     others = filter (\(name, _) -> name /= path) state
   in maybe others (\value -> (path, value) : others) step.value
 
-batch: String -> String -> String -> List (String, Json) -> List Step -> [IO, Throw String] Capture
+batch: (account: String) -> (token: String) -> (address: String) -> List (String, Json) -> List Step -> [IO, Throw String] Capture
 batch account token address before steps = do
   result <- post address "applyWrites" token (batch-of (map step-json steps)) 200
   item <- capture address account (foldl apply-step before steps)
@@ -396,7 +396,7 @@ numbered-record: Nat -> Step
 numbered-record index = Step { action = "create", key = nat-to-string index,
   value = Some (with-fields [("index", JNum (to-int index))] (text-record "first")) }
 
-batches: String -> String -> String -> [IO, Throw String] (List Capture)
+batches: (account: String) -> (token: String) -> (address: String) -> [IO, Throw String] (List Capture)
 batches account token address = do
   rejected address "repo.getRecord" (record-at test-did "self") "RecordNotFound"
   let body = object [("repo", JStr test-did), ("collection", JStr collection), ("record", text-record "first")]
@@ -427,7 +427,7 @@ verified signer archive = do
 
 -- | The event that the server stored for each transition, for TypeScript to
 -- read. The archives before and after it must give the same one.
-framed: Identity -> Capture -> Capture -> [IO, Throw String] Bytes
+framed: Identity -> (before: Capture) -> (after: Capture) -> [IO, Throw String] Bytes
 framed signer before after = do
   old <- verified signer before.archive
   new <- verified signer after.archive
@@ -476,7 +476,7 @@ reference-check account signer captures = do
 
 -- | The server accepts only the hybrid key exchange, and its certificate
 -- verifies.
-hybrid-tls: String -> String -> [IO, Throw String] Unit
+hybrid-tls: (account: String) -> (address: String) -> [IO, Throw String] Unit
 hybrid-tls account address = do
   port <- need "an HTTPS address" (strip-prefix "https://" address)
   let log = account <> "/openssl.log"
@@ -494,7 +494,7 @@ hybrid-tls account address = do
   expect "the server answers over TLS" (string-contains "200 OK" answer && string-contains "availableUserDomains" answer)
 
 -- | Startup fails if the head or the trusted key has changed.
-tampered: String -> String -> [IO, Throw String] Unit
+tampered: (account: String) -> (program: String) -> [IO, Throw String] Unit
 tampered account program = do
   let start = ["local", test-did]
   packed <- with-database account (\db -> blob db "SELECT archive FROM head_v1")
@@ -514,7 +514,7 @@ tampered account program = do
   store pin trusted
 
 -- | The database keeps the last 64 events.
-pruned: String -> String -> String -> [IO, Throw String] Unit
+pruned: (address: String) -> (account: String) -> (token: String) -> [IO, Throw String] Unit
 pruned address account token = with-database account (\db -> do
   last <- sql db "SELECT max(seq) FROM event_v1"
   each (\index -> do
@@ -620,7 +620,7 @@ broken-settings = with-account (\account -> do
       ("account.handle", "not a handle", 400), ("account.handle", "repository.test", 200)]))
 
 -- | Subscribe to the server at a path, with accounts from an init script.
-subscriptions: String -> String -> [IO, Throw String] Unit
+subscriptions: (server: String) -> (init: String) -> [IO, Throw String] Unit
 subscriptions server init = with-folder (\root -> do
   program <- absolute server
   let make account = do

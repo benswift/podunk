@@ -93,7 +93,7 @@ node args = run "node" args
 
 -- | Run a phase of the subscription test. It starts from the number of the
 -- earliest event that the account still holds.
-stream: String -> String -> String -> List String -> [IO, Throw String] Unit
+stream: (address: String) -> (account: String) -> (phase: String) -> List String -> [IO, Throw String] Unit
 stream address account phase rest = do
   earliest <- with-database account (\db -> sql db "SELECT min(seq) FROM event_v1")
   node (append ["tools/pds/stream.mjs", address, account, phase, earliest] rest)
@@ -107,7 +107,7 @@ login-body account = do
   object [("identifier", JStr test-did), ("password", JStr password)]
 
 -- | The parameters that name a record in the test collection.
-record-at: String -> String -> List (String, String)
+record-at: (did: String) -> (key: String) -> List (String, String)
 record-at did key = [("repo", did), ("collection", "app.example.record"), ("rkey", key)]
 
 -- | The members that name a record in the test collection.
@@ -119,7 +119,7 @@ text-record: String -> Json
 text-record text = object [("$type", JStr "app.example.record"), ("text", JStr text)]
 
 -- | The body that writes a record.
-note: String -> String -> Json
+note: (key: String) -> (text: String) -> Json
 note key text = object (concat [members-at key, [("record", text-record text)]])
 
 -- | One write of a batch to the test collection, such as a "create".
@@ -148,7 +148,7 @@ signing-key subject address = do
   "did:key:" <> key
 
 -- | Save the repository in a file. Gives its latest commit.
-export-to: Subject -> String -> String -> [IO, Throw String] Json
+export-to: Subject -> (file: String) -> (address: String) -> [IO, Throw String] Json
 export-to subject file address = do
   let named = [("did", subject.did)]
   archive <- query-as car-type address "sync.getRepo" named 200

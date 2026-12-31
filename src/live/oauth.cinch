@@ -24,7 +24,7 @@ pushed address = node ["tools/appview/oauth-par.mjs", address]
 
 -- | Browser consent for an HTTPS client, with the operator's approval script.
 -- The folders hold the programs and the client's proxy configuration.
-consent: String -> String -> String -> List String -> [IO, Throw String] Unit
+consent: (server: String) -> (scripts: String) -> (proxy: String) -> List String -> [IO, Throw String] Unit
 consent server scripts proxy options = with-folder (\root -> do
   let account = root <> "/account"
   program <- absolute server

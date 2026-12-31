@@ -67,11 +67,11 @@ status-in head = need "an HTTP status" (do
   word <-? nth 1 (string-split-on " " text)
   parse-nat 16 word)
 
-get-request: String -> String -> String -> String
+get-request: (path: String) -> (host: String) -> (extra: String) -> String
 get-request path host extra = string/concat-all ["GET ", path, " HTTP/1.1\r\nHost: ", host, "\r\n", extra, "\r\n"]
 
 -- | Open an event subscription, with any extra header lines.
-upgrade-request: String -> String -> String
+upgrade-request: (host: String) -> (extra: String) -> String
 upgrade-request host extra = upgrade-from "" host extra
 
 -- | The query names the cursor.

@@ -58,7 +58,7 @@ row: String -> [IO, Throw String] String
 row query = with-database "." (\db -> sql db query)
 
 -- | Check what a query gives.
-gives: String -> String -> [IO, Throw String] Unit
+gives: (query: String) -> (wanted: String) -> [IO, Throw String] Unit
 gives query wanted = do
   found <- row query
   expect (string/concat-all [query, " gives ", found, ", expected ", wanted]) (found == wanted)

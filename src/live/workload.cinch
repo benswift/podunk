@@ -31,11 +31,11 @@ file-size name = do
   details <- need ("cannot measure " <> name) (to-option found)
   need "a file size" (checked-u64-to-nat (file-meta-size details))
 
-micros: U64 -> U64 -> [Throw String] Nat
+micros: (start: U64) -> (end: U64) -> [Throw String] Nat
 micros start end = need "a duration" (checked-u64-to-nat (div-u64 (wrapping-sub-u64 end start) 1000))
 
 -- | Create a record and read it back.
-sample: String -> String -> Nat -> Nat -> Nat -> [IO, Throw String] (Nat, Nat)
+sample: (address: String) -> (token: String) -> (count: Nat) -> (size: Nat) -> (index: Nat) -> [IO, Throw String] (Nat, Nat)
 sample address token count size index = do
   let key = nat-to-string (count + index)
   let record = object [("$type", JStr "app.example.record"), ("index", JNum (to-int (index + count))), ("text", JStr (string/repeat size "y"))]
@@ -56,7 +56,7 @@ median: List Nat -> [Throw String] Nat
 median values = need "a median" (nth (nat/div (length-nat values) 2) (sort values))
 
 -- | A valid request can still overflow the limit on a signed archive.
-overflow: String -> String -> [IO, Throw String] Unit
+overflow: (address: String) -> (token: String) -> [IO, Throw String] Unit
 overflow address token = do
   before <- query address "sync.getLatestCommit" owner 200
   answer <- post address "createRecord" token (note "overflow" (string/repeat 62000 "x")) 500

@@ -213,7 +213,7 @@ shown key tagged = object [
   ("indexedAt", JStr "2026-12-23T00:00:00Z")]
 
 -- | Like a post from the curator's account. Gives the key of the like.
-like: String -> String -> String -> [IO, Throw String] String
+like: (address: String) -> (token: String) -> (key: String) -> [IO, Throw String] String
 like address token key = do
   written <- post address "createRecord" token (object [
     ("repo", JStr test-did), ("collection", JStr "app.bsky.feed.like"),

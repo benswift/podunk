@@ -70,7 +70,7 @@ slow-clients = behind-edge "127.0.0.1/32" (\account address edge -> do
     _ <- fetch edge "GET" archive-path 503
     ()))
 
-fill: String -> String -> String -> Nat -> [IO, Throw String] Unit
+fill: (address: String) -> (token: String) -> (text: String) -> Nat -> [IO, Throw String] Unit
 fill address token text count = if count == 0 then () else do
   _ <- post address "putRecord" token (note (nat-to-string count) text) 200
   fill address token text (count - 1)

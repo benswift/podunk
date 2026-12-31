@@ -35,7 +35,7 @@ slow-request address = do
   expect "a slow request ends after five seconds" (waited > 4000 && waited < 7000)
 
 -- | A client signs out after a 401, so a storage failure must not give one.
-unreadable-sessions: String -> String -> String -> [IO, Throw String] Unit
+unreadable-sessions: (address: String) -> (account: String) -> (access: String) -> [IO, Throw String] Unit
 unreadable-sessions address account access = do
   _ <- post address "deleteRecord" "unknown" empty 401
   with-database account (\db -> do
@@ -51,7 +51,7 @@ unreadable-sessions address account access = do
 counts: String
 counts = "SELECT (SELECT active FROM account_v1), (SELECT count(*) FROM session_v1), (SELECT count(*) FROM event_v1)"
 
-deactivated: String -> Json -> String -> String -> [IO, Throw String] (String, String)
+deactivated: (account: String) -> Json -> (admin: String) -> (address: String) -> [IO, Throw String] (String, String)
 deactivated account login admin address = do
   slow-request address
   session <- procedure address "createSession" "" login 200
@@ -73,7 +73,7 @@ deactivated account login admin address = do
   fails-with "RepoDeactivated" refused
   (access, refresh)
 
-reactivated: String -> Json -> (String, String) -> String -> [IO, Throw String] Unit
+reactivated: (account: String) -> Json -> (String, String) -> (address: String) -> [IO, Throw String] Unit
 reactivated account login (access, refresh) address = do
   _ <- procedure address "createSession" "" login 400
   stream address account "activate" []
@@ -89,7 +89,7 @@ metadata status address = do
   expect (string/concat-all ["server metadata: status ", nat-to-string got]) (got == status)
 
 -- | Sign in with the wrong password and with the right one until neither works.
-limited: String -> Json -> String -> String -> String -> [IO, Throw String] Unit
+limited: (account: String) -> Json -> (admin: String) -> (access: String) -> (address: String) -> [IO, Throw String] Unit
 limited account login admin access address = do
   status <- query address "sync.getRepoStatus" owner 200
   active <- at ["active"] status
@@ -105,7 +105,7 @@ limited account login admin access address = do
   refused <- procedure address "createSession" "" login 429
   fails-with "RateLimitExceeded" refused
 
-expired: String -> Json -> String -> [IO, Throw String] Unit
+expired: (account: String) -> Json -> (address: String) -> [IO, Throw String] Unit
 expired account login address = do
   _ <- procedure address "createSession" "" login 429
   with-database account (\db -> do
@@ -184,7 +184,7 @@ blobs = with-folder (\root -> do
   token <- token-of account
   with-server launch (\address -> list-blobs address did token))
 
-list-blobs: String -> String -> String -> [IO, Throw String] Unit
+list-blobs: (address: String) -> (did: String) -> (token: String) -> [IO, Throw String] Unit
 list-blobs address did token = run-with "node" ["tools/pds/blob-list.mjs", address, did] [("TEST_ACCESS", token)]
 
 cases: [IO] List test/Case

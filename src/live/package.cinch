@@ -31,7 +31,7 @@ extract root = do
   folder <- need "a .tar.gz archive" (nth 0 (string-split-on ".tar.gz" file))
   string/concat-all [root, "/", folder]
 
-copy-folder: String -> String -> [IO, Throw String] Unit
+copy-folder: (from: String) -> (to: String) -> [IO, Throw String] Unit
 copy-folder from to = run "cp" ["-R", "-p", from, to]
 
 -- | Serve an account with the server from the archive.
@@ -39,7 +39,7 @@ serve-with: forall a. String -> String -> (String -> [IO, Throw String] a) -> [I
 serve-with server account action =
   with-server (Launch { program = server, args = ["local", test-did], folder = Some account, env = [] }) action
 
-client: String -> String -> String -> [IO, Throw String] Unit
+client: (address: String) -> (account: String) -> (phase: String) -> [IO, Throw String] Unit
 client address account phase = node ["tools/pds/client.mjs", address, account, phase]
 
 packaged-consent: [IO, Throw String] Unit
@@ -68,7 +68,7 @@ restored = with-folder (\root -> do
   copy-folder account copy
   serve-with server copy (\address -> client address copy "resume"))
 
-recovery: String -> String -> String -> [IO, Throw String] Unit
+recovery: (binaries: String) -> (account: String) -> (root: String) -> [IO, Throw String] Unit
 recovery binaries account root = do
   let server = binaries <> "/server"
   let pin = root <> "/trusted.pub"
@@ -100,7 +100,7 @@ recovery binaries account root = do
     client address copy "recovered")
 
 -- | The server's recovery command deletes every grant or changes nothing.
-rolled-back: String -> String -> String -> String -> String -> String -> [IO, Throw String] Unit
+rolled-back: (server: String) -> (copy: String) -> (blob: String) -> (older: String) -> (latest: String) -> (pin: String) -> [IO, Throw String] Unit
 rolled-back server copy blob older latest pin = with-database copy (\db -> do
   let counts = "SELECT (SELECT count(*) FROM session_v1), (SELECT count(*) FROM ticket_v1)"
   let recovers status did cid key = exits-with status copy server ["recover", did, cid, key]
@@ -126,7 +126,7 @@ rolled-back server copy blob older latest pin = with-database copy (\db -> do
   recovers 0 test-did latest pin)
 
 -- | The operator's script also replaces the secrets, if the head is right.
-replaced-secrets: String -> String -> String -> String -> String -> String -> [IO, Throw String] Unit
+replaced-secrets: (binaries: String) -> (account: String) -> (copy: String) -> (older: String) -> (latest: String) -> (pin: String) -> [IO, Throw String] Unit
 replaced-secrets binaries account copy older latest pin = do
   let script = binaries <> "/recover.sh"
   let secrets = ["access.token", "app-password"]

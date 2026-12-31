@@ -26,7 +26,7 @@ export cases, besieged
 places: Nat
 places = 64
 
-write: String -> String -> String -> [IO, Throw String] Unit
+write: (address: String) -> (token: String) -> (text: String) -> [IO, Throw String] Unit
 write address token text = do
   _ <- post address "putRecord" token (note "one" text) 200
   ()
@@ -136,7 +136,7 @@ siege = with-account (\account -> serve account (\address -> do
 
 -- | Write 14 large records in one commit, so that its event takes 840 kB. The
 -- number makes their text differ from the last ones.
-bulk: String -> String -> (operation: String) -> Nat -> [IO, Throw String] Unit
+bulk: (address: String) -> (token: String) -> (operation: String) -> Nat -> [IO, Throw String] Unit
 bulk address token operation number = do
   let value = text-record (string/repeat 60000 "x" <> nat-to-string number)
   let one key = batch-step operation [("rkey", JStr (nat-to-string key)), ("value", value)]
@@ -145,7 +145,7 @@ bulk address token operation number = do
 
 -- | Send one large event to a subscriber that reads. Gives its size, and in
 -- milliseconds how long the request took and how long the event took after it.
-large-event: String -> String -> Socket -> Nat -> [IO, Throw String] (Nat, U64, U64)
+large-event: (address: String) -> (token: String) -> Socket -> Nat -> [IO, Throw String] (Nat, U64, U64)
 large-event address token reader number = do
   start <- monotonic-ns
   bulk address token "update" number
@@ -158,7 +158,7 @@ large-event address token reader number = do
 -- | Send large events until the server has waited for this many subscribers that
 -- do not read. The buffers between two sockets can hold tens of megabytes. A
 -- request must not wait for two of them. Gives the size of the events.
-until-late: String -> String -> Socket -> (silent: Nat) -> (left: Nat) -> [IO, Throw String] Nat
+until-late: (address: String) -> (token: String) -> Socket -> (silent: Nat) -> (left: Nat) -> [IO, Throw String] Nat
 until-late address token reader silent left =
   if silent == 0 then 0
   else if left == 0 then throw "a subscriber that stops reading never holds the server up"

@@ -56,7 +56,7 @@ exported directory = do
   expect "the directory lists its operations" (http/status response == 200)
   http/body response
 
-refused: String -> String -> String -> Json -> [IO, Throw String] Unit
+refused: (directory: String) -> (file: String) -> (name: String) -> Json -> [IO, Throw String] Unit
 refused directory file name json = do
   save file json
   (code, output) <- status-of ".work/plc" ["submit", file, directory] ""
@@ -65,7 +65,7 @@ refused directory file name json = do
   expect (name <> " never reaches the directory") (held == string/to-bytes "")
 
 -- | A file that differs in any way from what was signed is not sent.
-tampered: String -> String -> Json -> [IO, Throw String] Unit
+tampered: (directory: String) -> (file: String) -> Json -> [IO, Throw String] Unit
 tampered directory file signed = do
   operation <- at ["operation"] signed
   keys <- at ["rotationKeys"] operation
