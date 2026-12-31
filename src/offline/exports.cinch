@@ -30,6 +30,7 @@ sealed = [
   ("head", ["Head"]),
   ("identifiers", ["RecordKey", "Tid", "Did", "ServiceDid", "Handle", "Hostname", "Nsid"]),
   ("news", ["Merged", "Release"]),
+  ("possession", ["Sender"]),
   ("record", ["Record"]),
   ("repository", ["VerifiedRepo", "Draft"]),
   ("scopes", ["Permissions"]),

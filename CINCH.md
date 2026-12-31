@@ -48,7 +48,7 @@ These points add to the guide or say how podunk applies it.
 | To see                                            | Read                                                                   |
 | ------------------------------------------------- | ---------------------------------------------------------------------- |
 | a type that only its parser can make              | `Nsid` in src/identifiers.cinch                                        |
-| a check that gives its caller evidence            | `operator` in src/credentials.cinch, `set-status` in src/account.cinch |
+| a check that gives its caller evidence            | `sender` in src/possession.cinch, `mint` in src/tokens.cinch           |
 | a length or a limit proved in a type              | `slice` in src/buffer.cinch, `ClockId` in src/identifiers.cinch        |
 | a type parameter that exists only for the checker | `Table` in src/tickets.cinch                                           |
 | JSON instances, derived and written by hand       | `Grant` in src/grants.cinch, `Did` in src/identifiers.cinch            |

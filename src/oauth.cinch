@@ -7,7 +7,6 @@ import data/option as option
 import data/result as result
 import data/string as string
 import database (Database)
-import dpop (Thumbprint)
 import forms
 import grants
 import identifiers
@@ -53,22 +52,22 @@ handle-endpoint context endpoint request = case (req-method request, endpoint) o
     form <-? result/from-option InvalidRequest (parse-form request)
     decide context request form
   ("POST", PushRequest) -> do
-    (key, form) <-? signed-form context request
-    push context key form
+    (from, form) <-? signed-form context request
+    push context from form
   ("POST", Token) -> do
-    (key, form) <-? signed-form context request
-    exchange context key form
+    (from, form) <-? signed-form context request
+    exchange context from form
   ("POST", Revoke) -> do
-    (key, form) <-? signed-form context request
-    revoke context key form
+    (from, form) <-? signed-form context request
+    revoke context from form
   _ -> Err InvalidRequest
 
--- | A form, with the key that the client proved it holds.
-signed-form: Context -> WireRequest -> [IO] Result Failure (Thumbprint, url/Values)
+-- | A form, with evidence of the key that its sender holds.
+signed-form: Context -> WireRequest -> [IO] Result Failure (Sender, url/Values)
 signed-form context request = do
   form <-? result/from-option InvalidRequest (parse-form request)
-  key <-? bound-key context AuthorizationServer request None
-  Ok (key, form)
+  from <-? sender context None request
+  Ok (from, form)
 
 -- | What a request's access token allows.
 granted: Database -> String -> Did -> WireRequest -> [IO] Result WireResponse Permissions

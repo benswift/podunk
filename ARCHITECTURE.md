@@ -51,7 +51,9 @@ and Caddy to the package.
 A check of who is asking returns a value that only its own module can make:
 `Operator` from src/credentials.cinch, `LiveSession` from src/session.cinch or
 the `Permissions` of a grant. An `Owner` is one of the first two. The functions
-that change the account or forward a query for it take one of these values.
+that change the account or forward a query for it take one of these values. In
+the same way, a token can only be issued to a `Sender` from
+src/possession.cinch, which is evidence that a client holds its key.
 
 Each subsystem has its own error type. src/handlers.cinch maps them to XRPC
 errors, src/oauth.cinch to OAuth errors and src/server.cinch to exit codes.

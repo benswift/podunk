@@ -6,11 +6,11 @@ import credentials
 import data/option as option
 import data/result as result
 import data/string as string
-import dpop (Thumbprint)
 import effect/random as random
 import forms
 import grants
 import identifiers
+import possession (Sender, sender-key)
 import raw-json (object)
 import reply
 import scopes
@@ -24,9 +24,9 @@ import tickets
 export push, show, decide
 
 -- | Store a client's request and name it with a URI.
-push: Context -> Thumbprint -> url/Values -> [IO] Result Failure WireResponse
-push context key form = do
-  item <-? result/from-option InvalidRequest (parse-pushed context key form)
+push: Context -> Sender -> url/Values -> [IO] Result Failure WireResponse
+push context from form = do
+  item <-? result/from-option InvalidRequest (parse-pushed context from form)
   accepted <- is-accepted item.client item.redirect item.scope
   _ <-? expect accepted InvalidRequest
   random <- random/hex 24
@@ -34,8 +34,8 @@ push context key form = do
   _ <-? store context requests uri item
   Ok (private-reply 201 (object [("request_uri", JStr uri), ("expires_in", JNum (to-int requests.lifetime))]))
 
-parse-pushed: Context -> Thumbprint -> url/Values -> Option Pending
-parse-pushed context key form = do
+parse-pushed: Context -> Sender -> url/Values -> Option Pending
+parse-pushed context from form = do
   _ <-? ensure (param form "response_type" == Some "code" && param form "code_challenge_method" == Some "S256")
   client <-? client-param form
   scope-text <-? param form "scope"
@@ -44,7 +44,7 @@ parse-pushed context key form = do
   pkce <-? param form "code_challenge"
   state <-? param form "state"
   _ <-? ensure (is-unreserved 43 43 pkce && is-unreserved 1 256 state)
-  Some (Pending { issuer = context.origin, client, scope, key, pkce, redirect, state })
+  Some (Pending { issuer = context.origin, client, scope, key = sender-key from, pkce, redirect, state })
 
 -- | The stored request that a page or decision refers to, with its URI.
 named-request: Context -> url/Values -> [IO] Result Failure (String, Pending)

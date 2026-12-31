@@ -11,10 +11,10 @@ import strings (cut, decode-base64url)
 import text/json as json
 import text/json/types (FromJSON, ToJSON, string-value)
 
-export Thumbprint, render-thumbprint, Expected (..), Proof (..), proof-nonce, verify-proof
+export Thumbprint, render-thumbprint, Expected (..), Proof (..), verify-proof
 
 -- | What a proof must be bound to.
-data Expected = { method: String, url: String, nonce: String, now: Nat, access: Option String }
+data Expected = { method: String, url: String, now: Nat, access: Option String }
 
 -- | The RFC 7638 name of a client's key.
 data Thumbprint
@@ -30,9 +30,9 @@ instance ToJSON_Thumbprint: ToJSON Thumbprint
 instance FromJSON_Thumbprint: FromJSON Thumbprint
   parse-json value = from-text "thumbprint" (\text -> Some (Thumbprint text)) value
 
--- | A verified proof. The caller must still match the key with the grant and
--- consume the ID atomically before it authorises anything.
-data Proof = { key: Thumbprint, id: String }
+-- | A verified proof. The caller must still match the key with the grant, and
+-- consume the nonce and the ID atomically, before it authorises anything.
+data Proof = { key: Thumbprint, nonce: String, id: String }
 
 -- | How many seconds a proof stays valid, and how far ahead its clock may be.
 max-age: Int
@@ -87,7 +87,7 @@ header-ok header =
 
 claims-ok: Expected -> Json -> Bool
 claims-ok expected claims =
-  has claims "htm" expected.method && has claims "htu" expected.url && has claims "nonce" expected.nonce &&
+  has claims "htm" expected.method && has claims "htu" expected.url &&
     (case expected.access of
       None -> absent "ath" claims
       Some token -> has claims "ath" (url-hash token))
@@ -95,7 +95,8 @@ claims-ok expected claims =
 verify-proof: Expected -> String -> Option Proof
 verify-proof expected jwt = do
   parts <-? split jwt
-  _ <-? ensure (expected.nonce /= "" && header-ok parts.header && claims-ok expected parts.claims)
+  _ <-? ensure (header-ok parts.header && claims-ok expected parts.claims)
+  nonce <-? text-field "nonce" parts.claims
   id <-? text-field "jti" parts.claims
   _ <-? ensure (id /= "" && string/byte-length id <= 256)
   stamp <-? field "iat" parts.claims
@@ -105,11 +106,4 @@ verify-proof expected jwt = do
   jwk <-? field "jwk" parts.header
   (public, key) <-? public-jwk jwk
   _ <-? ensure (ecdsa/verify public (sha256-bytes (string/to-bytes parts.signed)) parts.sig)
-  Some (Proof { key, id })
-
--- | The nonce a proof claims. It is untrusted until `verify-proof` succeeds
--- and the nonce is consumed.
-proof-nonce: String -> Option String
-proof-nonce jwt = do
-  parts <-? split jwt
-  text-field "nonce" parts.claims
+  Some (Proof { key, nonce, id })

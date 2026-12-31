@@ -27,10 +27,10 @@ possession-check fixture item = do
   thumbprint <-? text-field "thumbprint" fixture
   jwt <-? text-field "jwt" item
   valid <-? bool-field "valid" item
-  let expected = Expected { method = "POST", url, nonce, now = if 0 <= now then nat/from-int now else 0, access = text-field "access" item }
+  let expected = Expected { method = "POST", url, now = if 0 <= now then nat/from-int now else 0, access = text-field "access" item }
   let found = case verify-proof expected jwt of
-        Some verified -> Some (render-thumbprint verified.key)
-        None -> None
+        Some verified | verified.nonce == nonce -> Some (render-thumbprint verified.key)
+        _ -> None
   Some (assert "verdict" (found == (if valid then Some thumbprint else None)))
 
 possession: [IO] List test/Case

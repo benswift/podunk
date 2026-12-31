@@ -11,7 +11,7 @@ import reply
 import text/http (WireRequest, WireResponse, req-method, req-path, resp-with-header)
 import tickets
 
-export bound-key, challenge
+export Sender, sender-key, sender, challenge
 
 -- | Nonces this server gave out, with the origin they are for.
 nonces: Table String
@@ -21,30 +21,34 @@ nonces = Table { prefix = "nonce:", lifetime = 120 }
 replays: Table String
 replays = Table { prefix = "jti:", lifetime = 120 }
 
--- | The proof in a request, with the nonce it signs. `access` is the token
--- that it must name, if there is one.
-presented: Context -> WireRequest -> Option String -> Option (String, Proof)
-presented context request access = do
+-- | Evidence that whoever sent a request holds this key. Only `sender` makes one.
+data Sender
+  | Sender Thumbprint
+
+sender-key: Sender -> Thumbprint
+sender-key (Sender key) = key
+
+-- | The proof in a request.
+presented: Context -> Option String -> WireRequest -> Option Proof
+presented context access request = do
   jwt <-? single-header request "DPoP"
-  nonce <-? proof-nonce jwt
-  verified <-? verify-proof (Expected {
+  verify-proof (Expected {
     method = req-method request,
     url = string/concat context.origin (req-path request),
-    nonce,
     now = context.now,
     access }) jwt
-  Some (nonce, verified)
 
--- | The key behind a valid proof that has not been used before.
-bound-key: Context -> Role -> WireRequest -> Option String -> [IO] Result Failure Thumbprint
-bound-key context role request access = do
-  let unproven = ProofNeeded role
-  (nonce, verified) <-? result/from-option unproven (presented context request access)
-  origin <-? map-err (ticket-failure unproven) (consume context.database nonces nonce context.now)
+-- | The holder of a key, by a valid proof that has not been used before. A
+-- request for a resource gives the access token, which the proof has to name.
+sender: Context -> Option String -> WireRequest -> [IO] Result Failure Sender
+sender context access request = do
+  let unproven = ProofNeeded (maybe AuthorizationServer (const ResourceServer) access)
+  verified <-? result/from-option unproven (presented context access request)
+  origin <-? map-err (ticket-failure unproven) (consume context.database nonces verified.nonce context.now)
   _ <-? expect (origin == context.origin) unproven
   let name = string/concat-all [render-thumbprint verified.key, ":", verified.id]
   _ <-? map-err (ticket-failure unproven) (issue context.database replays name "seen" context.now)
-  Ok verified.key
+  Ok (Sender verified.key)
 
 -- | Ask for a proof with a new nonce.
 challenge: Context -> Role -> [IO] Option WireResponse
