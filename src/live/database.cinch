@@ -1,67 +1,58 @@
 -- SQL on the database of an account, while its server runs or after.
+import algebra/semigroup ((<>))
 import attestation (proof-size)
-import buffer
-import data/bytes as bytes
-import data/bytes/build as build
-import data/nat as nat
 import data/string as string
-import effect/throw (Throw, try-throw)
-import foreign/managed (with-alive)
+import effect/throw (Throw, throw)
 import live/harness
+import sqlite (Conn, Error, ReadWrite, Text, Value)
+import sqlite as sqlite
+import text/show (show)
 
-export Database, with-database, sql, sql-bytes, gives-head, pause
-
-data Database
-  | Database: I64 -> Database
-
-foreign import ccall "test_open" open-raw: I64 -> [IO] I64
-foreign import ccall "test_close" close-raw: I64 -> [IO] I64
-foreign import ccall "test_sql" sql-raw: I64 -> I64 -> I64 -> I64 -> [IO] I64
-foreign import ccall "test_pause" pause-raw: I64 -> [IO] I64
-
--- | Text for C, which ends in a zero byte.
-c-text: String -> Bytes
-c-text text = build/concat [string/to-bytes text, bytes/new 1]
+export with-database, script, sql, blob, gives-head, pause
 
 -- | Run an action with the database in an account folder open.
-with-database: forall a. String -> (Database -> [IO, Throw String] a) -> [IO, Throw String] a
+with-database: forall a. String -> (Ref (Conn ReadWrite) -> [IO, Throw String] a) -> [IO, Throw String] a
 with-database folder action = do
-  let name = c-text (string/concat folder "/repo.sqlite")
-  opened <- with-alive name (open-raw (bytes-data name))
-  expect "the database opens" (opened /= 0)
-  outcome <- try-result (action (Database opened))
-  status <- close-raw opened
-  result <- try-throw outcome
-  expect "the database closes" (status == 0)
-  result
+  using db <- good (sqlite/open (folder <> "/repo.sqlite")) with sqlite/close
+  action db
 
--- | The result of some statements: "|" between columns and a newline
--- between rows. A value can hold any bytes.
-sql-bytes: Database -> String -> [IO, Throw String] Bytes
-sql-bytes (Database db) statements = do
-  let text = c-text statements
-  let out = bytes/new 8000000
-  size <- with-alive text (with-alive out (sql-raw db (bytes-data text) (bytes-data out) (bytes/len-i64 out)))
-  need (string/concat "SQL failed: " statements) (do
-    count <-? nat/checked-from-i64 size
-    raw <-? try-slice out 0 count
-    Some raw)
+-- | Run statements that give no rows.
+script: Ref (Conn ReadWrite) -> String -> [IO, Throw String] Unit
+script db statements = good (sqlite/exec-script db statements)
 
-sql: Database -> String -> [IO, Throw String] String
-sql db statements = do
-  raw <- sql-bytes db statements
-  need "SQL returns text" (string/from-bytes raw)
+-- | The rows of a query, with "|" between columns and a newline between rows.
+sql: Ref (Conn ReadWrite) -> String -> [IO, Throw String] String
+sql db query = do
+  rows <- good (sqlite/query db (sqlite/dynamic query (\row -> sqlite/all-from sqlite/value row 0)) [])
+  string/join (map (\row -> string/join (map shown row) "|") rows) "\n"
+
+shown: Value -> String
+shown value = case value of
+  Text words -> words
+  _ -> show value
+
+-- | The blob that a query gives.
+blob: Ref (Conn ReadWrite) -> String -> [IO, Throw String] Bytes
+blob db query = good (sqlite/query-unique db (sqlite/dynamic query (\row -> sqlite/blob row 0)) [])
+
+good: forall a. Result Error a %1 -> [Throw String] a
+good outcome = case outcome of
+  Ok value -> value
+  Err failed -> throw (sqlite/explain failed)
 
 -- | Check that the last event has the commit of the head. Its CID starts 14
 -- bytes into the archive, which follows the ML-DSA signature.
-gives-head: Database -> [IO, Throw String] Unit
+gives-head: Ref (Conn ReadWrite) -> [IO, Throw String] Unit
 gives-head db = do
   found <- sql db (string/concat-all [
     "SELECT instr((SELECT body FROM event_v1 ORDER BY seq DESC LIMIT 1),",
     " (SELECT substr(archive, ", nat-to-string (proof-size + 15), ", 36) FROM head_v1)) > 0"])
   expect "the last event gives the head" (found == "1")
 
-pause: I64 -> [IO] Unit
+-- The library's sleep is for tasks, which can be cancelled.
+foreign import ccall "usleep" usleep: (microseconds: U32) -> [IO] I32
+
+pause: (milliseconds: U32) -> [IO] Unit
 pause milliseconds = do
-  _ <- pause-raw milliseconds
+  _ <- usleep (saturating-mul-u32 milliseconds 1000)
   ()

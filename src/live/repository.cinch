@@ -30,6 +30,7 @@ import record
 import repo-path
 import repository (VerifiedRepo, verify-repo)
 import signatures
+import sqlite (Conn, ReadWrite)
 import strings (strip-prefix)
 import text/base64 as base64
 import text/hex as hex
@@ -241,11 +242,11 @@ capture address account records = do
     Capture { head, seq, time, event, archive, records })
 
 -- | The time of a commit event and its stored bytes.
-commit-at: Database -> String -> [IO, Throw String] (String, Bytes)
+commit-at: Ref (Conn ReadWrite) -> String -> [IO, Throw String] (String, Bytes)
 commit-at db seq = do
   let row = string/concat-all [" FROM event_v1 WHERE kind = 'commit' AND seq = ", seq]
   time <- sql db ("SELECT time" <> row)
-  event <- sql-bytes db ("SELECT body" <> row)
+  event <- blob db ("SELECT body" <> row)
   (time, event)
 
 -- | The DER prefix of an ML-DSA-65 SubjectPublicKeyInfo, which ends with
@@ -291,7 +292,7 @@ unverified check = do
 -- | The database holds the event of each capture, and the last one gives the
 -- head. Three opening events and the three writes in `workflow` come before the
 -- captures.
-recorded: Database -> List Capture -> [IO, Throw String] Unit
+recorded: Ref (Conn ReadWrite) -> List Capture -> [IO, Throw String] Unit
 recorded db captures = do
   let rows = nat-to-string (length-nat captures + 5)
   numbers <- sql db "SELECT count(*), max(seq) - min(seq) + 1 FROM event_v1"
@@ -299,7 +300,7 @@ recorded db captures = do
   each (kept db) captures
   gives-head db
 
-kept: Database -> Capture -> [IO, Throw String] Unit
+kept: Ref (Conn ReadWrite) -> Capture -> [IO, Throw String] Unit
 kept db item = do
   (time, event) <- commit-at db item.seq
   expect (string/concat-all ["event ", item.seq, " keeps its time and body"]) (time == item.time && event == item.event)
@@ -307,11 +308,10 @@ kept db item = do
 -- | Fail a write inside SQLite, which must leave the head and the events alone.
 rolled-back: String -> String -> String -> List Capture -> String -> [IO, Throw String] Unit
 rolled-back address account token captures trigger = with-database account (\db -> do
-  _ <- sql db (string/concat-all ["CREATE TRIGGER fail_write ", trigger, " BEGIN SELECT RAISE(ABORT, 'rollback'); END"])
+  script db (string/concat-all ["CREATE TRIGGER fail_write ", trigger, " BEGIN SELECT RAISE(ABORT, 'rollback'); END"])
   _ <- post address "deleteRecord" token (object (members-at "self")) 500
   recorded db captures
-  _ <- sql db "DROP TRIGGER fail_write"
-  ())
+  script db "DROP TRIGGER fail_write")
 
 with-target: String -> List (String, Json) -> Json
 with-target key added = object (concat [members-at key, added])
@@ -497,19 +497,15 @@ hybrid-tls account address = do
 tampered: String -> String -> [IO, Throw String] Unit
 tampered account program = do
   let start = ["local", test-did]
-  packed <- with-database account (\db -> sql-bytes db "SELECT archive FROM head_v1")
+  packed <- with-database account (\db -> blob db "SELECT archive FROM head_v1")
   sig <- load-bytes (account <> "/backup.sig")
   car <- load-bytes (account <> "/backup.car")
   expect "the head is a signature and an archive" (packed == build/concat [sig, car])
-  with-database account (\db -> do
-    _ <- sql db (string/concat-all [
+  with-database account (\db -> script db (string/concat-all [
       "CREATE TABLE saved AS SELECT archive FROM head_v1;",
-      "UPDATE head_v1 SET archive = CAST(iif(substr(archive, 1, 1) = x'00', x'01', x'00') || substr(archive, 2) AS BLOB)"])
-    ())
+      "UPDATE head_v1 SET archive = CAST(iif(substr(archive, 1, 1) = x'00', x'01', x'00') || substr(archive, 2) AS BLOB)"]))
   exits-with 4 account program start
-  with-database account (\db -> do
-    _ <- sql db "UPDATE head_v1 SET archive = (SELECT archive FROM saved); DROP TABLE saved"
-    ())
+  with-database account (\db -> script db "UPDATE head_v1 SET archive = (SELECT archive FROM saved); DROP TABLE saved")
   let pin = account <> "/mldsa.pub"
   trusted <- load-bytes pin
   changed <- with-first-changed trusted

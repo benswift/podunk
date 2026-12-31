@@ -177,7 +177,7 @@ expiring-tickets = with-account (\account -> inside account (do
   gives "SELECT count(*) FROM ticket_v1" "3"
   both <- tickets/consume-pair database short "b" (at 130)
   expect "a ticket takes the other one with it" (is-some (to-option both))
-  gives "SELECT value FROM ticket_v1" "\"other\""))
+  gives "SELECT CAST(value AS TEXT) FROM ticket_v1" "\"other\""))
 
 is-missing: forall a. Result tickets/TicketError a -> Bool
 is-missing outcome = case outcome of

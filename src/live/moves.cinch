@@ -58,9 +58,9 @@ migration = with-folder (\root -> do
   absent (account <> "/repo.sqlite")
   store pin trusted
   with-database account (\db -> do
-    _ <- sql db "BEGIN EXCLUSIVE"
+    script db "BEGIN EXCLUSIVE"
     importing 5 good
-    _ <- sql db "ROLLBACK"
+    script db "ROLLBACK"
     importing 0 good
     importing 6 good
     kinds <- sql db "SELECT group_concat(kind) FROM event_v1"
@@ -132,17 +132,13 @@ older-tables = with-account (\account -> do
   let older = string/concat-all [schema, "ATTACH '", account, "/new.sqlite' AS new;",
         "INSERT INTO head_v1 VALUES(1, x'01'); UPDATE head_v1 SET archive = x'02';",
         "UPDATE head_v1 SET archive = (SELECT archive FROM new.head_v1);"]
-  with-database account (\db -> do
-    _ <- sql db older
-    ())
+  with-database account (\db -> script db older)
   serve account (\address -> stream address account "older" [])
   converted <- with-database account (\db -> sql db tables)
   expect "only the present tables are left" (converted == expected)
   run "rm" [account <> "/repo.sqlite"]
   -- A deactivated account from 0.1.0, which had one table less.
-  with-database account (\db -> do
-    _ <- sql db (older <> "UPDATE account_v1 SET active = 0; DROP TABLE commit_event_v1")
-    ())
+  with-database account (\db -> script db (older <> "UPDATE account_v1 SET active = 0; DROP TABLE commit_event_v1"))
   serve account (\address -> do
     hidden <- query address "sync.getRepo" owner 400
     fails-with "RepoDeactivated" hidden)
@@ -150,9 +146,7 @@ older-tables = with-account (\account -> do
   expect "a deactivated account says only that" (left == "5|deactivated,identity")
   -- An earlier version that opens this database counts from 1 again, and leaves
   -- the events that it doesn't know.
-  with-database account (\db -> do
-    _ <- sql db (schema <> "UPDATE account_v1 SET active = 1")
-    ())
+  with-database account (\db -> script db (schema <> "UPDATE account_v1 SET active = 1"))
   serve account (\address -> do
     _ <- query address "sync.getLatestCommit" owner 200
     ())
@@ -162,10 +156,10 @@ older-tables = with-account (\account -> do
 -- | Everything that an account's database holds beside its open logins.
 holdings: String
 holdings = string/concat-all [
-  "SELECT hex(archive) FROM head_v1; SELECT seq, time, kind, hex(body) FROM event_v1;",
-  "SELECT active FROM account_v1; SELECT hex(document) FROM identity_v1;",
-  "SELECT hex(access), hex(refresh), access_exp, refresh_exp FROM session_v1;",
-  "SELECT seq FROM sqlite_sequence"]
+  "SELECT (SELECT hex(archive) FROM head_v1), (SELECT active FROM account_v1), (SELECT hex(document) FROM identity_v1),",
+  " (SELECT group_concat(concat_ws(' ', seq, time, kind, hex(body))) FROM event_v1),",
+  " (SELECT group_concat(concat_ws(' ', hex(access), hex(refresh), access_exp, refresh_exp)) FROM session_v1),",
+  " (SELECT group_concat(seq) FROM sqlite_sequence)"]
 
 -- | 0.3.0 had the tables of a new account, without a record of the migrations
 -- that lead to them. A server adds that record and changes nothing else. It
@@ -181,7 +175,7 @@ unrecorded = with-account (\account -> do
   run "mv" [account <> "/repo.sqlite", account <> "/new.sqlite"]
   schema <- load-text "fixtures/storage-0.3.0.sql"
   before <- with-database account (\db -> do
-    _ <- sql db (string/concat-all [schema, "ATTACH '", account, "/new.sqlite' AS new;",
+    script db (string/concat-all [schema, "ATTACH '", account, "/new.sqlite' AS new;",
       "INSERT INTO head_v1 SELECT * FROM new.head_v1; INSERT INTO event_v1 SELECT * FROM new.event_v1;",
       "INSERT INTO session_v1 SELECT * FROM new.session_v1; INSERT INTO identity_v1 SELECT * FROM new.identity_v1"])
     sql db holdings)
@@ -192,14 +186,13 @@ unrecorded = with-account (\account -> do
     let record = "SELECT group_concat(name) FROM _cinch_migrations"
     made <- sql db record
     expect ("the migrations are recorded: " <> made) (made == "0001-first,0002-commits,0003-events")
-    _ <- sql db "INSERT INTO _cinch_migrations VALUES (4, '0004-later', '', '')"
+    script db "INSERT INTO _cinch_migrations VALUES (4, '0004-later', '', '')"
     program <- server-path
     exits-with 4 account program ["local", test-did]
     exits-with 5 account program ["create", test-did]
     kept <- sql db holdings
     expect "a later version's account is as it was" (kept == before)
-    _ <- sql db "DELETE FROM _cinch_migrations WHERE number = 4"
-    ())
+    script db "DELETE FROM _cinch_migrations WHERE number = 4")
   serve account (\address -> do
     _ <- query address "repo.getRecord" (record-at test-did "one") 200
     _ <- post address "putRecord" access (note "two" "second") 200

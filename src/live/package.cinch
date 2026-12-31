@@ -115,11 +115,11 @@ rolled-back server copy blob older latest pin = with-database copy (\db -> do
   store blob shorter
   recovers 8 test-did latest pin
   store blob image
-  _ <- sql db "CREATE TRIGGER stop_recovery BEFORE DELETE ON ticket_v1 BEGIN SELECT RAISE(ABORT,'rollback'); END"
+  script db "CREATE TRIGGER stop_recovery BEFORE DELETE ON ticket_v1 BEGIN SELECT RAISE(ABORT,'rollback'); END"
   recovers 5 test-did latest pin
   same-counts <- sql db counts
   expect "a failed recovery deletes nothing" (same-counts == initial)
-  _ <- sql db "DROP TRIGGER stop_recovery"
+  script db "DROP TRIGGER stop_recovery"
   recovers 0 test-did latest pin
   none <- sql db counts
   expect "a recovery deletes every grant" (none == "0|0")

@@ -19,8 +19,6 @@ case "$target" in
         # With the precompiled library, this program refers to a function that
         # nothing defines. See "Building" in CINCH.md.
         export CINCH_BASE_ARTIFACT=0
-        clang -Wall -Wextra -Werror -I"${SQLITE_INCLUDE:-.work/sqlite/usr/include}" -c native/testing.c -o .work/testing.o
-        set -- "$@" --native-object .work/testing.o
         database=yes
         ;;
     *) database= ;;

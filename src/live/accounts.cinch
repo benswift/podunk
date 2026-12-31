@@ -39,13 +39,12 @@ unreadable-sessions: String -> String -> String -> [IO, Throw String] Unit
 unreadable-sessions address account access = do
   _ <- post address "deleteRecord" "unknown" empty 401
   with-database account (\db -> do
-    _ <- sql db (string/concat-all [
+    script db (string/concat-all [
       "ALTER TABLE session_v1 RENAME TO kept;",
       "CREATE VIEW session_v1 AS SELECT abs(-9223372036854775807 - 1) AS access,",
       " access_exp, refresh, refresh_exp FROM kept"])
     _ <- post address "deleteRecord" access empty 500
-    _ <- sql db "DROP VIEW session_v1; ALTER TABLE kept RENAME TO session_v1"
-    ())
+    script db "DROP VIEW session_v1; ALTER TABLE kept RENAME TO session_v1")
   _ <- post address "deleteRecord" access empty 400
   ()
 
@@ -62,12 +61,11 @@ deactivated account login admin address = do
   unreadable-sessions address account access
   _ <- post address "putRecord" access (note "one" "original") 200
   with-database account (\db -> do
-    _ <- sql db "CREATE TRIGGER fail_event BEFORE INSERT ON event_v1 BEGIN SELECT RAISE(ABORT,'rollback'); END"
+    script db "CREATE TRIGGER fail_event BEFORE INSERT ON event_v1 BEGIN SELECT RAISE(ABORT,'rollback'); END"
     _ <- procedure address "deactivateAccount" admin empty 500
     kept <- sql db counts
     expect ("a failed deactivation changes nothing: " <> kept) (kept == "1|1|4")
-    _ <- sql db "DROP TRIGGER fail_event"
-    ())
+    script db "DROP TRIGGER fail_event")
   stream address account "deactivate" []
   hidden <- query address "sync.getRepo" owner 400
   fails-with "RepoDeactivated" hidden
@@ -97,9 +95,7 @@ limited account login admin access address = do
   active <- at ["active"] status
   same "active" active (JBool True)
   -- The earlier requests must not count towards the limits.
-  with-database account (\db -> do
-    _ <- sql db "DELETE FROM rate_v1"
-    ())
+  with-database account (\db -> script db "DELETE FROM rate_v1")
   times 20 (\_ -> ignore (procedure address "deactivateAccount" access empty 401))
   _ <- procedure address "activateAccount" admin empty 429
   times 180 (\_ -> metadata 200 address)
@@ -113,9 +109,9 @@ expired: String -> Json -> String -> [IO, Throw String] Unit
 expired account login address = do
   _ <- procedure address "createSession" "" login 429
   with-database account (\db -> do
-    _ <- sql db "UPDATE rate_v1 SET started=started-61"
+    script db "UPDATE rate_v1 SET started=started-61"
     _ <- procedure address "createSession" "" login 200
-    _ <- sql db "CREATE TRIGGER fail_limit BEFORE UPDATE ON rate_v1 BEGIN SELECT RAISE(ABORT,'rollback'); END"
+    script db "CREATE TRIGGER fail_limit BEFORE UPDATE ON rate_v1 BEGIN SELECT RAISE(ABORT,'rollback'); END"
     before <- sql db "SELECT count(*) FROM session_v1"
     _ <- procedure address "createSession" "" login 503
     after <- sql db "SELECT count(*) FROM session_v1"
@@ -160,14 +156,13 @@ unmade = with-folder (\root -> do
     head)
   let tables = "SELECT group_concat(name || ifnull(sql, ''), ';') FROM sqlite_schema"
   with-database account (\db -> do
-    _ <- sql db "ALTER TABLE head_v1 RENAME TO head_v2"
+    script db "ALTER TABLE head_v1 RENAME TO head_v2"
     before <- sql db tables
     ends 4 ["local", test-did]
     ends 5 ["create", test-did]
     after <- sql db tables
     expect "a later version's tables stay as they are" (after == before)
-    _ <- sql db "ALTER TABLE head_v2 RENAME TO head_v1"
-    ())
+    script db "ALTER TABLE head_v2 RENAME TO head_v1")
   serve account (\address -> do
     kept <- query address "sync.getLatestCommit" owner 200
     same "the head" kept head))

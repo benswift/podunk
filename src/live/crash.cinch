@@ -1,5 +1,5 @@
 -- Killing the server in the middle of a write.
-import data/nat as nat
+import data/machine (u32-to-nat)
 import data/string as string
 import effect/process (child-kill)
 import effect/throw (Throw)
@@ -14,11 +14,10 @@ export killed-writes
 -- | Kill the server this many milliseconds after a write is sent. The write
 -- may be lost or kept, but an earlier one must still be there and the
 -- repository must verify. The server checks it before it answers.
-killed: String -> Nat -> [IO, Throw String] Unit
+killed: String -> U32 -> [IO, Throw String] Unit
 killed account delay = do
-  let name = nat-to-string delay
+  let name = nat-to-string (u32-to-nat delay)
   let safe = string/concat "safe-" name
-  wait <- need "a delay" (nat/checked-to-i64 delay)
   token <- token-of account
   launch <- launch-local account ["local", test-did]
   with-running launch (\running -> do
@@ -28,7 +27,7 @@ killed account delay = do
           "-H", "Content-Type: application/json", "--data", json/print (note (string/concat "cut-" name) name),
           string/concat running.address "/xrpc/com.atproto.repo.createRecord"] }
     with-child curl (\_ -> do
-      pause wait
+      pause delay
       ignore (child-kill running.server 9)))
   with-server launch (\address -> do
     _ <- query address "repo.getRecord" (record-at test-did safe) 200
