@@ -229,13 +229,16 @@ preview day = do
     say (json/print post.record)
     Ok ()) posts
 
--- | An empty bot.stop stops the bot without stopping the server.
+-- | A file called bot.stop stops the bot without stopping the server, even if
+-- the bot can't read it.
 run: List String -> [IO] List (Result Failure Unit)
 run args = case args of
   ["run", did-text, port-text] -> case (parse-did did-text, parse-port port-text) of
     (Some did, Some port) -> do
-      stopped <- read-file "bot.stop"
-      if is-some stopped then [Ok ()] else run-bot did port
+      stop <- fs/metadata (path/from-string "bot.stop")
+      case stop of
+        Err fs/NotFound -> run-bot did port
+        _ -> [Ok ()]
     _ -> [Err BadArguments]
   ["preview", text] -> case date-from-string text of
     Ok day -> do
