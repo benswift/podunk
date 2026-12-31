@@ -81,7 +81,6 @@ failure-response context failure = case failure of
   InvalidClient -> refusal 400 "invalid_client"
   InvalidGrant -> refusal 400 "invalid_grant"
   InvalidToken -> refusal 401 "InvalidToken"
-  InsufficientScope -> refusal 403 "insufficient_scope"
   NotApproved -> private-reply 401 (object [])
   ProofNeeded role -> option/from unavailable (challenge context role)
   Unavailable -> unavailable

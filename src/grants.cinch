@@ -30,7 +30,6 @@ data Failure
   | InvalidClient
   | InvalidGrant
   | InvalidToken
-  | InsufficientScope
   -- | The wrong approval code, or a browser on another site.
   | NotApproved
   -- | No valid proof of possession. The response offers a new nonce.
