@@ -2,18 +2,15 @@
 import algebra/semigroup ((<>))
 import data/bytes as bytes
 import data/string as string
-import foreign/managed (with-alive)
+import text/string-builder (fd-write-all-span)
 
 export say, complain
 
 say: String -> [IO] Unit
 say text = ioWrite (string/to-bytes (text <> "\n"))
 
--- The standard library can't write to standard error.
-foreign import ccall "write" write-raw: I64 -> I64 -> I64 -> [IO] I64
-
 -- | Print a line to standard error.
 complain: String -> [IO] Unit
 complain message = do
   let line = string/to-bytes (message <> "\n")
-  ignore (with-alive line (write-raw 2 (bytes-data line) (bytes/len-i64 line)))
+  ignore (fd-write-all-span 2 line 0 (bytes/len-i64 line))
