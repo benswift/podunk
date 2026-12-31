@@ -3,6 +3,7 @@
 import category/functor ((<$>))
 import cbor (decode, encode)
 import config (read-file)
+import console (say)
 import content
 import data/bytes as bytes
 import data/list (concat, count, indexed, nub)
@@ -34,24 +35,36 @@ root = "vendor/interop/"
 
 -- | A position in a fixture file and its status. JSON indices start at zero
 -- and line numbers at one.
-type Case = (Nat, String)
+type Case = (Nat, Status)
 
 type File = (String, List Case)
 
-states: List String
-states = ["PASS", "FAIL", "UNSUPPORTED", "INAPPLICABLE", "ERROR"]
+data Status
+  | Pass
+  | Fail
+  -- | Nothing here reads this kind of fixture.
+  | Unsupported
+  -- | The fixture or a library, not the answer, was at fault.
+  | Error
+  deriving (Eq)
+
+states: List Status
+states = [Pass, Fail, Unsupported, Error]
+
+label: Status -> String
+label state = case state of
+  Pass -> "PASS"
+  Fail -> "FAIL"
+  Unsupported -> "UNSUPPORTED"
+  Error -> "ERROR"
 
 -- | The report still counts these as FAIL. Any other failure, or one of these
 -- starting to pass, makes the run fail.
 known-discrepancies: List String
 known-discrepancies = ["syntax/nsid_syntax_valid.txt:4"]
 
--- | None means that the fixture or a library, not the answer, was at fault.
-status: Option Bool -> String
-status result = case result of
-  Some True -> "PASS"
-  Some False -> "FAIL"
-  None -> "ERROR"
+status: Option Bool -> Status
+status result = maybe Error (\good -> if good then Pass else Fail) result
 
 agrees: Bool -> Option Bool -> Option Bool
 agrees expected found = (\verdict -> verdict == expected) <$> found
@@ -61,9 +74,9 @@ data References = { catalog: Option Catalog, points: Option Json, proofs: Option
 
 -- Cases by fixture file.
 
-check-text: String -> Bool -> String -> String
+check-text: String -> Bool -> String -> Status
 check-text kind valid line = case reader kind of
-  None -> "UNSUPPORTED"
+  None -> Unsupported
   Some read -> status (agrees valid (read line))
 
 -- | The upstream generator encodes the height in the collection name.
@@ -188,7 +201,7 @@ json-cases references name listed = case name of
   _ ->
     if string-starts-with "lexicon/" name then
       plain (\item -> agrees (string-ends-with "-valid.json" name) (check-lexicon references item)) listed
-    else map (\(at, _) -> (at, "UNSUPPORTED")) (plain (\_ -> None) listed)
+    else map (\(at, _) -> (at, Unsupported)) (plain (\_ -> None) listed)
 
 text-cases: String -> List String -> List Case
 text-cases name lines =
@@ -276,19 +289,19 @@ load-references names = do
 all-cases: List File -> List Case
 all-cases files = concat-map snd files
 
-tally: String -> List Case -> Nat
+tally: Status -> List Case -> Nat
 tally state cases = count (\(_, found) -> found == state) cases
 
 row: String -> List Case -> String
-row label cases = string/concat-all [
-  "| ", label, " | ", string/join (map nat-to-string (length-nat cases : map (\state -> tally state cases) states)) " | ", " |"]
+row name cases = string/concat-all [
+  "| ", name, " | ", string/join (map nat-to-string (length-nat cases : map (\state -> tally state cases) states)) " | ", " |"]
 
 table: String -> List (String, List Case) -> List String
 table heading rows =
   append [
-    string/concat-all ["| ", heading, " | Total | ", string/join states " | ", " |"],
-    string/concat "|---|" (string/repeat 6 "---:|")]
-    (map (\(label, cases) -> row label cases) rows)
+    string/concat-all ["| ", heading, " | Total | ", string/join (map label states) " | ", " |"],
+    string/concat-all ("|---|---:|" : map (\_ -> "---:|") states)]
+    (map (\(name, cases) -> row name cases) rows)
 
 area: String -> String
 area name = maybe name fst (cut "/" name)
@@ -301,7 +314,7 @@ area-rows files =
     [("Total", all-cases files)]
 
 -- | The cases with one of the given statuses, as `file:position`.
-positions: List String -> List File -> List (String, String)
+positions: List Status -> List File -> List (Status, String)
 positions wanted files = concat-map (\(name, cases) ->
   filter-map (\(at, state) ->
     if elem state wanted then Some (state, string/concat-all [name, ":", nat-to-string at]) else None) cases) files
@@ -335,8 +348,8 @@ markdown revision files discrepancies = string/join (concat [
     string/concat-all ["[Official interop fixtures](https://github.com/bluesky-social/atproto-interop-tests/tree/", revision, ")"], "",
     "One case per JSON array element or non-comment, non-empty text line. The manifest uses zero-based JSON indices and one-based line numbers. Lexicon catalogues and the MST generator support the tests. Example key heights come from the levels encoded by the upstream generator.", ""],
   table "Component" (area-rows files),
-  section "Cases requiring review" (map (\(state, at) -> string/concat-all ["- ", state, " `", at, "`"])
-    (positions ["FAIL", "ERROR", "INAPPLICABLE"] files)),
+  section "Cases requiring review" (map (\(state, at) -> string/concat-all ["- ", label state, " `", at, "`"])
+    (positions [Fail, Error] files)),
   section "Specification discrepancies" discrepancies,
   section "Coverage by fixture" (table "File"
     (map (\(name, cases) -> (string/concat-all ["[", name, "](vendor/interop/", name, ")"], cases)) files)),
@@ -365,23 +378,13 @@ manifest: String -> List File -> List String -> Json
 manifest revision files discrepancies = object [
   ("source", JStr "bluesky-social/atproto-interop-tests"),
   ("revision", JStr revision),
-  ("totals", object (map (\state -> (state, JNum (to-int (tally state (all-cases files))))) states)),
+  ("totals", object (map (\state -> (label state, JNum (to-int (tally state (all-cases files))))) states)),
   ("files", object (map (\(name, cases) ->
-    (name, object (map (\(at, state) -> (nat-to-string at, JStr state)) cases))) files)),
-  ("inapplicable_reasons", object []),
+    (name, object (map (\(at, state) -> (nat-to-string at, JStr (label state))) cases))) files)),
   ("discrepancies", foldr (\text rest -> JArr (JStr text) rest) JArrEnd discrepancies)]
 
 save: String -> String -> [IO] Bool
 save name text = is-ok (fs/write (path/from-string name) (string/to-bytes text))
-
-say: String -> [IO] Unit
-say text = ioWrite (string/to-bytes (string/concat text "\n"))
-
-say-all: List String -> [IO] Unit
-say-all lines = say-text (string/concat-all (map (\line -> string/concat line "\n") lines))
-
-say-text: String -> [IO] Unit
-say-text text = ioWrite (string/to-bytes text)
 
 write-report: [IO] Int
 write-report = do
@@ -410,12 +413,13 @@ no-report name = do
 report: String -> List File -> List String -> [IO] Int
 report revision files nsids = do
   let discrepancies = append (long-authorities files nsids) [tree-discrepancy]
-  let failures = map snd (positions ["FAIL", "ERROR"] files)
+  let failures = map snd (positions [Fail, Error] files)
   let known = filter (elem _ failures) known-discrepancies
   let unexpected = append (filter (not-elem _ known-discrepancies) failures) (filter (not-elem _ failures) known-discrepancies)
   text <- save "CONFORMANCE.md" (markdown revision files discrepancies)
   data-file <- save "conformance.json" (string/concat (pretty "" (manifest revision files discrepancies)) "\n")
-  say (row "Total" (all-cases files))
-  say-all (map (string/concat "Known specification discrepancy, still reported as FAIL: ") known)
-  say-all (map (string/concat "Unexpected result: ") unexpected)
+  say (string/join (concat [
+    [row "Total" (all-cases files)],
+    map (string/concat "Known specification discrepancy, still reported as FAIL: ") known,
+    map (string/concat "Unexpected result: ") unexpected]) "\n")
   if text && data-file && is-empty unexpected then 0 else 1
