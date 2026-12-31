@@ -316,8 +316,8 @@ name and kind, and one DELETE RETURNING statement spends a ticket. Issuing
 one deletes expired tickets, and the table holds at most 4,096.
 
 An access token and its refresh token share a grant that includes the hash of
-the access token. One DELETE removes both on refresh or revocation. It needs
-an unexpired ticket and the exact grant. Issuing the replacements takes
+the access token. On refresh or revocation, one DELETE takes an unexpired
+ticket and the other one with the same grant. Issuing the replacements takes
 separate statements, so an interruption can require a new sign-in.
 
 The consent page checks Host and Origin. It never receives the operator's

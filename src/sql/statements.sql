@@ -147,9 +147,8 @@ SELECT value FROM ticket_v1 WHERE id = :id AND expires > :now;
 DELETE FROM ticket_v1 WHERE id = :id AND expires > :now RETURNING value;
 
 -- name: take-pair
--- takes: id BLOB, value BLOB, now INTEGER
-DELETE FROM ticket_v1
-WHERE value = :value AND EXISTS (SELECT 1 FROM ticket_v1 WHERE id = :id AND expires > :now AND value = :value);
+-- takes: id BLOB, now INTEGER
+DELETE FROM ticket_v1 WHERE value = (SELECT value FROM ticket_v1 WHERE id = :id AND expires > :now);
 
 -- name: add-ticket
 -- takes: id BLOB, value BLOB, expires INTEGER

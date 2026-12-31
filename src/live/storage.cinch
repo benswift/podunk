@@ -162,14 +162,13 @@ expiring-tickets = with-account (\account -> inside account (do
   -- Two tickets with one value go together, by the name of either.
   stores "a" "pair" 120
   stores "b" "pair" 125
-  other <- tickets/consume-pair database short "a" "other" 126
-  expect "a pair has the same value" (is-missing other)
-  expired <- tickets/consume-pair database short "a" "pair" 130
+  stores "c" "other" 125
+  expired <- tickets/consume-pair database short "a" 130
   expect "an expired ticket takes nothing" (is-missing expired)
-  gives "SELECT count(*) FROM ticket_v1" "2"
-  both <- tickets/consume-pair database short "b" "pair" 130
+  gives "SELECT count(*) FROM ticket_v1" "3"
+  both <- tickets/consume-pair database short "b" 130
   expect "a ticket takes the other one with it" (is-some (to-option both))
-  gives "SELECT count(*) FROM ticket_v1" "0"))
+  gives "SELECT value FROM ticket_v1" "\"other\""))
 
 is-missing: forall a. Result tickets/TicketError a -> Bool
 is-missing outcome = case outcome of
