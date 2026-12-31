@@ -2,7 +2,6 @@
 -- of each one that can still be used.
 import category/functor ((<$>))
 import check
-import config (read-file)
 import credentials
 import crypto/hmac as hmac
 import data/bytes as bytes
@@ -88,9 +87,12 @@ data Owner
 profile: Parties -> List (String, Json)
 profile parties = [("did", JStr (render-did parties.owner)), ("handle", JStr (render-handle parties.name))]
 
-mint: Bytes -> Parties -> Timestamp -> TokenKind -> [IO] String
-mint secret parties present kind = do
+-- | A new token. The server knows it by its digest and never checks the
+-- signature, so it doesn't keep the key.
+mint: Parties -> Timestamp -> TokenKind -> [IO] String
+mint parties present kind = do
   nonce <- random/hex 16
+  secret <- random/bytes 32
   let (typ, scope) = case kind of
         AccessToken -> ("at+jwt", "com.atproto.access")
         RefreshToken -> ("refresh+jwt", "com.atproto.refresh")
@@ -109,11 +111,9 @@ mint secret parties present kind = do
 -- refresh token.
 issue: Database -> Parties -> Option Bytes -> [IO] Result SessionError Json
 issue database parties replaced = do
-  secret <-? result/from-option SessionUnavailable (read-file "session.key")
-  _ <-? expect (bytes/len secret == 32) SessionUnavailable
   present <- now
-  access-jwt <- mint secret parties present AccessToken
-  refresh-jwt <- mint secret parties present RefreshToken
+  access-jwt <- mint parties present AccessToken
+  refresh-jwt <- mint parties present RefreshToken
   let access = digest access-jwt
   let refresh = digest refresh-jwt
   let access-exp = expiry present AccessToken

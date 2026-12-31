@@ -1,6 +1,6 @@
 #!/bin/sh
 # Run only on a stopped, restored account. Retry the whole operation if
-# interrupted. Each rename is atomic, but the set of three is not.
+# interrupted. Each rename is atomic, but the pair is not.
 set -eu
 umask 077
 if [ "$#" != 4 ]; then
@@ -13,15 +13,14 @@ server="$bindir/server"
 if [ ! -x "$server" ]; then server="$bindir/../.work/server"; fi
 cd -- "$1"
 test -f repo.sqlite
-for file in access.token app-password session.key; do
+for file in access.token app-password; do
     test -f "$file" && test ! -L "$file" || exit 1
 done
 tmp=$(mktemp -d ./.restore.XXXXXXXX)
-trap 'rm -f "$tmp/access.token" "$tmp/app-password" "$tmp/session.key"; rmdir "$tmp"' EXIT
+trap 'rm -f "$tmp/access.token" "$tmp/app-password"; rmdir "$tmp"' EXIT
 openssl rand -hex 32 >"$tmp/access.token"
 openssl rand -hex 32 >"$tmp/app-password"
-openssl rand 32 >"$tmp/session.key"
 "$server" recover "$2" "$3" "$4"
-for file in access.token app-password session.key; do
+for file in access.token app-password; do
     mv -f "$tmp/$file" "./$file"
 done

@@ -44,7 +44,7 @@ head=$(printf '%s' "$before" | sed -n 's/.*"cid":"\([^"]*\)".*/\1/p')
 test -n "$head"
 chmod 644 /tmp/trusted
 runuser -u podunk -- /opt/podunk/bin/recover.sh "$state" "$did" "$head" /tmp/trusted
-for file in access.token app-password session.key; do
+for file in access.token app-password; do
     test "$(stat -c '%U %a' "$state/$file")" = 'podunk 600'
     test "$(sha256sum <"$state/$file")" != "$(sha256sum <"/var/lib/before-restore/$file")"
 done

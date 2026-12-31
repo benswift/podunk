@@ -202,9 +202,9 @@ New accounts have a local handle (default `local.test`) and a random
 credential in `app-password`. Pass a handle as the second argument to
 `tools/init-local.sh` to change the default. For an existing private account,
 stop the server and run `sh tools/init-session.sh .work/account` once.
-Keep the password and `session.key` private. Do not replace the generated
-password with a human password. This prototype stores the 256-bit random
-credential directly. Reads are public to other processes on the host.
+Keep the password private. Do not replace the generated password with a
+human password. This prototype stores the 256-bit random credential
+directly. Reads are public to other processes on the host.
 
 ## Local identity test
 

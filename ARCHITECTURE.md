@@ -204,9 +204,10 @@ microsecond after it, as in the official PDS and Indigo.
 ## Sessions
 
 Each login makes two HS256 JWTs. SQLite stores a SHA-256 digest of each one
-that is still valid. The server looks up the digest of a presented token and
-never reads its claims. An access token lasts two hours. A refresh within 90
-days replaces both digests in one conditional update, and logout deletes the
+that is still valid. The server looks up the digest of a presented token. It
+never reads the claims or checks the signature, so each token has its own key,
+which the server doesn't keep. An access token lasts two hours. A refresh within
+90 days replaces both digests in one conditional update, and logout deletes the
 row. Each login deletes expired sessions.
 
 ## Images

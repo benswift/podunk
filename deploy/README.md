@@ -142,8 +142,8 @@ bin/recover.sh "$restored" "$did" "$expected_cid" "$pinned_public_key"
 
 The command checks the signed head, both local signing keys and linked
 blobs. It clears restored sessions and OAuth grants and replaces the
-operator token, app password and session key. Each file replacement is
-atomic. If interrupted, rerun the command before starting the service.
+operator token and app password. Each file replacement is atomic. If
+interrupted, rerun the command before starting the service.
 A failure requires investigation. Do not substitute values taken from
 the restored directory for the independent pins.
 

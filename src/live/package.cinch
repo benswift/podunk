@@ -129,7 +129,7 @@ rolled-back server copy blob older latest pin = with-database copy (\db -> do
 replaced-secrets: String -> String -> String -> String -> String -> String -> [IO, Throw String] Unit
 replaced-secrets binaries account copy older latest pin = do
   let script = binaries <> "/recover.sh"
-  let secrets = ["access.token", "app-password", "session.key"]
+  let secrets = ["access.token", "app-password"]
   (code, _) <- status-of script [copy, test-did, older, pin] ""
   expect "the script refuses an older head" (code == 4)
   each (\name -> do

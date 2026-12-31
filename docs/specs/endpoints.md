@@ -22,7 +22,7 @@
 | com.atproto.repo.putRecord | local token or DPoP `repo` scope, swapRecord and swapCommit, no commit if nothing changes | TypeScript CAR verification |
 | com.atproto.repo.deleteRecord | local token or DPoP `repo` scope, CID preconditions, no commit if there is no record | rollback, restart and TypeScript CAR verification |
 | OAuth metadata, PAR, authorisation, token, revocation, DPoP getSession | loopback and one pinned HTTPS client, browser consent and identity scope | Chromium, jose, @atproto/oauth-types and OAuthServerAgent |
-| com.atproto.server.createSession | local handle or DID and generated app password | @atproto/api login, HMAC checked with Node |
+| com.atproto.server.createSession | local handle or DID and generated app password | @atproto/api login, claims checked with Node |
 | com.atproto.server.getSession | active access token | @atproto/api |
 | com.atproto.server.refreshSession | rotate both tokens | @atproto/api resume after restart |
 | com.atproto.server.deleteSession | revoke with refresh token | logout and replay checks |
