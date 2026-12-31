@@ -25,15 +25,12 @@ root-text index = render-cid <$> root-cid index
 index-text: List (TreeKey, Cid) -> List (String, String)
 index-text index = map (\(key, cid) -> (render-tree-key key, render-cid cid)) index
 
-by-key: (TreeKey, Cid) -> (TreeKey, Cid) -> Ordering
-by-key (a, _) (b, _) = compare-text (render-tree-key a) (render-tree-key b)
-
 -- | An archive gives back its root and its records in key order.
 restores: Bytes -> String -> List (TreeKey, Cid) -> Option Bool
 restores archive root index = do
   (top, _) <-? read-car archive
   listed <-? read-tree archive
-  Some (render-cid (block-cid top) == root && index-text listed == index-text (sort-by by-key index))
+  Some (render-cid (block-cid top) == root && index-text listed == sort-by (comparing fst) (index-text index))
 
 tree-checks: Json -> Option (List Check)
 tree-checks item = do
@@ -178,9 +175,6 @@ proof-keys = test/Case "a covering proof needs valid keys" (\_ -> [
   assert "1,025 bytes" (is-none (tree/key (string/concat "a.b.c/" (string/repeat 1019 "a")))),
   assert "no slash" (is-none (tree/key "missing-slash"))])
 
-by-path: Json -> Json -> Ordering
-by-path a b = compare-text (option/from "" (text-field "path" a)) (option/from "" (text-field "path" b))
-
 diff-checks: Json -> Option (List Check)
 diff-checks item = do
   before <-? field "before" item
@@ -189,7 +183,7 @@ diff-checks item = do
   old <-? repo-entries before
   new <-? repo-entries after
   found <-? items (to-json (operations (changes old new)))
-  Some [assert "operations and previous CIDs" (same-json (array (sort-by by-path found)) expected)]
+  Some [assert "operations and previous CIDs" (same-json (array (sort-by (comparing (text-field "path")) found)) expected)]
 
 bad-indexes: test/Case
 bad-indexes = test/Case "a repository index needs paths and CIDs" (\_ -> [

@@ -12,7 +12,7 @@ import data/option as option
 import data/string as string
 import effect/test (Check, assert)
 import effect/test as test
-import raw-json (boolean, items, member, members, object, parse, text, text-field, texts)
+import raw-json (boolean, items, member, members, parse, text, text-field, texts)
 import repo-path
 import restore as restore
 import signatures
@@ -25,7 +25,7 @@ import tree as tree
 export load, suite, cases-for, broken, holds, gather
 export list-field, texts-field, bytes-field, bool-field, entries, tree-entries, repo-entries
 export parse-algorithm, parse-public-key
-export compare-text, canonical, same-json, sorted-cids, root-cid, tree-archive, read-tree
+export same-json, sorted-cids, root-cid, tree-archive, read-tree
 
 -- | A JSON file, read from the repository root.
 load: String -> [IO] Option Json
@@ -120,25 +120,9 @@ parse-public-key algorithm did multibase = do
   _ <-? ensure (Some key == public-key curve point)
   Some key
 
-compare-text: String -> String -> Ordering
-compare-text a b = if a < b then LT else if a == b then EQ else GT
-
-by-name: (String, Json) -> (String, Json) -> Ordering
-by-name (a, _) (b, _) = compare-text a b
-
--- | The same JSON with every object's members sorted by name.
-#[diverges]
-canonical: Json -> Json
-canonical json = case json of
-  JArr value rest -> JArr (canonical value) (canonical rest)
-  JObj _ _ _ -> case members json of
-    Some listed -> object (map (\(name, value) -> (name, canonical value)) (sort-by by-name listed))
-    None -> json
-  _ -> json
-
 -- | Equality that ignores the order of object members.
 same-json: Json -> Json -> Bool
-same-json a b = json/print (canonical a) == json/print (canonical b)
+same-json a b = json/canonical a == json/canonical b
 
 sorted-cids: List Block -> List String
 sorted-cids blocks = sort (map (\block -> render-cid (block-cid block)) blocks)

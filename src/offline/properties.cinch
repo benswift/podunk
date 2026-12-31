@@ -74,15 +74,12 @@ unique numbers = foldl (\seen n -> if elem n seen then seen else n : seen) [] nu
 listed: List (TreeKey, Cid) -> List (String, String)
 listed index = map (\(key, cid) -> (render-tree-key key, render-cid cid)) index
 
-by-name: (String, String) -> (String, String) -> Ordering
-by-name (a, _) (b, _) = compare-text a b
-
 -- | A tree holds exactly its records, whatever order they came in.
 restores: List (TreeKey, Cid) -> Bool
 restores index = case tree-archive index of
   None -> False
   Some archive ->
-    listed <$> read-tree archive == Some (sort-by by-name (listed index)) && tree-archive (reverse index) == Some archive
+    listed <$> read-tree archive == Some (sort-by (comparing fst) (listed index)) && tree-archive (reverse index) == Some archive
 
 -- | No archive with one byte changed is a tree.
 gen-damage: Gen (List (TreeKey, Cid), Nat)

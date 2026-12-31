@@ -101,14 +101,6 @@ text value = [write-head (TextString (string/byte-length value)), string/to-byte
 integer: I64 -> Head
 integer n = if 0 <= n then Unsigned (nat/from-i64 n) else Negative (nat/from-int (-1 - int/from-i64 n))
 
--- Shorter keys sort first, then bytewise.
-compare-keys: forall a. (String, a) -> (String, a) -> Ordering
-compare-keys (a, _) (b, _) =
-  let
-    m = string/byte-length a
-    n = string/byte-length b
-  in if m < n || (m == n && a < b) then LT else if a == b then EQ else GT
-
 -- | The one encoding of a map.
 encode: Members -> Bytes
 encode members = build/concat (pieces (Fields members))
@@ -124,9 +116,9 @@ pieces value = case value of
   Link cid -> [write-head (Tag 42), link-prefix, cid-bytes cid]
   Items items -> write-head (ArrayOf (length-nat items)) : concat-map pieces items
   Fields members ->
-    -- Encode before sorting. The checker cannot see that sorted members are
-    -- still part of `value`.
-    let encoded = sort-by compare-keys (map (\(key, item) -> (key, pieces item)) members)
+    -- Shorter keys come first. Encode before sorting: the checker cannot see
+    -- that sorted members are still part of `value`.
+    let encoded = sort-by (comparing (\(key, _) -> (string/byte-length key, key))) (map (\(key, item) -> (key, pieces item)) members)
     in write-head (MapOf (length-nat members)) : concat-map (\(key, item) -> append (text key) item) encoded
 
 -- | Decode one canonical map and nothing after it.
