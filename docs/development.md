@@ -390,13 +390,13 @@ replaces an existing head. `server create DID` ends with the same statuses.
 | 7 | destination clock has not advanced beyond the source revision |
 | 8 | missing, damaged or unsupported blob |
 
-The CAR limit is 4 MiB. The rebuilt CAR and detached signature must fit
-within 4 MiB together. The importer reads the file before checking the
-size, so bound the input before invoking it. It retains record paths and
-CIDs. The new account has its own app password, sessions, keys and
-event sequence. This command leaves the source account and public DID
-document untouched. It does not implement the network account migration
-workflow or the HTTP importRepo endpoint.
+The CAR must fit within 4 MiB together with the new server's detached
+signature. The importer reads the file before checking the size, so bound
+the input before invoking it. It retains record paths and CIDs. The new
+account has its own app password, sessions, keys and event sequence. This
+command leaves the source account and public DID document untouched. It
+does not implement the network account migration workflow or the HTTP
+importRepo endpoint.
 
 ## Rotate a did:web signing key
 

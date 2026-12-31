@@ -20,7 +20,7 @@ import text/json as json
 
 export Stored, load-stored
 export Snapshot (..), open-snapshot
-export SaveError (..), create-head, replace-head, clear-restored-grants, announce
+export SaveError (..), max-archive-bytes, create-head, replace-head, clear-restored-grants, announce
 
 -- | A signature and an archive as storage holds them. `open-snapshot` checks
 -- them.
@@ -40,6 +40,10 @@ data SaveError
 -- | The most bytes in a stored head.
 max-stored-bytes: Nat
 max-stored-bytes = 4194304
+
+-- | The largest archive that fits beside its attestation.
+max-archive-bytes: Nat
+max-archive-bytes = nat/saturating-sub max-stored-bytes proof-size
 
 stored: Bytes -> Option Stored
 stored raw = do

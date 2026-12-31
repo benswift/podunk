@@ -20,10 +20,6 @@ data ImportError
   | ClockBehind
   | MissingBlob
 
--- | The largest archive that storage accepts.
-max-archive-bytes: Nat
-max-archive-bytes = 4194304
-
 -- | Verify an archive against the identity that signed it, then sign its
 -- records again with this account's key as the first head.
 import-archive: Identity -> Cid -> Bytes -> [IO] Result ImportError Unit
