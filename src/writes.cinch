@@ -20,7 +20,7 @@ import raw-json (array, object, parse)
 import record
 import repository (Draft, VerifiedRepo, draft-changes, draft-records)
 import repository as repository
-import scopes (Action, Permissions, allows, allows-some)
+import scopes (Action, Permissions, allows, allows-some, identity-only)
 import scopes as scopes
 import session (Owner)
 
@@ -41,12 +41,13 @@ max-request-bytes = 1000000
 may-call: Authority -> Procedure -> Bool
 may-call authority procedure = case authority of
   ByOwner _ -> True
-  ByGrant permissions -> allows-some permissions (case procedure of
-    CreateRecord -> [scopes/Create]
+  ByGrant permissions -> case procedure of
+    CreateRecord -> allows-some permissions [scopes/Create]
     -- Whether this creates or replaces depends on the repository.
-    PutRecord -> [scopes/Create, scopes/Update]
-    DeleteRecord -> [scopes/Delete]
-    ApplyWrites -> [scopes/Create, scopes/Update, scopes/Delete])
+    PutRecord -> allows-some permissions [scopes/Create, scopes/Update]
+    DeleteRecord -> allows-some permissions [scopes/Delete]
+    -- A batch needs only the actions of its own writes.
+    ApplyWrites -> not (identity-only permissions)
 
 needs: Write -> List Action
 needs write = case write of

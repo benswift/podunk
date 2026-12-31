@@ -334,7 +334,8 @@ on records in named collections or in all of them. A request must include
 `atproto`, the scope for the account's identity, and every scope in it must be
 known. src/writes.cinch checks each write in a request against the grant, and
 OAuth writes always keep the Lexicon checks on. `putRecord` needs both `create`
-and `update`, because the repository decides which one it is. No scope allows
+and `update`, because the repository decides which one it is. A batch needs only
+the actions of its own writes, as on the official server. No scope allows
 uploads.
 
 ## The news bot

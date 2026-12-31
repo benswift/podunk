@@ -318,12 +318,7 @@ async function workflow() {
     (await created.json()).uri,
     'at://' + did + '/' + collection + '/3jzfcijpj2z2a',
   )
-  for (const method of [
-    'deleteRecord',
-    'putRecord',
-    'applyWrites',
-    'uploadBlob',
-  ]) {
+  for (const method of ['deleteRecord', 'putRecord', 'uploadBlob']) {
     assert.equal((await write(method, input)).status, 403)
     // The scope decides first, whatever the media type.
     assert.equal((await write(method, input, 'text/plain')).status, 403)
@@ -345,6 +340,38 @@ async function workflow() {
       })
     ).status,
     400,
+  )
+  // A batch needs permission for its own writes, and one without it stops them all.
+  const batch = async (...writes) =>
+    (await write('applyWrites', { repo: did, writes })).status
+  const step = (action, rkey, type = collection) => ({
+    $type: 'com.atproto.repo.applyWrites#' + action,
+    collection: type,
+    rkey,
+    ...(action === 'delete' ? {} : { value: { ...record, $type: type } }),
+  })
+  assert.equal(
+    await batch(
+      step('create', '3jzfcijpj2z2c'),
+      step('create', '3jzfcijpj2z2d'),
+    ),
+    200,
+  )
+  for (const other of [
+    step('update', '3jzfcijpj2z2c'),
+    step('delete', '3jzfcijpj2z2c'),
+    step('create', '3jzfcijpj2z2f', 'app.bsky.graph.follow'),
+  ]) {
+    assert.equal(await batch(step('create', '3jzfcijpj2z2e'), other), 403)
+  }
+  const stored = await fetch(
+    origin +
+      '/xrpc/com.atproto.repo.listRecords?' +
+      new URLSearchParams({ repo: did, collection, reverse: 'true' }),
+  )
+  assert.deepEqual(
+    (await stored.json()).records.map((item) => item.uri.split('/').pop()),
+    ['3jzfcijpj2z2a', '3jzfcijpj2z2c', '3jzfcijpj2z2d'],
   )
   const read = await fetch(
     origin +
