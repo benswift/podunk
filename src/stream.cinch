@@ -16,7 +16,7 @@ import identity (Identity)
 import origin
 import replay (earliest, latest)
 import subscribers
-import text/http (WireRequest, WireResponse, req-path)
+import text/http (WireRequest, WireResponse, req-method, req-path)
 import text/http as http
 import wire
 
@@ -93,28 +93,20 @@ before database start = case start of
   After seq -> Some seq
 
 -- | Answer an ordinary request, or find that it is a subscription.
-dispatch: Service -> Socket -> Option Head -> Incoming -> [IO] (Option Subscription, Option Head)
-dispatch service sock held incoming =
-  if req-path incoming.request == "/xrpc/com.atproto.sync.subscribeRepos" then do
-      subscription <- subscribe service sock incoming.request
+dispatch: Service -> Socket -> Option Head -> WireRequest -> [IO] (Option Subscription, Option Head)
+dispatch service sock held request =
+  if req-path request == "/xrpc/com.atproto.sync.subscribeRepos" then do
+      subscription <- subscribe service sock request
       (subscription, held)
   else do
-    (response, next) <- service.respond held incoming.request
-    _ <- ignore (send-response sock incoming.raw response)
+    (response, next) <- service.respond held request
+    let closing = http/resp-with-header response "Connection" "close"
+    _ <- ignore (net/write sock (http/render-response-for (req-method request) closing))
     (None, next)
-
-send-response: Socket -> Bytes -> WireResponse -> [IO] Option Unit
-send-response sock raw response = do
-  (wire, _) <-? to-option (server/serve-bytes http-limits raw (server/handler-pure (\_ -> response)))
-  _ <-? to-option (net/write sock wire)
-  Some ()
-
--- | A complete request and the bytes it came from.
-data Incoming = { raw: Bytes, request: WireRequest }
 
 -- | Read one request, or reject it and give None.
 #[diverges]
-receive: Socket -> Deadline -> Bytes -> [IO] Option Incoming
+receive: Socket -> Deadline -> Bytes -> [IO] Option WireRequest
 receive sock deadline pending = do
   chunk <-? to-option (net/read-deadline sock 16384 (nanoseconds deadline))
   _ <-? ensure (bytes/len chunk > 0)
@@ -123,10 +115,10 @@ receive sock deadline pending = do
     else case http/parse-request-limit max-header-bytes max-body-bytes raw of
       Err http/ProtoIncomplete -> receive sock deadline raw
       Err _ -> refuse sock "400 Bad Request"
-      Ok (request, _) -> Some (Incoming { raw, request })
+      Ok (request, _) -> Some request
 
 -- | Receive one request within five seconds.
-incoming: Socket -> [IO] Option Incoming
+incoming: Socket -> [IO] Option WireRequest
 incoming sock = do
   _ <-? to-option (net/set-read-timeout sock 5000)
   _ <-? to-option (net/set-write-timeout sock 5000)
