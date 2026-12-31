@@ -26,16 +26,15 @@ export push, show, decide
 -- | Store a client's request and name it with a URI.
 push: Context -> Sender -> url/Values -> [IO] Result Failure WireResponse
 push context from form = do
-  item <-? result/from-option InvalidRequest (parse-pushed context from form)
-  accepted <- is-accepted context.settings.client item.client item.redirect item.scope
-  _ <-? expect accepted InvalidRequest
+  item <-? result/from-option InvalidRequest (acceptable context from form)
   random <- random/hex 24
   let uri = string/concat "urn:ietf:params:oauth:request_uri:" random
   _ <-? store context requests uri item
   Ok (private-reply 201 (object [("request_uri", JStr uri), expires-in requests]))
 
-parse-pushed: Context -> Sender -> url/Values -> Option Pending
-parse-pushed context from form = do
+-- | The request that a client makes, if this server accepts it from that client.
+acceptable: Context -> Sender -> url/Values -> [IO] Option Pending
+acceptable context from form = do
   _ <-? ensure (param form "response_type" == Some "code" && param form "code_challenge_method" == Some "S256")
   client <-? client-param form
   scope-text <-? param form "scope"
@@ -44,6 +43,8 @@ parse-pushed context from form = do
   pkce <-? param form "code_challenge"
   state <-? param form "state"
   _ <-? ensure (is-unreserved 43 43 pkce && is-unreserved 1 256 state)
+  accepted <- is-accepted context.settings.client client redirect scope
+  _ <-? ensure accepted
   Some (Pending { issuer = context.origin, client, scope, key = sender-key from, pkce, redirect, state })
 
 -- | The stored request that a page or decision refers to, with its URI.
