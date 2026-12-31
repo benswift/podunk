@@ -13,8 +13,6 @@ import database (Database)
 import formats (parse-datetime)
 import head
 import identifiers
-import identity
-import lexicon (Catalog)
 import model
 import oauth
 import origin
@@ -28,15 +26,7 @@ import text/http (WireRequest, WireResponse, req-body, req-header, req-raw-query
 import text/http as http
 import writes
 
-export Transport (..), Account (..), respond, read-only
-
-data Transport
-  | Plain
-  -- | TLS with a post-quantum key exchange.
-  | Hybrid
-
--- | The writable account in the working directory.
-data Account = { database: Database, identity: Identity, transport: Transport, catalog: Catalog }
+export respond, read-only
 
 -- | Answer for an account, given the last head that verified. Gives back the one
 -- to use for the next request.
@@ -214,7 +204,7 @@ write-response address account procedure held request = do
   _ <-? expect (may-call allowed procedure) outside-grant
   _ <-? expect (json-input request) (invalid "Expected JSON")
   head <-? stored account held
-  (written, next) <-? map-err write-problem (write-records account.database account.catalog account.identity head allowed procedure (req-body request))
+  (written, next) <-? map-err write-problem (write-records account head allowed procedure (req-body request))
   Ok (reply 200 written, next)
 
 write-problem: WriteError -> WireResponse

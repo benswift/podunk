@@ -114,7 +114,8 @@ write database identity head key = do
   schemas <- need "the Lexicons" (parse (string/to-bytes catalog/text))
   known <- need "a catalog" (parse-catalog schemas)
   let body = string/to-bytes (json/print (note key "text"))
-  outcome <- write-records database known identity head (ByOwner (ByOperator who)) PutRecord body
+  let account = Account { database, identity, transport = Plain, catalog = known }
+  outcome <- write-records account head (ByOwner (ByOperator who)) PutRecord body
   case outcome of
     Ok (_, next) -> Ok next
     Err problem -> Err problem

@@ -1,16 +1,28 @@
--- The account status and the request budgets, both kept in SQLite.
+-- An account and what a server needs for it. Its status and the request budgets
+-- are kept in SQLite.
 import check
 import credentials (Operator)
 import data/time/timestamp (to-unix-seconds)
 import database
 import effect/time (now)
+import identity (Identity)
+import lexicon (Catalog)
 import model
 import repository (VerifiedRepo, commit-archive)
 import sql as sql
 import sqlite as sqlite
 
+export Account (..), Transport (..)
 export Status (..), Transition (..), StatusError (..), status, set-status, status-fields
 export Budget (..), Allowance (..), spend
+
+data Transport
+  | Plain
+  -- | TLS with a post-quantum key exchange.
+  | Hybrid
+
+-- | The writable account in the working directory.
+data Account = { database: Database, identity: Identity, transport: Transport, catalog: Catalog }
 
 data Status
   | Active
