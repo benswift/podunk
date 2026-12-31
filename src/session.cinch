@@ -17,6 +17,7 @@ import identifiers
 import jwt
 import raw-json (object, parse, text-field)
 import sql as sql
+import sqlite (Conn, Error, ReadWrite)
 import sqlite as sqlite
 
 export Parties (..), SessionAction (..), SessionError (..)
@@ -47,45 +48,21 @@ lifetime kind = case kind of
   -- 90 days.
   RefreshToken -> from-hours 2160
 
--- | SHA-256 of a token.
-data Digest
-  | Digest Bytes
+expiry: Timestamp -> TokenKind -> I64
+expiry present kind = to-unix-seconds (saturating-add present (lifetime kind))
 
-digest: String -> Digest
-digest token = Digest (sha256-bytes (string/to-bytes token))
+digest: String -> Bytes
+digest token = sha256-bytes (string/to-bytes token)
 
-data Pair = { access: Digest, refresh: Digest }
-
--- | What a statement does with the live sessions.
-data Statement
-  | FindAccess Digest
-  | Remove Digest
-  | Open Pair
-  -- | Replace the session with this refresh token.
-  | Rotate Digest Pair
-
-hash: Digest -> Bytes
-hash (Digest bytes) = bytes
-
--- | Run a statement that has to find or change a session.
-run: Database -> Statement -> Timestamp -> [IO] Result SessionError Unit
-run database statement present = do
-  let now = to-unix-seconds present
-  let access-exp = to-unix-seconds (saturating-add present (lifetime AccessToken))
-  let refresh-exp = to-unix-seconds (saturating-add present (lifetime RefreshToken))
-  count <-? result/from-option SessionUnavailable (with-database database (\db -> case statement of
-    FindAccess token -> sqlite/query-one db sql/count-session (sql/CountSessionParams { access = hash token, now })
-    Remove token -> sqlite/exec-count db sql/remove-session (sql/RemoveSessionParams { refresh = hash token, now })
-    Open fresh -> do
-      _ <-? sqlite/exec db sql/expire-sessions now
-      sqlite/exec-count db sql/add-session (sql/AddSessionParams {
-        access = hash fresh.access, refresh = hash fresh.refresh, access-exp, refresh-exp })
-    Rotate previous fresh -> sqlite/exec-count db sql/rotate-session (sql/RotateSessionParams {
-      previous = hash previous, now,
-      access = hash fresh.access, refresh = hash fresh.refresh, access-exp, refresh-exp })))
+-- | Run a statement that has to find or change a session. It gets the time in
+-- seconds.
+on-session: Database -> (I64 -> Ref (Conn ReadWrite) -> [IO] Result Error I64) -> [IO] Result SessionError Unit
+on-session database act = do
+  present <- now
+  count <-? result/from-option SessionUnavailable (with-database database (act (to-unix-seconds present)))
   expect (count > 0) InvalidToken
 
-presented-digest: Credential -> Result SessionError Digest
+presented-digest: Credential -> Result SessionError Bytes
 presented-digest presented = case presented of
   Bearer token -> Ok (digest token)
   DPoP _ -> Err InvalidToken
@@ -98,9 +75,8 @@ data LiveSession
 
 check-live: Database -> Credential -> [IO] Result SessionError LiveSession
 check-live database presented = do
-  token <-? presented-digest presented
-  present <- now
-  _ <-? run database (FindAccess token) present
+  access <-? presented-digest presented
+  _ <-? on-session database (\now db -> sqlite/query-one db sql/count-session (sql/CountSessionParams { access, now }))
   Ok LiveSession
 
 -- | Evidence that the account's owner sent a request. Each case holds what only
@@ -129,15 +105,26 @@ mint secret parties present kind = do
   let input = signing-input header claims
   attach input (hmac/sha256-once secret (string/to-bytes input))
 
--- | Mint a token pair and store it with the given statement.
-issue: Database -> Parties -> Handle -> Timestamp -> (Pair -> Statement) -> [IO] Result SessionError Json
-issue database parties name present store = do
+-- | Mint a token pair. It opens a session, or replaces the one that has this
+-- refresh token.
+issue: Database -> Parties -> Handle -> Option Bytes -> [IO] Result SessionError Json
+issue database parties name replaced = do
   secret <-? result/from-option SessionUnavailable (read-file "session.key")
   _ <-? expect (bytes/len secret == 32) SessionUnavailable
-  access <- mint secret parties present AccessToken
-  refresh <- mint secret parties present RefreshToken
-  _ <-? run database (store (Pair { access = digest access, refresh = digest refresh })) present
-  Ok (object (("accessJwt", JStr access) : ("refreshJwt", JStr refresh) : profile parties.owner name))
+  present <- now
+  access-jwt <- mint secret parties present AccessToken
+  refresh-jwt <- mint secret parties present RefreshToken
+  let access = digest access-jwt
+  let refresh = digest refresh-jwt
+  let access-exp = expiry present AccessToken
+  let refresh-exp = expiry present RefreshToken
+  _ <-? on-session database (\now db -> case replaced of
+    None -> do
+      _ <-? sqlite/exec db sql/expire-sessions now
+      sqlite/exec-count db sql/add-session (sql/AddSessionParams { access, refresh, access-exp, refresh-exp })
+    Some previous -> sqlite/exec-count db sql/rotate-session (sql/RotateSessionParams {
+      previous, now, access, refresh, access-exp, refresh-exp }))
+  Ok (object (("accessJwt", JStr access-jwt) : ("refreshJwt", JStr refresh-jwt) : profile parties.owner name))
 
 -- | The longest login body.
 max-login-bytes: Nat
@@ -157,19 +144,17 @@ check-login owner name body = do
 perform: Database -> Parties -> SessionAction -> Credential -> Bytes -> [IO] Result SessionError (Option Json)
 perform database parties action presented body = do
   name <-? result/from-option SessionUnavailable local-handle
-  present <- now
   case action of
     Login -> do
       _ <-? check-login parties.owner name body
-      Some <$> issue database parties name present Open
+      Some <$> issue database parties name None
     Refresh -> do
       previous <-? presented-digest presented
-      Some <$> issue database parties name present (Rotate previous)
+      Some <$> issue database parties name (Some previous)
     Inspect -> do
-      token <-? presented-digest presented
-      _ <-? run database (FindAccess token) present
+      _ <-? check-live database presented
       Ok (Some (object (profile parties.owner name)))
     Logout -> do
-      token <-? presented-digest presented
-      _ <-? run database (Remove token) present
+      refresh <-? presented-digest presented
+      _ <-? on-session database (\now db -> sqlite/exec-count db sql/remove-session (sql/RemoveSessionParams { refresh, now }))
       Ok None
