@@ -51,6 +51,8 @@ read-block bytes = do
 read-sections: Bytes -> Nat -> List Block -> Option (List Block)
 read-sections input pos acc =
   if pos == bytes/len input then Some (reverse acc)
+  -- `<-?` would lose the bounds on `next` that the recursion needs.
+  -- workaround: step-in-a-pair-with-early-exit
   else case read-frame input pos of
     None -> None
     Some (bytes, next) -> do
