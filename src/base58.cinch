@@ -10,11 +10,9 @@ export encode-base58, decode-base58
 alphabet: List Char
 alphabet = unpack "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
--- Two digits for each byte are always enough, which bounds the recursion.
-digits: Nat -> Nat -> List Char -> List Char
-digits fuel n acc =
-  if n == 0 || fuel == 0 then acc
-  else digits (fuel - 1) (nat/div n 58) (append (take 1 (drop (nat/rem n 58) alphabet)) acc)
+-- | The digits of a number, before some others. Zero has none.
+digits: Nat -> List Char -> List Char
+digits n acc = if n == 0 then acc else digits (nat/div n 58) (append (take 1 (drop (nat/rem n 58) alphabet)) acc)
 
 from-digits: List Char -> Nat -> Option Nat
 from-digits chars acc = case chars of
@@ -25,7 +23,7 @@ from-digits chars acc = case chars of
 
 -- | Encode bytes that do not start with a zero.
 encode-base58: Bytes -> String
-encode-base58 bytes = pack (digits (2 * bytes/len bytes) (from-big-endian bytes) [])
+encode-base58 bytes = pack (digits (from-big-endian bytes) [])
 
 -- | Decode exactly `size` bytes. Every payload here starts with a multicodec
 -- or a compressed point, so a leading zero is an error.
