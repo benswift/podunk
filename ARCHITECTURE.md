@@ -180,7 +180,8 @@ The handler first rejects a procedure that the caller may never use.
 `write-records` parses the body into a `Request`, checks that the caller may
 make it and compares its swap conditions with the stored head. It applies
 the writes to the stored tree and signs the new commit. `accept` checks that
-signature against the account's key before it makes a `VerifiedRepo`.
+signature against the account's key and makes a `VerifiedRepo` with the
+records that the new tree names.
 `commit-event` in src/event.cinch then makes the commit's event and checks it
 from its own bytes. The account must have signed the commit, and undoing the
 operations on the event's blocks must give the previous root. src/undo.cinch

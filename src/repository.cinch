@@ -8,7 +8,9 @@ import check
 import commit
 import content
 import data/bytes/build as build
+import data/hash-map (HashMap)
 import data/hash-map as hash-map
+import data/list (foldl-monadic)
 import diff
 import identifiers
 import identity
@@ -110,20 +112,16 @@ data Edit
   | Store Record
   | Clear RepoPath
 
-edit-path: Edit -> RepoPath
-edit-path edit = case edit of
-  Store item -> record-path item
-  Clear path -> path
-
--- | The contents of a next version, before its commit is signed. `written`
--- holds the records that are new or changed.
-data Draft = { tree: Tree, records: List Record, changes: List Change, written: List Record }
+-- | The contents of a next version, before its commit is signed. The records
+-- are by path, and `accept` takes the ones that the tree names.
+data Draft = { tree: Tree, records: HashMap String Record, changes: List Change }
 
 draft-changes: Draft -> List Change
 draft-changes next = next.changes
 
+-- | The records that are new or changed.
 draft-records: Draft -> List Record
-draft-records next = next.written
+draft-records next = filter-map (\change -> hash-map/lookup-str (render-path (changed-path change)) next.records) next.changes
 
 -- | The commit to sign for a draft.
 draft-commit: Did -> Tid -> Draft -> Commit
@@ -133,12 +131,10 @@ draft-commit owner rev next = Commit { owner, rev, root = block-cid (root next.t
 -- entries. An edit that leaves a record as it was is not a change.
 draft: VerifiedRepo -> List Edit -> Option Draft
 draft repo edits = do
-  let sorted = sort-by (comparing (\edit -> render-path (edit-path edit))) edits
-  let start = Draft { tree = repo.tree, records = repo.records, changes = [], written = [] }
-  next <-? apply-all repo sorted start
-  let (gone, kept) = partition is-deletion (reverse next.changes)
-  let written = reverse next.written
-  Some (Draft { ..next, changes = append kept gone, written, records = revise repo.records next.changes written })
+  let found = sort-by (comparing (\change -> render-path (changed-path change))) (filter-map (change-for repo) edits)
+  tree <-? foldl-monadic apply repo.tree found
+  let (gone, kept) = partition is-deletion found
+  Some (Draft { tree, records = foldl revise (by-path repo.records) edits, changes = append kept gone })
 
 is-deletion: Change -> Bool
 is-deletion change = case change of
@@ -146,45 +142,39 @@ is-deletion change = case change of
   Created _ _ -> False
   Updated _ _ _ -> False
 
-apply-all: VerifiedRepo -> List Edit -> Draft -> Option Draft
-apply-all repo edits next = case edits of
-  [] -> Some next
-  edit : rest -> do
-    after <-? apply-edit repo edit next
-    apply-all repo rest after
+-- | What an edit changes, if anything.
+change-for: VerifiedRepo -> Edit -> Option Change
+change-for repo edit = case edit of
+  Clear path -> Deleted path <$> cid-at repo path
+  Store item ->
+    let
+      path = record-path item
+      cid = record-cid item
+    in case cid-at repo path of
+      None -> Some (Created path cid)
+      Some old -> if old == cid then None else Some (Updated path old cid)
 
-apply-edit: VerifiedRepo -> Edit -> Draft -> Option Draft
-apply-edit repo edit next = case edit of
-  Clear path -> case cid-at repo path of
-    None -> Some next
-    Some old -> do
-      tree <-? remove (record-key path) next.tree
-      Some (Draft { ..next, tree, changes = Deleted path old : next.changes })
-  Store item -> do
-    let path = record-path item
-    let cid = record-cid item
-    let before = cid-at repo path
-    if before == Some cid then Some next else do
-      tree <-? insert (record-key path) cid next.tree
-      let change = maybe (Created path cid) (\old -> Updated path old cid) before
-      Some (Draft { ..next, tree, changes = change : next.changes, written = item : next.written })
+-- | Make one change in a tree.
+apply: Tree -> Change -> Option Tree
+apply tree change = case change of
+  Created path cid -> insert (record-key path) cid tree
+  Updated path _ cid -> insert (record-key path) cid tree
+  Deleted path _ -> remove (record-key path) tree
 
--- | The records after some changes, still in key order.
-revise: List Record -> List Change -> List Record -> List Record
-revise old changed written =
-  let
-    touched = hash-map/from-pairs (map (\change -> (render-path (changed-path change), True)) changed)
-    kept = filter (\item -> is-none (hash-map/lookup-str (render-path (record-path item)) touched)) old
-  in weave kept written
+by-path: List Record -> HashMap String Record
+by-path items = hash-map/from-pairs (map (\item -> (render-path (record-path item), item)) items)
 
--- | Join two lists of records that are each in key order.
-weave: List Record -> List Record -> List Record
-weave left right = case (left, right) of
-  (first : others, second : rest) ->
-    if render-path (record-path first) < render-path (record-path second) then first : weave others right
-    else second : weave left rest
-  ([], _) -> right
-  (_, []) -> left
+revise: HashMap String Record -> Edit -> HashMap String Record
+revise found edit = case edit of
+  Store item -> hash-map/insert-str (render-path (record-path item)) item found
+  Clear path -> hash-map/delete-str (render-path path) found
+
+-- | The record that an entry of a tree names.
+named: HashMap String Record -> (TreeKey, Cid) -> Option Record
+named found (key, cid) = do
+  item <-? hash-map/lookup-str (render-tree-key key) found
+  _ <-? ensure (record-cid item == cid)
+  Some item
 
 -- | Turn a draft into the version after a repository. The commit must carry
 -- the account's signature, cover the draft's tree and have a later revision.
@@ -193,5 +183,7 @@ accept expected before next top = do
   head <-? open-commit expected top
   let commit = commit-fields head
   _ <-? ensure (commit.root == block-cid (root next.tree) && commit.rev > rev before)
-  let archive = write-car top (append (nodes next.tree) (map record-block next.records))
-  Some (VerifiedRepo { head, tree = next.tree, records = next.records, archive })
+  listed <-? entries next.tree
+  records <-? traverse (named next.records) listed
+  let archive = write-car top (append (nodes next.tree) (map record-block records))
+  Some (VerifiedRepo { head, tree = next.tree, records, archive })
