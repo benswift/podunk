@@ -48,7 +48,7 @@ write-head head = case head of
 
 -- | A major type, already shifted into the top three bits, and its argument
 -- in the shortest form. The two make one big-endian number.
-shortest: Nat -> Nat -> Bytes
+shortest: (major: Nat) -> (n: Nat) -> Bytes
 shortest major n = case n of
   _ | n < 24 -> big-endian 1 (major + n)
   _ | n < 256 -> big-endian 2 ((major + 24) * 256 + n)
@@ -76,7 +76,7 @@ read-head input pos =
 
 -- | The number in a head, given the low five bits of its first byte and the
 -- position after that byte. Codes below 24 are the number itself.
-argument: Bytes -> Nat -> Nat -> Option (Nat, Nat)
+argument: Bytes -> (pos: Nat) -> (code: Nat) -> Option (Nat, Nat)
 argument input pos code = case code of
   _ | code < 24 -> Some (code, pos)
   24 -> wide input pos 1
@@ -86,7 +86,7 @@ argument input pos code = case code of
   _ -> None
 
 -- | A big-endian number that fills `width` bytes.
-wide: Bytes -> Nat -> Nat -> Option (Nat, Nat)
+wide: Bytes -> (pos: Nat) -> (width: Nat) -> Option (Nat, Nat)
 wide input pos width = do
   bytes <-? try-slice input pos width
   Some (from-big-endian bytes, pos + width)
@@ -129,7 +129,7 @@ decode input = case value-at input 0 (max-depth + 1) of
 
 -- | The value at a position, nested at most `depth` deep. Like the readers
 -- below, it also returns the position after what it read.
-value-at: Bytes -> Nat -> Nat -> Option (Value, Nat)
+value-at: Bytes -> (pos: Nat) -> (depth: Nat) -> Option (Value, Nat)
 value-at input pos depth = if depth == 0 then None else do
   (head, next) <-? read-head input pos
   case head of
@@ -170,14 +170,14 @@ link-at input pos = do
   cid <-? parse-binary-cid raw
   Some (Link cid, pos + 39)
 
-items-at: Bytes -> Nat -> Nat -> Nat -> Option (List Value, Nat)
+items-at: Bytes -> (pos: Nat) -> (depth: Nat) -> (left: Nat) -> Option (List Value, Nat)
 items-at input pos depth left =
   if left == 0 then Some ([], pos) else do
     (item, next) <-? value-at input pos depth
     (items, end) <-? items-at input next depth (left - 1)
     Some (item : items, end)
 
-members-at: Bytes -> Nat -> Nat -> Nat -> Option (List (String, Value), Nat)
+members-at: Bytes -> (pos: Nat) -> (depth: Nat) -> (left: Nat) -> Option (List (String, Value), Nat)
 members-at input pos depth left =
   if left == 0 then Some ([], pos) else case value-at input pos depth of
     Some (Text key, after-key) -> do

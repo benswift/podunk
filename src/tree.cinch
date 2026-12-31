@@ -115,7 +115,7 @@ data Layer
   | Pivot (List Leaf) Leaf Layer
   | Final (List Leaf)
 
-partition-level: Nat -> List Leaf -> List Leaf -> Layer
+partition-level: Nat -> (pending: List Leaf) -> (leaves: List Leaf) -> Layer
 partition-level height pending leaves = case leaves of
   [] -> Final (reverse pending)
   item : rest ->
@@ -234,7 +234,7 @@ cover-span keys low left items = case items of
     others <-? cover-span keys (Some item.name) item.right rest
     Some (append first others)
 
-within: Option String -> Option String -> List String -> List String
+within: (low: Option String) -> (high: Option String) -> List String -> List String
 within low high keys = filter (\key -> maybe True (key >= _) low && maybe True (key <= _) high) keys
 
 -- Editing.
@@ -260,7 +260,7 @@ cut-span name left items = case items of
     Some (Span { left = low, entries = [] }, Span { left = high, entries = items })
 
 -- | Join two subtrees of one height whose keys do not overlap.
-merge: Subtree -> Subtree -> Option Subtree
+merge: (before: Subtree) -> (after: Subtree) -> Option Subtree
 merge before after = case (before, after) of
   (Bare, _) -> Some after
   (_, Bare) -> Some before

@@ -12,7 +12,7 @@ export encode-base64, decode-base64, encode-base64url, decode-base64url
 
 -- | Split at the first separator. Unlike `string-split-on`, this keeps
 -- empty trailing fields, so a strict parser can reject them.
-cut: String -> String -> Option (String, String)
+cut: (separator: String) -> (text: String) -> Option (String, String)
 cut separator text = do
   (before, after) <-? view/cut (string/to-bytes text) (string/to-bytes separator)
   head <-? string/from-bytes (byte-view-snapshot before)
@@ -24,14 +24,14 @@ split: Char -> String -> List (List Char)
 split separator text = fields separator [] (unpack text)
 
 -- The accumulator makes the recursion structural.
-fields: Char -> List Char -> List Char -> List (List Char)
+fields: Char -> (current: List Char) -> (chars: List Char) -> List (List Char)
 fields separator current chars = case chars of
   [] -> [reverse current]
   c : rest ->
     if c == separator then reverse current : fields separator [] rest
     else fields separator (c : current) rest
 
-strip-prefix: String -> String -> Option String
+strip-prefix: (prefix: String) -> (text: String) -> Option String
 strip-prefix prefix text = do
   rest <-? view/cut-prefix (string/to-bytes text) (string/to-bytes prefix)
   string/from-bytes (byte-view-snapshot rest)

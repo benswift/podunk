@@ -9,7 +9,7 @@ encode-part: Json -> String
 encode-part json = encode-base64url (string/to-bytes (json/print json))
 
 -- | The header and claims of a compact JWT, as covered by its signature.
-signing-input: Json -> Json -> String
+signing-input: (header: Json) -> (claims: Json) -> String
 signing-input header claims = string/concat-all [encode-part header, ".", encode-part claims]
 
 attach: String -> Bytes -> String

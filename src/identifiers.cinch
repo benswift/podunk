@@ -147,7 +147,7 @@ tid-key: Tid -> RecordKey
 tid-key tid = RecordKey (render-tid tid)
 
 -- | The low `width` digits of a number in base 32, before some others.
-tid-digits: Nat -> Nat -> List Char -> List Char
+tid-digits: (width: Nat) -> (n: Nat) -> List Char -> List Char
 tid-digits width n acc =
   if width == 0 then acc
   else tid-digits (width - 1) (nat/div n 32) (append (take 1 (drop (nat/rem n 32) tid-alphabet)) acc)

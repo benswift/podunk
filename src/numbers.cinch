@@ -34,6 +34,6 @@ write-low out width n = if width == 0 then () else
 from-big-endian: Bytes -> Nat
 from-big-endian bytes = sum-from bytes 0 0
 
-sum-from: Bytes -> Nat -> Nat -> Nat
+sum-from: Bytes -> (pos: Nat) -> (acc: Nat) -> Nat
 sum-from bytes pos acc =
   if pos < bytes/len bytes then sum-from bytes (pos + 1) (acc * 256 + bytes/get bytes pos) else acc

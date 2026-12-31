@@ -9,8 +9,7 @@ export Change (..), changed-path, operations, parse-operations
 
 data Change
   | Created RepoPath Cid
-  -- | The previous CID, then the new one.
-  | Updated RepoPath Cid Cid
+  | Updated: RepoPath -> (old: Cid) -> (new: Cid) -> Change
   | Deleted RepoPath Cid
 
 changed-path: Change -> RepoPath

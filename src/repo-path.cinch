@@ -17,7 +17,7 @@ data AtUri
   deriving (Eq)
 
 -- | Parse the two halves of a path separately.
-repo-path: String -> String -> Option RepoPath
+repo-path: (nsid: String) -> (rkey: String) -> Option RepoPath
 repo-path nsid rkey = do
   collection <-? parse-nsid nsid
   key <-? parse-key rkey

@@ -206,7 +206,7 @@ parse-absolute-reference name = do
   document <-? parse-nsid base
   Some (Reference { document, part })
 
-parse-range: String -> String -> Json -> Option Range
+parse-range: (low: String) -> (high: String) -> Json -> Option Range
 parse-range low high json = do
   least <-? optional low integer json
   most <-? optional high integer json
