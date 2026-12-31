@@ -1,5 +1,6 @@
 -- The authorisation endpoint: a client pushes a request, the account owner
 -- approves it, and the browser returns to the client with a code.
+import category/monad ((>>=))
 import check
 import clients
 import credentials
@@ -37,8 +38,7 @@ acceptable: Context -> Sender -> url/Values -> [IO] Option Pending
 acceptable context from form = do
   _ <-? ensure (param form "response_type" == Some "code" && param form "code_challenge_method" == Some "S256")
   client <-? client-param form
-  scope-text <-? param form "scope"
-  scope <-? parse-permissions scope-text
+  scope <-? param form "scope" >>= parse-permissions
   redirect <-? param form "redirect_uri"
   pkce <-? param form "code_challenge"
   state <-? param form "state"

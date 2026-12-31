@@ -1,4 +1,5 @@
 -- OAuth request parameters, each of which can appear only once.
+import category/monad ((>>=))
 import check
 import clients
 import data/bytes as bytes
@@ -26,9 +27,7 @@ param params name = case url/values-get-all (string/to-bytes name) params of
   _ -> None
 
 client-param: url/Values -> Option Client
-client-param params = do
-  text <-? param params "client_id"
-  parse-client text
+client-param params = param params "client_id" >>= parse-client
 
 -- | Whether text is made of URI unreserved characters and has a length in
 -- the given range. Codes, tokens and verifiers all are.

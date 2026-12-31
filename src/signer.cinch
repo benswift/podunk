@@ -2,6 +2,7 @@
 -- signature cross back into Cinch.
 import base58
 import buffer (slice)
+import category/monad ((>>=))
 import check
 import data/bytes as bytes
 import data/string as string
@@ -81,8 +82,7 @@ data RotationKey
 -- | Read a P-256 secret key as Bluesky's goat writes it.
 parse-rotation-key: String -> Option RotationKey
 parse-rotation-key text = do
-  digits <-? strip-prefix "z" text
-  full <-? decode-base58 34 digits
+  full <-? strip-prefix "z" text >>= decode-base58 34
   _ <-? ensure (slice full 0 2 == bytes/from-list [134, 38])
   Some (RotationKey (slice full 2 32))
 

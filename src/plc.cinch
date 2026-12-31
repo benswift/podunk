@@ -3,6 +3,7 @@
 import address
 import algebra/semigroup ((<>))
 import category/functor ((<$>))
+import category/monad ((>>=))
 import cbor (encode)
 import check
 import config (read-file)
@@ -87,9 +88,7 @@ entry signed = "/" <> render-did (genesis-did signed)
 registered: Client -> Address -> SignedGenesis -> [IO] Result Failure Bool
 registered client directory signed = do
   answer <-? map-err Unreachable (get client directory (entry signed <> "/data"))
-  let found = do
-        json <-? parse answer.body
-        record-from-json json
+  let found = parse answer.body >>= record-from-json
   Ok (answer.status == 200 && (encode <$> found) == Some (encode (genesis-state signed)))
 
 register: Client -> Address -> SignedGenesis -> [IO] Result Failure Unit

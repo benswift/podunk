@@ -3,6 +3,7 @@
 -- account directory. Give it a time limit: see src/remote.cinch.
 import address
 import algebra/semigroup ((<>))
+import category/monad ((>>=))
 import check
 import config (read-file, settings)
 import console
@@ -99,9 +100,7 @@ change home method collection key members = do
   let body = object (append target members)
   response <-? result/from-option NoServer
     (loopback/post home.port ("/xrpc/com.atproto.repo." <> method) (Some ("Bearer " <> home.token)) body)
-  let problem = do
-        json <-? parse (resp-body response)
-        text-field "error" json
+  let problem = parse (resp-body response) >>= text-field "error"
   case (resp-status response, problem) of
     (200, _) -> do
       say (string/concat-all [method, " ", collection, "/", render-tid key])
@@ -190,8 +189,7 @@ request-crawl client chosen host = case host of
 
 load-settings: [IO] Result Failure Settings
 load-settings = result/from-option (BadFile "bot.json") (do
-  raw <-? read-file "bot.json"
-  text <-? string/from-bytes raw
+  text <-? read-file "bot.json" >>= string/from-bytes
   to-option (either-decode-string text))
 
 load-client: [IO] Result Failure Client
@@ -206,11 +204,8 @@ run-bot did port = do
     client <-? load-client
     (server, broken) <- settings
     _ <-? expect (is-empty broken) (BadFile (string/join broken ", "))
-    token <-? result/from-option (BadFile "access.token") (do
-      raw <-? read-file "access.token"
-      text <-? string/from-bytes raw
-      Some (string-strip text))
-    Ok (Home { did, port, token }, client, chosen, server.host))
+    token <-? result/from-option (BadFile "access.token") (read-file "access.token" >>= string/from-bytes)
+    Ok (Home { did, port, token = string-strip token }, client, chosen, server.host))
   case prepared of
     Err failure -> [Err failure]
     Ok (home, client, chosen, host) -> do

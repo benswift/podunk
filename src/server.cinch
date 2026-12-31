@@ -3,6 +3,7 @@ import account (Account, Hybrid, Plain, Transport)
 import address
 import algebra/semigroup ((<>))
 import catalog
+import category/monad ((>>=))
 import config (Settings, read-file, settings)
 import console (complain)
 import content
@@ -95,9 +96,7 @@ print-url: (scheme: String) -> (address: String) -> [IO] Unit
 print-url scheme address = ioWrite (string/to-bytes (string/concat-all [scheme, "://", address, "\n"]))
 
 bound-port: String -> Option Port
-bound-port bound = do
-  port <-? strip-prefix "127.0.0.1:" bound
-  parse-port port
+bound-port bound = strip-prefix "127.0.0.1:" bound >>= parse-port
 
 -- | Make relays read the DID document again if it has changed since the server
 -- last ran.

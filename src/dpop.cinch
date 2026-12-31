@@ -1,4 +1,5 @@
 -- DPoP proofs (RFC 9449), which show that a client holds its private key.
+import category/monad ((>>=))
 import check
 import crypto/ecdsa as ecdsa
 import crypto/p256 as p256
@@ -46,9 +47,7 @@ max-skew = 5
 data Parts = { header: Json, claims: Json, signed: String, sig: Bytes }
 
 json-part: String -> Option Json
-json-part text = do
-  raw <-? decode-base64url text
-  parse raw
+json-part text = decode-base64url text >>= parse
 
 split: String -> Option Parts
 split jwt = do
@@ -101,11 +100,9 @@ verify-proof expected jwt = do
   nonce <-? text-field "nonce" parts.claims
   id <-? text-field "jti" parts.claims
   _ <-? ensure (id /= "" && string/byte-length id <= 256)
-  stamp <-? field "iat" parts.claims
-  issued <-? integer stamp
+  issued <-? field "iat" parts.claims >>= integer
   let now = int/from-i64 (to-unix-seconds expected.now)
   _ <-? ensure (issued >= now - max-age && issued <= now + max-skew)
-  jwk <-? field "jwk" parts.header
-  (public, key) <-? public-jwk jwk
+  (public, key) <-? field "jwk" parts.header >>= public-jwk
   _ <-? ensure (ecdsa/verify public (sha256-bytes (string/to-bytes parts.signed)) parts.sig)
   Some (Proof { key, nonce, id })

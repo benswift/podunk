@@ -1,6 +1,7 @@
 -- OAuth clients: who they are, what they can ask for and which ones this
 -- server accepts.
 import address (parse-port)
+import category/monad ((>>=))
 import check
 import config (OAuthClient)
 import data/bytes as bytes
@@ -45,8 +46,7 @@ is-accepted configured (Client client) callback scope =
 -- | The callback of a native client, `http://127.0.0.1:PORT/`.
 is-loopback: String -> Bool
 is-loopback uri = is-some (do
-  rest <-? strip-prefix "http://127.0.0.1:" uri
-  (port, path) <-? cut "/" rest
+  (port, path) <-? strip-prefix "http://127.0.0.1:" uri >>= cut "/"
   _ <-? ensure (path == "")
   parse-port port)
 
@@ -75,10 +75,7 @@ metadata-ok: Json -> (client: String) -> (callback: String) -> Permissions -> Bo
 metadata-ok json client callback scope =
   let
     has = \name expected -> text-field name json == Some expected
-    lists = \name expected -> is-some (do
-      listed <-? field name json
-      values <-? texts listed
-      ensure (elem expected values))
+    lists = \name expected -> maybe False (elem expected) (field name json >>= texts)
   in has "client_id" client && has "application_type" "web" && has "token_endpoint_auth_method" "none" &&
     -- A client may ask for less than it declares.
     maybe False (\declared -> within declared scope) (text-field "scope" json) &&
