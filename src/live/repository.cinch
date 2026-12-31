@@ -587,23 +587,41 @@ located subject address = node (append ["tools/pds/identity.mjs", address, subje
 discovery: [IO, Throw String] Unit
 discovery = each found [hosted-subject, plc-subject]
 
--- | Discovery works on the port an operator chose. A settings file that
--- cannot be used stops the server.
-settings: [IO, Throw String] Unit
-settings = with-account (\account -> do
+-- | Discovery works on the port an operator chose.
+chosen-port: [IO, Throw String] Unit
+chosen-port = with-account (\account -> do
   address <- serve account (\address -> address)
   port <- need "a loopback address" (strip-prefix "http://127.0.0.1:" address)
   launch <- launch-local account ["local", test-did, port]
   with-server launch (\again -> do
     expect "the server uses the port it was given" (again == address)
-    located web-subject again)
+    located web-subject again))
+
+-- | A settings file that can't be used stops a start, which names it. One that
+-- breaks later turns its feature off until it can be used again.
+broken-settings: [IO, Throw String] Unit
+broken-settings = with-account (\account -> do
   program <- server-path
-  each (\(name, text) -> do
-    let file = string/concat-all [account, "/", name]
-    store file (string/to-bytes text)
-    exits-with 4 account program ["local", test-did]
-    run "rm" [file]) [("appview.port", "4000"), ("oauth.host", "client.test\n"), ("service.host", "https://podunk.test"),
-      ("service.host", "Podunk.test"), ("account.handle", "not a handle")])
+  let file name = account <> "/" <> name
+  let write name text = store (file name) (string/to-bytes text)
+  let stops name = exits-saying ("Cannot use " <> name <> "\n") 4 account program ["local", test-did]
+  -- The file that is missing from a pair is the one to name.
+  each (\(name, text, named) -> do
+    write name text
+    stops named
+    run "rm" [file name]) [("account.handle", "not a handle", "account.handle"), ("appview.port", "4000", "appview.did"),
+      ("oauth.host", "client.test\n", "oauth.host"), ("service.host", "https://podunk.test", "service.host"),
+      ("service.host", "Podunk.test", "service.host")]
+  -- Nobody can read a link to itself.
+  run "ln" ["-s", "service.host", file "service.host"]
+  stops "service.host"
+  run "rm" [file "service.host"]
+  serve account (\address -> each (\(name, text, status) -> do
+    write name text
+    response <- get address "/.well-known/atproto-did"
+    expect (name <> ": " <> text) (http/status response == status)) [
+      ("account.handle", "repository.test", 200), ("appview.port", "4000", 200),
+      ("account.handle", "not a handle", 400), ("account.handle", "repository.test", 200)]))
 
 -- | Subscribe to the server at a path, with accounts from an init script.
 subscriptions: String -> String -> [IO, Throw String] Unit
@@ -634,6 +652,7 @@ cases = scenarios [
   ("the official client", \_ -> client web-subject),
   ("the official client with a did:plc account", \_ -> client plc-subject),
   ("discovery on a server with a public name", \_ -> discovery),
-  ("discovery and settings on a chosen port", \_ -> settings),
+  ("discovery on a chosen port", \_ -> chosen-port),
+  ("settings that cannot be used", \_ -> broken-settings),
   ("live and replayed subscriptions", \_ -> subscriptions ".work/server" "tools/init-local.sh"),
   ("details that clients rely on", \_ -> compatibility)]

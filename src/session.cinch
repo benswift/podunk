@@ -2,7 +2,7 @@
 -- of each one that can still be used.
 import category/functor ((<$>))
 import check
-import config (local-handle, read-file)
+import config (read-file)
 import credentials
 import crypto/hmac as hmac
 import data/bytes as bytes
@@ -23,8 +23,8 @@ import sqlite as sqlite
 export Parties (..), SessionAction (..), SessionError (..)
 export perform, LiveSession, check-live, Owner (..)
 
--- | The server that issues a token and the account it is for.
-data Parties = { service: ServiceDid, owner: Did }
+-- | The server that issues a token, and the account it is for with its handle.
+data Parties = { service: ServiceDid, owner: Did, name: Handle }
 
 data SessionAction
   | Inspect
@@ -85,8 +85,8 @@ data Owner
   | ByOperator Operator
   | BySession LiveSession
 
-profile: Did -> Handle -> List (String, Json)
-profile owner name = [("did", JStr (render-did owner)), ("handle", JStr (render-handle name))]
+profile: Parties -> List (String, Json)
+profile parties = [("did", JStr (render-did parties.owner)), ("handle", JStr (render-handle parties.name))]
 
 mint: Bytes -> Parties -> Timestamp -> TokenKind -> [IO] String
 mint secret parties present kind = do
@@ -107,8 +107,8 @@ mint secret parties present kind = do
 
 -- | Mint a token pair. It opens a session, or replaces the one that has this
 -- refresh token.
-issue: Database -> Parties -> Handle -> Option Bytes -> [IO] Result SessionError Json
-issue database parties name replaced = do
+issue: Database -> Parties -> Option Bytes -> [IO] Result SessionError Json
+issue database parties replaced = do
   secret <-? result/from-option SessionUnavailable (read-file "session.key")
   _ <-? expect (bytes/len secret == 32) SessionUnavailable
   present <- now
@@ -124,37 +124,35 @@ issue database parties name replaced = do
       sqlite/exec-count db sql/add-session (sql/AddSessionParams { access, refresh, access-exp, refresh-exp })
     Some previous -> sqlite/exec-count db sql/rotate-session (sql/RotateSessionParams {
       previous, now, access, refresh, access-exp, refresh-exp }))
-  Ok (object (("accessJwt", JStr access-jwt) : ("refreshJwt", JStr refresh-jwt) : profile parties.owner name))
+  Ok (object (("accessJwt", JStr access-jwt) : ("refreshJwt", JStr refresh-jwt) : profile parties))
 
 -- | The longest login body.
 max-login-bytes: Nat
 max-login-bytes = 4096
 
-check-login: Did -> Handle -> Bytes -> [IO] Result SessionError Unit
-check-login owner name body = do
+check-login: Parties -> Bytes -> [IO] Result SessionError Unit
+check-login parties body = do
   _ <-? expect (bytes/len body <= max-login-bytes) BadLogin
   input <-? result/from-option BadLogin (parse body)
   user <-? result/from-option BadLogin (text-field "identifier" input)
-  let known = maybe False (names-account owner (Some name)) (parse-identifier user)
+  let known = maybe False (names-account parties.owner (Some parties.name)) (parse-identifier user)
   password <-? result/from-option BadLogin (text-field "password" input)
   matched <-? result/from-option SessionUnavailable (matches-secret AppPassword password)
   expect (matched && known) WrongCredentials
 
 -- | Carry out an action. The result is the JSON to answer with, if any.
 perform: Database -> Parties -> SessionAction -> Credential -> Bytes -> [IO] Result SessionError (Option Json)
-perform database parties action presented body = do
-  name <-? result/from-option SessionUnavailable local-handle
-  case action of
-    Login -> do
-      _ <-? check-login parties.owner name body
-      Some <$> issue database parties name None
-    Refresh -> do
-      previous <-? presented-digest presented
-      Some <$> issue database parties name (Some previous)
-    Inspect -> do
-      _ <-? check-live database presented
-      Ok (Some (object (profile parties.owner name)))
-    Logout -> do
-      refresh <-? presented-digest presented
-      _ <-? on-session database (\now db -> sqlite/exec-count db sql/remove-session (sql/RemoveSessionParams { refresh, now }))
-      Ok None
+perform database parties action presented body = case action of
+  Login -> do
+    _ <-? check-login parties body
+    Some <$> issue database parties None
+  Refresh -> do
+    previous <-? presented-digest presented
+    Some <$> issue database parties (Some previous)
+  Inspect -> do
+    _ <-? check-live database presented
+    Ok (Some (object (profile parties)))
+  Logout -> do
+    refresh <-? presented-digest presented
+    _ <-? on-session database (\now db -> sqlite/exec-count db sql/remove-session (sql/RemoveSessionParams { refresh, now }))
+    Ok None

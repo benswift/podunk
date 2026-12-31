@@ -1,5 +1,5 @@
 -- The accept loop, which serves requests and event subscribers on one thread.
-import account (Account)
+import account (Account, refreshed)
 import address (Address)
 import check
 import clock (nanoseconds)
@@ -68,12 +68,12 @@ refuse sock status = do
 
 subscribe: Service -> Socket -> WireRequest -> [IO] Option Subscription
 subscribe service sock request = do
-  trusted <- trusted-host service.address request
-  let allowed = trusted && not (browser-request request)
+  account <- refreshed service.account
+  let allowed = trusted-host service.address account.settings.name request && not (browser-request request)
   case (allowed, handshake request, parse-start request) of
     (False, _, _) -> refuse sock "403 Forbidden"
     (True, Some response, Some start) -> do
-      found <- before service.account.database start
+      found <- before account.database start
       case found of
         Some last -> Some (Subscription { network = network-of request, response, last })
         None -> refuse sock "500 Internal Server Error"

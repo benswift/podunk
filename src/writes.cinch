@@ -6,7 +6,6 @@ import batch
 import blobs
 import check
 import clock
-import config (local-handle)
 import content
 import data/bytes as bytes
 import data/result as result
@@ -128,8 +127,7 @@ write-records account head authority procedure body = do
   rev <-? result/from-option WriteUnavailable (revision-after (repository/rev source))
   request <-? result/from-option InvalidWrite (parse-request procedure rev input)
   _ <-? expect (permits authority request) OutsideGrant
-  alias <- local-handle
-  _ <-? expect (names-account account.identity.did alias request.actor) InvalidWrite
+  _ <-? expect (names-account account.identity.did account.settings.name request.actor) InvalidWrite
   _ <-? expect (unchanged request source) SwapConflict
   case request.changes of
     -- Deleting a record that is not there succeeds and commits nothing.

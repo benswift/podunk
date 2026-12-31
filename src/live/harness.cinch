@@ -25,7 +25,7 @@ import text/scan (string-ends-with, string-split-on, string-strip)
 
 export Launch (..), Running (..)
 export scenarios, expect, need, each, times
-export status-of, output-of, run, run-with, exits-with, status-with
+export status-of, output-of, run, run-with, exits-with, exits-saying, status-with
 export with-folder, with-server, with-running, with-child, without-checks
 export read-line, read-lines, read-rest, absolute, server-path
 export load-bytes, load-text, store, absent, without-last, with-first-changed, with-last-changed
@@ -94,7 +94,12 @@ run-with program args env = do
 -- | Run a program in a folder, where it must print nothing and end with this
 -- status.
 exits-with: U64 -> String -> String -> List String -> [IO, Throw String] Unit
-exits-with status folder program args =
+exits-with status folder program args = exits-saying "" status folder program args
+
+-- | Run a program in a folder, where it must print only this complaint and end
+-- with this status.
+exits-saying: String -> U64 -> String -> String -> List String -> [IO, Throw String] Unit
+exits-saying complaint status folder program args =
   with-child (Launch { program, args, folder = Some folder, env = [] }) (\child -> do
     printed <- child-read child Stdout 4096
     expect (string/concat program " prints nothing") (case printed of
@@ -104,7 +109,7 @@ exits-with status folder program args =
     let problem = option/from "" (do
           raw <-? to-option complained
           string/from-bytes raw)
-    expect (string/concat-all [program, " reports ", problem]) (problem == "")
+    expect (string/concat-all [program, " reports ", problem]) (problem == complaint)
     waited <- child-wait child
     code <- need (string/concat program " ends") (to-option waited)
     expect (string/concat-all [program, ": exit status ", number code, ", expected ", number status]) (code == status))

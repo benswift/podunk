@@ -2,7 +2,6 @@
 -- comes from.
 import address
 import buffer (split-bytes)
-import config (local-handle)
 import data/net-ip as net-ip
 import data/option as option
 import identifiers
@@ -24,8 +23,8 @@ service-did address = case address of
 
 -- | A page on another site can point its own hostname at 127.0.0.1. Only
 -- loopback names, the public name and the configured handle identify this server.
-trusted-host: Address -> WireRequest -> [IO] Bool
-trusted-host address request =
+trusted-host: Address -> Option Handle -> WireRequest -> Bool
+trusted-host address name request =
   let
     authority = req-host request
     host = string-downcase-ascii (maybe authority fst (cut ":" authority))
@@ -33,7 +32,7 @@ trusted-host address request =
       Loopback _ -> False
       Public name -> host == render-hostname name
   in public || elem host ["127.0.0.1", "localhost"] ||
-    maybe False (\name -> host == string-downcase-ascii (render-handle name)) local-handle
+    maybe False (\known -> host == string-downcase-ascii (render-handle known)) name
 
 -- | Browsers always send Origin on a WebSocket upgrade. Relays do not.
 browser-request: WireRequest -> Bool

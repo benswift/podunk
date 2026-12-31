@@ -362,10 +362,11 @@ anonymous requests.
 ## Settings
 
 src/config.cinch reads each settings file into a type. An absent file turns a
-feature off. The server exits with status 4 at startup if a file holds
-something it cannot use, or if only one of a pair is present. It reads the
-files again on each use, so a change needs no restart. A file that is broken
-later turns its feature off.
+feature off. The server exits with status 4 at startup if it cannot read a file
+or use what it holds, or if only one of a pair is present, and names the file on
+standard error. It reads the files again for each request, so a change needs no
+restart, except to `service.host`, which it takes at startup. A file that is
+broken later turns its feature off until it can be used again.
 
 ## Recovery
 

@@ -1,15 +1,12 @@
 -- OAuth for atproto clients (https://atproto.com/specs/oauth): metadata,
 -- routing and the response to each kind of failure.
 import authorize
-import config (local-handle)
 import data/option as option
 import data/result as result
 import data/string as string
-import database (Database)
-import effect/time (now)
 import forms
 import grants
-import identifiers
+import identifiers (render-did, render-handle)
 import possession
 import raw-json (object, strings)
 import reply
@@ -30,13 +27,10 @@ data Endpoint
   -- | The one session method that takes an OAuth token.
   | Profile
 
-respond: Database -> String -> Did -> Endpoint -> WireRequest -> [IO] WireResponse
-respond database origin owner endpoint request = do
-  present <- now
-  let context = Context { database, origin, owner, now = present }
-  case handle-endpoint context endpoint request of
-    Ok response -> response
-    Err failure -> failure-response context failure
+respond: Context -> Endpoint -> WireRequest -> [IO] WireResponse
+respond context endpoint request = case handle-endpoint context endpoint request of
+  Ok response -> response
+  Err failure -> failure-response context failure
 
 handle-endpoint: Context -> Endpoint -> WireRequest -> [IO] Result Failure WireResponse
 handle-endpoint context endpoint request = case (req-method request, endpoint) of
@@ -45,7 +39,7 @@ handle-endpoint context endpoint request = case (req-method request, endpoint) o
   ("GET", Authorize) -> show context request
   ("GET", Profile) -> do
     _ <-? granted-permissions context request
-    name <-? result/from-option Unavailable local-handle
+    name <-? result/from-option Unavailable context.settings.name
     Ok (private-reply 200 (object [("did", JStr (render-did context.owner)), ("handle", JStr (render-handle name))]))
   ("POST", Authorize) -> do
     form <-? result/from-option InvalidRequest (parse-form request)
@@ -69,14 +63,10 @@ signed-form context request = do
   Ok (from, form)
 
 -- | What a request's access token allows.
-granted: Database -> String -> Did -> WireRequest -> [IO] Result WireResponse Permissions
-granted database origin owner request = do
-  present <- now
-  let context = Context { database, origin, owner, now = present }
-  found <- granted-permissions context request
-  case found of
-    Ok permissions -> Ok permissions
-    Err failure -> Err (failure-response context failure)
+granted: Context -> WireRequest -> [IO] Result WireResponse Permissions
+granted context request = case granted-permissions context request of
+  Ok permissions -> Ok permissions
+  Err failure -> Err (failure-response context failure)
 
 unavailable: WireResponse
 unavailable = private-reply 503 (object [])

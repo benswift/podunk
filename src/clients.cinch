@@ -1,7 +1,7 @@
 -- OAuth clients: who they are, what they can ask for and which ones this
 -- server accepts.
 import check
-import config (oauth-client)
+import config (OAuthClient)
 import data/bytes as bytes
 import data/string as string
 import identifiers
@@ -37,10 +37,10 @@ instance FromJSON_Client: FromJSON Client
 
 -- | Whether a client may use this callback and scope. The development
 -- client can only read the account's identity.
-is-accepted: Client -> String -> Permissions -> [IO] Bool
-is-accepted (Client client) callback scope =
+is-accepted: Option OAuthClient -> Client -> String -> Permissions -> [IO] Bool
+is-accepted configured (Client client) callback scope =
   if client == "http://localhost" then identity-only scope && is-loopback callback
-  else is-registered client callback scope
+  else is-registered configured client callback scope
 
 -- | The callback of a native client, `http://127.0.0.1:PORT/`.
 is-loopback: String -> Bool
@@ -56,9 +56,9 @@ max-metadata-bytes = 16384
 -- | Whether the one configured HTTPS client matches the request. The proxy
 -- pins the HTTPS authority. No client-controlled address, header or path is
 -- forwarded to it.
-is-registered: String -> String -> Permissions -> [IO] Bool
-is-registered client callback scope = is-some (do
-  known <-? oauth-client
+is-registered: Option OAuthClient -> String -> String -> Permissions -> [IO] Bool
+is-registered configured client callback scope = is-some (do
+  known <-? configured
   let base = string/concat "https://" (render-handle known.host)
   _ <-? ensure (client == string/concat base "/oauth-client-metadata.json" && callback == string/concat base "/callback")
   response <-? loopback/get known.port "/oauth-client-metadata.json" None

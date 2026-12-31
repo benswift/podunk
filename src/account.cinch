@@ -1,6 +1,7 @@
 -- An account and what a server needs for it. Its status and the request budgets
 -- are kept in SQLite.
 import check
+import config (Settings, settings)
 import credentials (Operator)
 import data/time/timestamp (to-unix-seconds)
 import database
@@ -12,7 +13,7 @@ import repository (VerifiedRepo, commit-archive)
 import sql as sql
 import sqlite as sqlite
 
-export Account (..), Transport (..)
+export Account (..), Transport (..), refreshed
 export Status (..), Transition (..), StatusError (..), status, set-status, status-fields
 export Budget (..), Allowance (..), spend
 
@@ -22,7 +23,15 @@ data Transport
   | Hybrid
 
 -- | The writable account in the working directory.
-data Account = { database: Database, identity: Identity, transport: Transport, catalog: Catalog }
+data Account = {
+  database: Database, identity: Identity, transport: Transport, catalog: Catalog, settings: Settings }
+
+-- | The account with its settings read again, so that a change of them needs no
+-- restart. While a file can't be used, its feature is off.
+refreshed: Account -> [IO] Account
+refreshed account = do
+  (settings, _) <- settings
+  Account { ..account, settings }
 
 data Status
   | Active

@@ -6,7 +6,6 @@ import blockset
 import car (write-blocks)
 import category/functor ((<$>))
 import check
-import config (local-handle)
 import content
 import data/option as option
 import data/result as result
@@ -162,9 +161,9 @@ status-query owner status request = do
   Ok (reply 200 (to-json (Fields (("did", Text did) : status-fields status))))
 
 -- | The account's handle. For a did:web account that is the domain in its DID.
-own-handle: Did -> [IO] Result WireResponse Handle
-own-handle owner = do
-  name <-? result/from-option (invalid "No configured handle") local-handle
+own-handle: Did -> Option Handle -> Result WireResponse Handle
+own-handle owner configured = do
+  name <-? result/from-option (invalid "No configured handle") configured
   let agrees = case did-method owner of
         Some Plc -> True
         Some (Web domain) -> parse-handle (render-hostname domain) == Some name
@@ -183,9 +182,9 @@ own-document address identity name = do
   Ok (did-document identity name host)
 
 -- | The DID document, unless the settings don't allow for one.
-public-document: Address -> Identity -> [IO] Option Json
-public-document address identity = to-option (do
-  name <-? own-handle identity.did
+public-document: Address -> Identity -> Option Handle -> Option Json
+public-document address identity configured = to-option (do
+  name <-? own-handle identity.did configured
   own-document address identity name)
 
 -- | The public ways to resolve this account.
@@ -195,10 +194,10 @@ data Lookup
   | ResolveHandle
   | ResolveDid
 
-identity-query: Lookup -> Address -> Identity -> WireRequest -> [IO] Answer
-identity-query lookup address identity request = do
+identity-query: Lookup -> Address -> Identity -> Option Handle -> WireRequest -> Answer
+identity-query lookup address identity configured request = do
   let did = render-did identity.did
-  name <-? own-handle identity.did
+  name <-? own-handle identity.did configured
   case lookup of
     HandleDid -> Ok (http/response-bytes 200 "text/plain" (string/to-bytes did))
     DidDocument -> case did-method identity.did of
@@ -214,9 +213,9 @@ identity-query lookup address identity request = do
       Ok (reply 200 (object [("didDoc", document)]))
 
 -- | Describe the repository to a client that names it by DID or handle.
-description-query: Address -> Identity -> VerifiedRepo -> WireRequest -> [IO] Answer
-description-query address identity source request = do
-  name <-? own-handle identity.did
+description-query: Address -> Identity -> Option Handle -> VerifiedRepo -> WireRequest -> Answer
+description-query address identity configured source request = do
+  name <-? own-handle identity.did configured
   document <-? own-document address identity name
   actor <-? require request "repo" "Expected repo"
   _ <-? expect-repo source (Some name) actor

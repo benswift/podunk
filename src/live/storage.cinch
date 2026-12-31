@@ -5,6 +5,7 @@ import algebra/semigroup ((<>))
 import assemble (local-repo)
 import batch (PutRecord, SwapConflict, WriteError)
 import catalog as catalog
+import config (settings)
 import credentials (Anonymous, Bearer, Operator, operator)
 import data/bytes as bytes
 import data/path as path
@@ -114,7 +115,8 @@ write database identity head key = do
   schemas <- need "the Lexicons" (parse (string/to-bytes catalog/text))
   known <- need "a catalog" (parse-catalog schemas)
   let body = string/to-bytes (json/print (note key "text"))
-  let account = Account { database, identity, transport = Plain, catalog = known }
+  (settings, _) <- settings
+  let account = Account { database, identity, transport = Plain, catalog = known, settings }
   outcome <- write-records account head (ByOwner (ByOperator who)) PutRecord body
   case outcome of
     Ok (_, next) -> Ok next
@@ -201,7 +203,8 @@ expiring-sessions = with-account (\account -> inside account (do
   (database, _, _) <- opened
   owner <- test-owner
   login <- login-body "."
-  let parties = Parties { service = loopback-service 1, owner }
+  name <- need "a handle" (parse-handle "local.test")
+  let parties = Parties { service = loopback-service 1, owner, name }
   let asks = \action token -> perform database parties action (Bearer token) (string/to-bytes (json/print login))
   started <- asks Login ""
   (access, refresh) <- tokens started

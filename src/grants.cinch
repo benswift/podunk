@@ -1,6 +1,7 @@
 -- What OAuth remembers between requests, and the ways a request can fail.
 import check
 import clients
+import config (Settings)
 import data/int as int
 import data/time/duration (from-hours, from-minutes, from-seconds, saturating-to-seconds)
 import data/time/timestamp (Timestamp)
@@ -16,7 +17,7 @@ export Pending (..), Approved (..), Grant (..), requests, approvals, codes, acce
 export expires-in, ticket-failure, store, find-issued
 
 -- | What every OAuth endpoint needs to know.
-data Context = { database: Database, origin: String, owner: Did, now: Timestamp }
+data Context = { database: Database, origin: String, owner: Did, settings: Settings, now: Timestamp }
 
 -- | The two parts this server plays. They ask for a new proof differently.
 data Role

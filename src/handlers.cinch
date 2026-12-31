@@ -5,12 +5,13 @@ import appview (ViewMethod, view-query)
 import batch
 import blobs
 import check
-import config (local-handle)
 import credentials
 import data/bytes as bytes
 import data/result as result
 import database (Database)
+import effect/time (now)
 import formats (parse-datetime)
+import grants (Context)
 import head
 import identifiers
 import model
@@ -31,8 +32,9 @@ export respond, read-only
 -- | Answer for an account, given the last head that verified. Gives back the one
 -- to use for the next request.
 respond: Address -> Account -> Head -> WireRequest -> [IO] (WireResponse, Head)
-respond address account held request = do
-  admitted <- admit account.database address request
+respond address started held request = do
+  account <- refreshed started
+  admitted <- admit address account request
   case admitted of
     Err refusal -> (refusal, held)
     Ok (status, route) -> do
@@ -49,13 +51,12 @@ read-only address source request = settle (do
     _ -> Err unknown-method)
 
 -- | The checks that come before any route's own.
-admit: Database -> Address -> WireRequest -> [IO] Result WireResponse (Status, Route)
-admit database address request = do
-  trusted <- trusted-host address request
-  _ <-? expect trusted (invalid "Unrecognised host")
+admit: Address -> Account -> WireRequest -> [IO] Result WireResponse (Status, Route)
+admit address account request = do
+  _ <-? expect (trusted-host address account.settings.name request) (invalid "Unrecognised host")
   route <-? parse-route request
-  _ <-? charge database (budget route request)
-  status <-? result/from-option (internal "Account state unavailable") (account/status database)
+  _ <-? charge account.database (budget route request)
+  status <-? result/from-option (internal "Account state unavailable") (account/status account.database)
   _ <-? expect (status == Active || stays-open route) (problem 400 "RepoDeactivated" "Account is deactivated")
   Ok (status, route)
 
@@ -63,38 +64,42 @@ account-response: Address -> Account -> Status -> Route -> Head -> WireRequest -
 account-response address account status route held request =
   let
     identity = account.identity
-    owner = identity.did
+    name = account.settings.name
     reading = with-head account held
   in case route of
     GetAttestation -> reading (\head ->
       Ok (http/response-bytes 200 "application/octet-stream" (attestation head)))
     GetBlob -> reading (\head -> blob-query (verified head) request)
-    DescribeRepo -> reading (\head -> description-query address identity (verified head) request)
-    Read query -> reading (\head -> do
-      alias <- local-handle
-      repository-query query (verified head) alias request)
+    DescribeRepo -> reading (\head -> description-query address identity name (verified head) request)
+    Read query -> reading (\head -> repository-query query (verified head) name request)
     WriteRecords procedure -> do
       written <- write-response address account procedure held request
       case written of
         Ok (response, head) -> (Ok response, head)
         Err refusal -> (Err refusal, held)
     DescribeServer -> keep held (Ok (describe-server address))
-    GetRepoStatus -> keep held (status-query owner status request)
-    Resolve lookup -> keep held (identity-query lookup address identity request)
+    GetRepoStatus -> keep held (status-query identity.did status request)
+    Resolve lookup -> keep held (identity-query lookup address identity name request)
     View method -> keep held (view-response account method request)
-    Session action -> keep held (session-response account.database (Parties { service = service-did address, owner }) action request)
+    Session action -> keep held (do
+      known <-? result/from-option (session-problem SessionUnavailable) name
+      session-response account.database (Parties { service = service-did address, owner = identity.did, name = known }) action request)
     OAuth endpoint -> keep held (do
-      origin <-? result/from-option (invalid "Loopback OAuth only") (oauth-origin address account)
-      Ok (oauth/respond account.database origin owner endpoint request))
+      context <-? result/from-option (invalid "Loopback OAuth only") (oauth-context address account)
+      Ok (oauth/respond context endpoint request))
     UploadBlob -> keep held (do
       allowed <-? authority address account request
       upload-response allowed request)
     ChangeStatus wanted -> keep held (change-status account held wanted request)
 
--- | The origin for OAuth, which works over plain HTTP on this machine only.
-oauth-origin: Address -> Account -> Option String
-oauth-origin address account = case (address, account.transport) of
-  (Loopback _, Plain) -> Some (base-url address)
+-- | What OAuth needs to know. It works over plain HTTP on this machine only.
+oauth-context: Address -> Account -> [IO] Option Context
+oauth-context address account = case (address, account.transport) of
+  (Loopback _, Plain) -> do
+    present <- now
+    Some (Context {
+      database = account.database, origin = base-url address, owner = account.identity.did,
+      settings = account.settings, now = present })
   _ -> None
 
 -- | An answer that leaves the held head as it was.
@@ -139,7 +144,9 @@ unauthenticated message = problem 401 "AuthenticationRequired" message
 view-response: Account -> ViewMethod -> WireRequest -> [IO] Answer
 view-response account method request = do
   session <-? live-session account.database request "Session required"
-  result/from-option (problem 502 "UpstreamFailure" "AppView unavailable") (view-query session account.identity.did method (req-raw-query request))
+  result/from-option (problem 502 "UpstreamFailure" "AppView unavailable") (do
+    appview <-? account.settings.appview
+    view-query session appview account.identity.did method (req-raw-query request))
 
 session-response: Database -> Parties -> SessionAction -> WireRequest -> [IO] Answer
 session-response database parties action request = do
@@ -172,8 +179,8 @@ authority address account request =
   let presented = credential request
   in case presented of
     DPoP _ -> do
-      origin <-? result/from-option (problem 401 "InvalidToken" "Loopback OAuth only") (oauth-origin address account)
-      permissions <-? granted account.database origin account.identity.did request
+      context <-? result/from-option (problem 401 "InvalidToken" "Loopback OAuth only") (oauth-context address account)
+      permissions <-? granted context request
       Ok (ByGrant permissions)
     _ -> case operator presented of
       Some who -> Ok (ByOwner (ByOperator who))

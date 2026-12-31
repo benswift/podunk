@@ -1,6 +1,6 @@
 -- Read queries that are forwarded to an AppView with a service token.
 import check
-import config
+import config (AppView)
 import data/string as string
 import data/time/duration (from-minutes)
 import data/time/timestamp (saturating-add)
@@ -49,11 +49,9 @@ service-token owner audience method = do
   signed <-? sign-local (string/to-bytes input)
   Some (attach input (signature-bytes signed.sig))
 
--- | Forward a signed-in client's query to the configured AppView with a fresh
--- service token.
-view-query: LiveSession -> Did -> ViewMethod -> String -> [IO] Option WireResponse
-view-query _ owner method query = do
-  service <-? appview
+-- | Forward a signed-in client's query to an AppView with a fresh service token.
+view-query: LiveSession -> AppView -> Did -> ViewMethod -> String -> [IO] Option WireResponse
+view-query _ service owner method query = do
   token <-? service-token owner service.did method
   upstream <-? loopback/get service.port (string/concat-all ["/xrpc/", method-name method, "?", query]) (Some (string/concat "Bearer " token))
   let status = resp-status upstream

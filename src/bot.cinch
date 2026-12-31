@@ -209,7 +209,8 @@ run-bot did port = do
   prepared <- (do
     chosen <-? load-settings
     client <-? load-client
-    server <-? result/from-option (BadFile "the server's settings") settings
+    (server, broken) <- settings
+    _ <-? expect (is-empty broken) (BadFile (string/join broken ", "))
     token <-? result/from-option (BadFile "access.token") (do
       raw <-? read-file "access.token"
       text <-? string/from-bytes raw

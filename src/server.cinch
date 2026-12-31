@@ -1,8 +1,10 @@
 -- The server's command line and its listening socket.
 import account (Account, Hybrid, Plain, Transport)
 import address
+import algebra/semigroup ((<>))
 import catalog
-import config (read-file, settings)
+import config (Settings, read-file, settings)
+import console (complain)
 import content
 import crypto/tls as tls
 import data/option as option
@@ -101,18 +103,16 @@ bound-port bound = do
 -- | Make relays read the DID document again if it has changed since the server
 -- last ran.
 refresh-identity: Address -> Account -> [IO] Option Unit
-refresh-identity address account = do
-  found <- public-document address account.identity
-  case found of
-    None -> Some ()
-    Some document -> announce account.database document
+refresh-identity address account = case public-document address account.identity account.settings.name of
+  None -> Some ()
+  Some document -> announce account.database document
 
 -- | What a server process answers for.
 data Site
   -- | One verified archive, or nothing but the server's own description.
   | ReadOnly (Option VerifiedRepo)
-  -- | An account, with its head and the server's public name if it has one.
-  | Local Account Head (Option Hostname)
+  -- | An account with its head.
+  | Local Account Head
 
 serve: Site -> Listener -> [IO] Result Failure Unit
 serve site listener = do
@@ -124,8 +124,8 @@ serve site listener = do
       let hdl = server/handler-pure (read-only (Loopback port) source)
       _ <-? map-err (const NetworkFailed) (server/serve-listener-n http-limits listener 0 hdl)
       Ok ()
-    Local account first host -> do
-      let address = maybe (Loopback port) Public host
+    Local account first -> do
+      let address = maybe (Loopback port) Public account.settings.host
       _ <-? result/from-option InvalidData (refresh-identity address account)
       case account.transport of
         Plain -> do
@@ -152,16 +152,25 @@ parse-owner text = result/from-option BadArguments (parse-did text)
 parse-listen-port: String -> Result Failure U64
 parse-listen-port text = map-err (const BadArguments) (parse-uint text 10 16)
 
+-- | The settings to start with, unless a file can't be used. Each such file is
+-- named.
+starting-settings: [IO] Result Failure Settings
+starting-settings = do
+  (chosen, broken) <- settings
+  if is-empty broken then Ok chosen else do
+    complain ("Cannot use " <> string/join broken ", ")
+    Err InvalidData
+
 run-local: Transport -> String -> U64 -> [IO] Result Failure Unit
 run-local transport did port = do
   owner <-? parse-owner did
-  chosen <-? result/from-option InvalidData settings
+  settings <-? starting-settings
   _ <-? map-err (const FileMissing) (fs/metadata (path/from-string "repo.sqlite"))
   database <-? result/from-option InvalidData open-database
   (identity, first) <-? result/from-option InvalidData (startup database owner)
   schemas <-? result/from-option InvalidData (parse (string/to-bytes catalog/text))
   catalog <-? result/from-option InvalidData (parse-catalog schemas)
-  listen (Local (Account { database, identity, transport, catalog }) first chosen.host) port
+  listen (Local (Account { database, identity, transport, catalog, settings }) first) port
 
 -- | Print the did:key of the account's signing key.
 run-key: [IO] Result Failure Unit

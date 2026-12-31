@@ -1,94 +1,60 @@
 -- Settings and secrets, one to a file. The working directory is the
 -- operator's private account directory.
-import check
+import algebra/semigroup ((<>))
+import category/monad ((>>=))
 import data/path as path
 import data/string as string
 import effect/fs as fs
 import identifiers
 import loopback (Port, parse-port)
 
-export read-file, local-handle, AppView (..), appview, OAuthClient (..), oauth-client,
-  Settings (..), settings
+export read-file, AppView (..), OAuthClient (..), Settings (..), settings
 
 read-file: String -> [IO] Option Bytes
 read-file name = to-option (fs/read (path/from-string name))
 
--- | What a settings file holds. Absent files turn a feature off.
-data Setting a
-  | Unset
-  | Malformed
-  | Set a
-
-setting: forall a. (String -> Option a) -> String -> [IO] Setting a
-setting read name = case read-file name of
-  None -> Unset
-  Some raw -> maybe Malformed (\value -> Set value) (do
-    text <-? string/from-bytes raw
-    read text)
-
--- | Two settings that only make sense together.
-both: forall a b c. (a -> b -> c) -> Setting a -> Setting b -> Setting c
-both join first second = case (first, second) of
-  (Set a, Set b) -> Set (join a b)
-  (Unset, Unset) -> Unset
-  _ -> Malformed
-
-value-of: forall a. Setting a -> Option a
-value-of found = case found of
-  Set value -> Some value
-  Unset -> None
-  Malformed -> None
-
-usable: forall a. Setting a -> Bool
-usable found = case found of
-  Malformed -> False
-  Unset -> True
-  Set _ -> True
-
-handle-setting: [IO] Setting Handle
-handle-setting = setting parse-handle "account.handle"
-
--- | The handle that this account goes by.
-local-handle: [IO] Option Handle
-local-handle = value-of handle-setting
-
 -- | The AppView on this host that answers forwarded queries.
 data AppView = { did: ServiceDid, port: Port }
-
-appview-setting: [IO] Setting AppView
-appview-setting = do
-  did <- setting parse-service "appview.did"
-  port <- setting parse-port "appview.port"
-  both (\did port -> AppView { did, port }) did port
-
-appview: [IO] Option AppView
-appview = value-of appview-setting
 
 -- | The one HTTPS client that can ask for access, and the port of the proxy
 -- that fetches its metadata.
 data OAuthClient = { host: Handle, port: Port }
 
-client-setting: [IO] Setting OAuthClient
-client-setting = do
-  host <- setting parse-handle "oauth.host"
-  port <- setting parse-port "oauth.port"
-  both (\host port -> OAuthClient { host, port }) host port
-
-oauth-client: [IO] Option OAuthClient
-oauth-client = value-of client-setting
-
--- | What the server takes from its settings when it starts.
+-- | What the operator chose. A feature without a setting is off.
 data Settings = {
+  -- | The handle that this account goes by.
+  name: Option Handle,
+  appview: Option AppView,
+  client: Option OAuthClient,
   -- | The server's public name. Without one, only this machine can reach it.
   host: Option Hostname}
 
--- | The settings, if every file is absent or usable. The server needs them to
--- start, so a typing error cannot turn a feature off unnoticed.
-settings: [IO] Option Settings
+-- | The settings, and the files that can't be used. The feature of such a file
+-- is off. A program that starts checks that there are none, so a typing error
+-- can't turn a feature off unnoticed.
+settings: [IO] (Settings, List String)
 settings = do
-  name <- handle-setting
-  view <- appview-setting
-  client <- client-setting
-  host <- setting parse-hostname "service.host"
-  _ <-? ensure (usable name && usable view && usable client && usable host)
-  Some (Settings { host = value-of host })
+  (name, bad-name) <- setting parse-handle "account.handle"
+  (appview, bad-appview) <- pair (\did port -> AppView { did, port }) parse-service "appview.did" parse-port "appview.port"
+  (client, bad-client) <- pair (\host port -> OAuthClient { host, port }) parse-handle "oauth.host" parse-port "oauth.port"
+  (host, bad-host) <- setting parse-hostname "service.host"
+  (Settings { name, appview, client, host }, bad-name <> bad-appview <> bad-client <> bad-host)
+
+-- | What a file holds, if there is one, and the file's name if it can't be used.
+setting: forall a. (String -> Option a) -> String -> [IO] (Option a, List String)
+setting parse file = case fs/read (path/from-string file) of
+  Err fs/NotFound -> (None, [])
+  found -> case to-option found >>= string/from-bytes >>= parse of
+    None -> (None, [file])
+    value -> (value, [])
+
+-- | A setting of two files. One without the other can't be used.
+pair: forall a b c. (a -> b -> c) -> (String -> Option a) -> String -> (String -> Option b) -> String -> [IO] (Option c, List String)
+pair join parse-one one parse-other other = do
+  (first, bad-first) <- setting parse-one one
+  (second, bad-second) <- setting parse-other other
+  case (first, second) of
+    (Some a, Some b) -> (Some (join a b), [])
+    (Some _, None) -> (None, [other])
+    (None, Some _) -> (None, [one])
+    (None, None) -> (None, bad-first <> bad-second)

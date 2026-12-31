@@ -27,7 +27,7 @@ export push, show, decide
 push: Context -> Sender -> url/Values -> [IO] Result Failure WireResponse
 push context from form = do
   item <-? result/from-option InvalidRequest (parse-pushed context from form)
-  accepted <- is-accepted item.client item.redirect item.scope
+  accepted <- is-accepted context.settings.client item.client item.redirect item.scope
   _ <-? expect accepted InvalidRequest
   random <- random/hex 24
   let uri = string/concat "urn:ietf:params:oauth:request_uri:" random
