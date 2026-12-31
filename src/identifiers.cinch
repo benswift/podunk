@@ -3,10 +3,8 @@
 -- always passed its parser and rendering gives back the exact input.
 import category/functor ((<$>))
 import check
-import data/ascii (Ascii)
-import data/ascii as ascii
+import data/list (foldl-monadic)
 import data/nat as nat
-import data/option as option
 import data/string as string
 import data/time/timestamp (Timestamp, to-unix-micros)
 import raw-json (from-text)
@@ -25,12 +23,14 @@ export AtIdentifier (..), parse-identifier, render-identifier, names-account
 export Nsid, parse-nsid, render-nsid
 
 data RecordKey
-  | RecordKey Ascii
+  | RecordKey String
   deriving (Eq)
 
-data Tid
-  | Tid Ascii
-  deriving (Eq)
+-- | Tells apart the TIDs of one microsecond.
+type ClockId = { n: Nat | n < 1024 }
+
+-- | A microsecond and a clock identifier, which fill 64 bits together.
+data Tid = { micros: { n: Nat | n < 18014398509481984 }, clock: ClockId } deriving (Eq)
 
 data Did
   | Did String
@@ -85,12 +85,15 @@ instance Eq_Handle: Eq Handle
   (==) (Handle a) (Handle b) = string-downcase-ascii a == string-downcase-ascii b
   (/=) (Handle a) (Handle b) = string-downcase-ascii a /= string-downcase-ascii b
 
--- | TIDs use a sortable alphabet, so text order is time order.
+-- | A TID's 64 bits as one number, which rises with time.
+tid-number: Tid -> Nat
+tid-number tid = tid.micros * 1024 + tid.clock
+
 instance Ord_Tid: Ord Tid
-  (<) (Tid a) (Tid b) = unrefine a < unrefine b
-  (<=) (Tid a) (Tid b) = unrefine a <= unrefine b
-  (>) (Tid a) (Tid b) = unrefine a > unrefine b
-  (>=) (Tid a) (Tid b) = unrefine a >= unrefine b
+  (<) a b = tid-number a < tid-number b
+  (<=) a b = tid-number a <= tid-number b
+  (>) a b = tid-number a > tid-number b
+  (>=) a b = tid-number a >= tid-number b
 
 instance ToJSON_Did: ToJSON Did
   to-json did = string-value (render-did did)
@@ -99,10 +102,10 @@ instance FromJSON_Did: FromJSON Did
   parse-json value = from-text "DID" parse-did value
 
 render-key: RecordKey -> String
-render-key (RecordKey text) = unrefine text
+render-key (RecordKey text) = text
 
 render-tid: Tid -> String
-render-tid (Tid text) = unrefine text
+render-tid tid = pack (tid-digits 13 (tid-number tid) [])
 
 render-did: Did -> String
 render-did (Did text) = text
@@ -127,31 +130,29 @@ parse-key: String -> Option RecordKey
 parse-key text = do
   _ <-? ensure (text /= "" && string/byte-length text <= 512 && text /= "." && text /= "..")
   _ <-? ensure (all key-char (unpack text))
-  RecordKey <$> ascii/to text
+  Some (RecordKey text)
 
--- | The digits of base 32 in lower case, in TIDs and in did:plc names.
-base32-char: Char -> Bool
-base32-char c = (c >= '2' && c <= '7') || is-ascii-lower c
+-- | None if the microsecond is past the last TID.
+tid: (micros: Nat) -> ClockId -> Option Tid
+tid micros clock = if micros < 18014398509481984 then Some (Tid { micros, clock }) else None
 
 parse-tid: String -> Option Tid
 parse-tid text = do
-  first <-? head (unpack text)
-  _ <-? ensure (string/byte-length text == 13 && first <= 'j' && all base32-char (unpack text))
-  Tid <$> ascii/to text
+  _ <-? ensure (string/byte-length text == 13)
+  n <-? foldl-monadic (\total c -> (\digit -> total * 32 + digit) <$> elem-index c tid-alphabet) 0 (unpack text)
+  tid (nat/div n 1024) (nat/rem n 1024)
 
 -- | Every TID is a valid record key.
 tid-key: Tid -> RecordKey
-tid-key (Tid text) = RecordKey text
+tid-key tid = RecordKey (render-tid tid)
 
--- | The last ten bits of a TID, which tell apart those of one microsecond.
-type ClockId = { n: Nat | n < 1024 }
-
--- | The low `width` base-32 digits of a number, in the sortable alphabet.
+-- | The low `width` digits of a number in base 32, before some others.
 tid-digits: Nat -> Nat -> List Char -> List Char
 tid-digits width n acc =
   if width == 0 then acc
   else tid-digits (width - 1) (nat/div n 32) (append (take 1 (drop (nat/rem n 32) tid-alphabet)) acc)
 
+-- | In the order of the characters, so TIDs also sort by time as text.
 tid-alphabet: List Char
 tid-alphabet = unpack "234567abcdefghijklmnopqrstuvwxyz"
 
@@ -159,27 +160,25 @@ tid-alphabet = unpack "234567abcdefghijklmnopqrstuvwxyz"
 tid-at: Timestamp -> ClockId -> Option Tid
 tid-at instant clock = do
   micros <-? nat/checked-from-i64 (to-unix-micros instant)
-  tid-of-micros micros clock
+  tid micros clock
 
-tid-of-micros: Nat -> ClockId -> Option Tid
-tid-of-micros micros clock = parse-tid (pack (tid-digits 13 (micros * 1024 + clock) []))
-
--- | The microsecond of a TID, from its first eleven digits.
 tid-micros: Tid -> Nat
-tid-micros tid =
-  foldl (\total c -> total * 32 + option/from 0 (elem-index c tid-alphabet)) 0 (take 11 (unpack (render-tid tid)))
+tid-micros tid = tid.micros
 
 -- | A TID later than the last one: the present if the clock has moved on,
 -- and otherwise the microsecond after the last.
 tid-after: Tid -> Timestamp -> Option Tid
 tid-after last now = do
   present <-? tid-at now 0
-  if present > last then Some present else tid-of-micros (tid-micros last + 1) 0
+  if present > last then Some present else tid (last.micros + 1) 0
 
--- | The TID for the same microsecond with another clock identifier, which
--- fills the last two digits.
-tid-beside: Tid -> ClockId -> Option Tid
-tid-beside tid clock = parse-tid (pack (append (take 11 (unpack (render-tid tid))) (tid-digits 2 clock [])))
+-- | The TID for the same microsecond with another clock identifier.
+tid-beside: Tid -> ClockId -> Tid
+tid-beside tid clock = Tid { ..tid, clock }
+
+-- | The characters of a did:plc name.
+base32-char: Char -> Bool
+base32-char c = (c >= '2' && c <= '7') || is-ascii-lower c
 
 did-end: Char -> Bool
 did-end c = is-ascii-alpha-numeric c || elem c ['.', '_', '-']

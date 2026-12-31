@@ -129,7 +129,7 @@ parse-create rev position member item = do
 
 -- | A key for a record that came without one, from its position in the request.
 new-key: Tid -> Nat -> Option RecordKey
-new-key rev position = if position < 1024 then tid-key <$> tid-beside rev position else None
+new-key rev position = if position < 1024 then Some (tid-key (tid-beside rev position)) else None
 
 -- | A write that replaces a record: `Put` or `Update`.
 parse-replacement: (RepoPath -> Json -> Write) -> String -> Json -> Option Write

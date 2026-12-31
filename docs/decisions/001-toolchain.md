@@ -21,9 +21,8 @@ things still stop it:
   file. In a folder, that source gives "duplicate module: meta/compiler".
 - It rejects some of podunk's own code: a constructor pattern on the left of
   `<-?`, as in src/tree.cinch; a constructor's refined field without brackets, as
-  in src/replay.cinch; `ignore` at the end of a block, as in src/console.cinch;
-  and `deriving (Eq)` for a type that holds an `Ascii`, as in
-  src/identifiers.cinch.
+  in src/replay.cinch; and `ignore` at the end of a block, as in
+  src/console.cinch.
 
 A nightly also ships without the library and the runtime that a native build
 needs. Try again when the base package has the whole library.
