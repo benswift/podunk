@@ -1,10 +1,10 @@
 -- CAR v1 archives.
 import buffer
 import cbor (decode, encode)
-import check
 import content
 import data/bytes as bytes
 import data/bytes/build as build
+import data/list (break)
 import model
 import numbers
 import text/binary (binary-read-uvarint, uvarint)
@@ -57,8 +57,8 @@ read-sections input pos acc =
       block <-? read-block bytes
       read-sections input next (block : acc)
 
--- | Read a single-root archive that contains its root block.
-read-car: Bytes -> Option (Cid, List Block)
+-- | Read a single-root archive: its root block, then the others.
+read-car: Bytes -> Option (Block, List Block)
 read-car input = do
   (header, next) <-? read-frame input 0
   value <-? decode header
@@ -66,5 +66,6 @@ read-car input = do
     Fields [("roots", Items [Link cid]), ("version", Integer 1)] -> Some cid
     _ -> None
   blocks <-? read-sections input next []
-  _ <-? ensure (any (\block -> block-cid block == root) blocks)
-  Some (root, blocks)
+  case break (\block -> block-cid block == root) blocks of
+    (before, top : after) -> Some (top, append before after)
+    _ -> None

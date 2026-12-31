@@ -19,7 +19,6 @@ import strings (cut)
 
 export TreeKey, key, record-key, render-tree-key
 export Tree, Lookup (..), plant, open-tree, root, nodes, entries, lookup-key, insert, remove, prove
-export blocks
 
 -- | A key in the grammar shared by the official MST fixtures. It is looser
 -- than a repository path.
@@ -224,12 +223,12 @@ seek-span name left items = case items of
   item : _ | item.name == name -> Found item.cid
   _ -> seek name left
 
--- | The nodes needed to prove that these keys are or are not there, with the
--- root first. None if the tree is sealed on the way to one.
+-- | The nodes below the root that prove whether these keys are there. None if
+-- the tree is sealed on the way to one.
 prove: List TreeKey -> Tree -> Option (List Block)
 prove keys tree = do
   _ <-? ensure (not (is-empty keys))
-  cover (map render-tree-key keys) (open tree)
+  cover-span (map render-tree-key keys) None tree.top.left tree.top.entries
 
 cover: List String -> Subtree -> Option (List Block)
 cover keys subtree = case (keys, subtree) of
@@ -437,9 +436,3 @@ expand-key previous shared suffix = do
   start <-? string/from-bytes prefix
   end <-? string/from-bytes suffix
   key (string/concat start end)
-
--- | The root block and every other node of the tree over an index.
-blocks: List (TreeKey, Cid) -> Option (Block, List Block)
-blocks index = do
-  tree <-? plant index
-  Some (root tree, drop 1 (nodes tree))

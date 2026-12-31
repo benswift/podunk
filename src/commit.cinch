@@ -40,6 +40,7 @@ commit-block signed = signed.block
 
 open-commit: Identity -> Block -> [IO] Option SignedCommit
 open-commit expected block = do
+  _ <-? ensure (cid-codec (block-cid block) == DagCbor)
   value <-? decode (block-bytes block)
   (commit, sig) <-? parse-commit value
   _ <-? ensure (commit.owner == expected.did)

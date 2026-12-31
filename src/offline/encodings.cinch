@@ -16,7 +16,6 @@ import model
 import offline/inputs
 import offline/properties (passes)
 import raw-json (field, members, object, text-field)
-import restore as restore
 import text/base32 as base32
 import text/hex as hex
 import text/scan (string-downcase-ascii, string-upcase-ascii)
@@ -136,12 +135,9 @@ round-trip = test/Case "generated integers and bytes survive a round trip" (\_ -
     let payload = string/to-bytes (string/concat-all (map string/from-u64 words))
     in link-ok (render-cid (identify Raw payload)))])
 
-empty-tree: Option Bytes
-empty-tree = (\(root, children) -> write-car root children) <$> tree/blocks []
-
 corrupt-archives: test/Case
 corrupt-archives = test/Case "damaged archives" (\_ -> option/from [assert "empty tree" False] (do
-  archive <-? empty-tree
+  archive <-? tree-archive []
   let size = bytes/len archive
   body <-? try-slice archive 0 (saturating-sub size 1)
   last <-? bytes-at archive (saturating-sub size 1)
@@ -152,8 +148,7 @@ corrupt-archives = test/Case "damaged archives" (\_ -> option/from [assert "empt
   let flipped = if last < 255 then last + 1 else 0
   -- The last archive repeats a node, so every hash is right and the tree
   -- still has a block too many.
-  doubled <-? read-car (build/concat [archive, rest])
-  (root, _) <-? read-car archive
+  let doubled = build/concat [archive, rest]
   Some [
     assert "truncated" (is-none (read-car body)),
     assert "extra byte" (is-none (read-car (build/concat [archive, bytes-of 0]))),
@@ -161,14 +156,7 @@ corrupt-archives = test/Case "damaged archives" (\_ -> option/from [assert "empt
     assert "long length" (is-none (read-car (build/concat (replicate 12 (bytes-of 128))))),
     assert "wide length" (is-none (read-car (build/concat [bytes-of (first + 128), bytes-of 0, tail]))),
     assert "header alone" (is-none (read-car header)),
-    assert "repeated node keeps its root" (fst-cid doubled == root),
-    assert "repeated node is not a tree" (is-none (restore/tree root (snd-blocks doubled)))]))
-
-fst-cid: (Cid, List Block) -> Cid
-fst-cid (cid, _) = cid
-
-snd-blocks: (Cid, List Block) -> List Block
-snd-blocks (_, blocks) = blocks
+    assert "a repeated node" (is-some (read-car doubled) && is-none (read-tree doubled))]))
 
 bytes-at: Bytes -> Nat -> Option Nat
 bytes-at bytes i = if i < bytes/len bytes then Some (bytes/get bytes i) else None

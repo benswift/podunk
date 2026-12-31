@@ -2,7 +2,6 @@
 -- this implementation signs.
 import assemble
 import buffer
-import car
 import category/functor ((<$>))
 import category/traversable (traverse)
 import cbor (decode, encode)
@@ -68,6 +67,13 @@ sections archive at found =
       sections archive next (section : found)
   else None
 
+-- | The CID at the start of a section.
+section-cid: Bytes -> Option Cid
+section-cid section = do
+  (_, width) <-? to-option (binary-read-uvarint section 0)
+  bytes <-? try-slice section width 36
+  parse-binary-cid bytes
+
 data Expectation = { name: String, valid: Bool, found: Option VerifiedRepo }
 
 attempt: String -> Bool -> Identity -> Bytes -> [IO] Expectation
@@ -97,17 +103,16 @@ import-case other example = do
   owner <- attempt "wrong owner" False wrong-owner example.archive
   key <- attempt "wrong key" False wrong-key example.archive
   let parts = drop 1 (option/from [] (sections example.archive 0 []))
-  let blocks = maybe [] snd (read-car example.archive)
   let cids = record-cids accepted.found
-  let (records, nodes) = partition (\(_, block) -> elem (block-cid block) cids) (zip parts blocks)
+  let (records, nodes) = partition (\part -> maybe False (elem _ cids) (section-cid part)) parts
   let foreign-block = take 1 (drop 1 (option/from [] (sections other.archive 0 [])))
-  repeated <- extended "repeated record" True example (map fst records)
-  structure <- extended "repeated commit or node" False example (map fst nodes)
+  repeated <- extended "repeated record" True example records
+  structure <- extended "repeated commit or node" False example nodes
   unrelated <- extended "unrelated block" False example foreign-block
   test/Case (string/concat-all ["signed repository, ", example.algorithm, ", ", nat-to-string (length-nat cids), " records"]) (\_ -> concat [
     map expected (concat [[accepted, owner, key], repeated, structure, unrelated]),
-    [assert "every section was tried" (length-nat parts == length-nat blocks && length-nat nodes >= 2 &&
-        length-nat foreign-block == 1 && length-nat records == length-nat cids),
+    [assert "every section was tried" (length-nat nodes >= 2 && length-nat foreign-block == 1 &&
+        length-nat records == length-nat cids),
       holds "contents" ((\source -> same-json (summarise source) example.summary) <$> accepted.found)]])
 
 -- | Sign the same records again with a new key. The tree must match.

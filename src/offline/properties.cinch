@@ -1,7 +1,6 @@
 -- Properties of the codecs and the tree over generated repositories.
 import batch hiding (holds)
 import blockset
-import car
 import category/functor ((<$>))
 import cbor (decode, encode)
 import content
@@ -24,7 +23,6 @@ import mst (key-height)
 import offline/inputs
 import raw-json (object)
 import repo-path
-import restore as restore
 import tree hiding (entries)
 import undo
 
@@ -76,20 +74,12 @@ listed index = map (\(key, cid) -> (render-tree-key key, render-cid cid)) index
 by-name: (String, String) -> (String, String) -> Ordering
 by-name (a, _) (b, _) = compare-text a b
 
-read-tree: Bytes -> Option (List (String, String))
-read-tree archive = do
-  (root, blocks) <-? read-car archive
-  listed <$> restore/tree root blocks
-
-tree-archive: List (TreeKey, Cid) -> Option Bytes
-tree-archive index = (\(root, nodes) -> write-car root nodes) <$> tree/blocks index
-
 -- | A tree holds exactly its records, whatever order they came in.
 restores: List (TreeKey, Cid) -> Bool
 restores index = case tree-archive index of
   None -> False
   Some archive ->
-    read-tree archive == Some (sort-by by-name (listed index)) && tree-archive (reverse index) == Some archive
+    listed <$> read-tree archive == Some (sort-by by-name (listed index)) && tree-archive (reverse index) == Some archive
 
 -- | No archive with one byte changed is a tree.
 gen-damage: Gen (List (TreeKey, Cid), Nat)
@@ -129,7 +119,7 @@ refuted name choices = Fail name (string/concat-all [
 repeats-fail: List (TreeKey, Cid) -> Bool
 repeats-fail index = case index of
   [] -> True
-  first : _ -> is-none (tree/blocks (append index [first]))
+  first : _ -> is-none (plant (append index [first]))
 
 -- | An index and some edits to it: a key and its new content, or None.
 gen-edits: Gen (List (TreeKey, Cid), List (Nat, Option Nat))
@@ -181,7 +171,8 @@ undoes (index, edits) = option/from False (do
   tree <-? plant index
   (_, (edited, done)) <-? edit-all (index, (tree, [])) edits
   if is-empty done then Some True else do
-    found <-? prove (map (\change -> record-key (changed-path change)) done) edited
+    below <-? prove (map (\change -> record-key (changed-path change)) done) edited
+    let found = root edited : below
     let before = block-cid (root tree)
     let after = block-cid (root edited)
     -- A missing block must not hide a missing change.

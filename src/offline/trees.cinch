@@ -15,7 +15,6 @@ import offline/inputs
 import offline/steps
 import raw-json (array, field, items, text-field, texts)
 import repo-path
-import restore as restore
 import tree hiding (entries)
 
 export cases, proof-verdict
@@ -32,9 +31,9 @@ by-key (a, _) (b, _) = compare-text (render-tree-key a) (render-tree-key b)
 -- | An archive gives back its root and its records in key order.
 restores: Bytes -> String -> List (TreeKey, Cid) -> Option Bool
 restores archive root index = do
-  (found, blocks) <-? read-car archive
-  listed <-? restore/tree found blocks
-  Some (render-cid found == root && index-text listed == index-text (sort-by by-key index))
+  (top, _) <-? read-car archive
+  listed <-? read-tree archive
+  Some (render-cid (block-cid top) == root && index-text listed == index-text (sort-by by-key index))
 
 tree-checks: Json -> Option (List Check)
 tree-checks item = do
@@ -42,13 +41,14 @@ tree-checks item = do
   root <-? text-field "root" item
   reference <-? bytes-field "archive" item
   index <-? tree-entries records
-  (top, children) <-? tree/blocks index
-  (_, expected) <-? read-car reference
+  tree <-? plant index
+  archive <-? tree-archive index
+  (top, others) <-? read-car reference
   Some [
     assert "root" (root-text index == Some root),
     assert "root in the opposite order" (root-text (reverse index) == Some root),
-    assert "blocks" (sorted-cids (top : children) == sorted-cids expected),
-    holds "own archive" (restores (write-car top children) root index),
+    assert "blocks" (sorted-cids (nodes tree) == sorted-cids (top : others)),
+    holds "own archive" (restores archive root index),
     holds "reference archive" (restores reference root index)]
 
 -- Edit histories.
@@ -163,8 +163,8 @@ proof-verdict commit blocks = do
 covering-proof: List (TreeKey, Cid) -> List TreeKey -> Option (Block, List Block)
 covering-proof index keys = do
   tree <-? plant index
-  found <-? prove keys tree
-  Some (root tree, drop 1 found)
+  below <-? prove keys tree
+  Some (root tree, below)
 
 sparse-checks: Json -> Option (List Check)
 sparse-checks item = do

@@ -3,7 +3,7 @@ import blockset
 import content
 import tree
 
-export tree, index
+export index
 
 -- | Read a complete tree and return the blocks it did not use.
 index: Cid -> BlockSet -> Option (Tree, BlockSet)
@@ -19,9 +19,3 @@ take-all wanted blocks = case wanted of
   block : rest -> do
     (_, others) <-? take-block (block-cid block) blocks
     take-all rest others
-
--- | Read an archive that contains tree nodes only.
-tree: Cid -> List Block -> Option (List (TreeKey, Cid))
-tree cid blocks = do
-  (tree, others) <-? index cid (block-set blocks)
-  if is-empty (block-cids others) then entries tree else None

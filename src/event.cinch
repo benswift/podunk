@@ -118,14 +118,12 @@ open-event identity raw = do
       Some (CheckedEvent { body, car })
     _ -> None
 
--- | The signed commit at the root of a CAR, and all of the blocks.
+-- | The signed commit at the root of a CAR, and the other blocks.
 open-head: Identity -> (car: Bytes) -> [IO] Option (SignedCommit, BlockSet)
 open-head identity car = do
-  (cid, listed) <-? read-car car
-  let blocks = block-set listed
-  top <-? find-block cid blocks
+  (top, others) <-? read-car car
   head <-? open-commit identity top
-  Some (head, blocks)
+  Some (head, block-set others)
 
 -- | The event that gives an account's head, from a CAR with the signed commit
 -- at its root. The message holds that commit alone.

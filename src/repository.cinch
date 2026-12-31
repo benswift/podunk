@@ -10,7 +10,6 @@ import commit
 import content
 import data/bytes/build as build
 import data/hash-map as hash-map
-import data/list (concat)
 import diff
 import identifiers
 import identity
@@ -79,11 +78,9 @@ verify-repo: Identity -> Bytes -> [IO] Option VerifiedRepo
 verify-repo expected input = do
   -- Bytes is mutable, so keep a copy of what this checks.
   let archive = build/clone input
-  (cid, sections) <-? read-car archive
-  _ <-? ensure (cid-codec cid == DagCbor)
-  (top, others) <-? take-block cid (block-set sections)
+  (top, others) <-? read-car archive
   head <-? open-commit expected top
-  (tree, payloads) <-? restore/index (commit-fields head).root others
+  (tree, payloads) <-? restore/index (commit-fields head).root (block-set others)
   listed <-? entries tree
   records <-? traverse (load-record payloads) listed
   let known = hash-map/from-pairs (map (\item -> (item.cid, True)) records)
@@ -104,9 +101,9 @@ load-record payloads (key, cid) = do
 -- that prove what is or is not there.
 record-proof: VerifiedRepo -> List RepoPath -> Option Bytes
 record-proof repo paths = do
-  found <-? prove (map record-key paths) repo.tree
+  below <-? prove (map record-key paths) repo.tree
   let payloads = foldl add-new [] (filter-map (\path -> (.block) <$> lookup-record path repo) paths)
-  Some (write-car (commit-block repo.head) (concat [take 1 found, reverse payloads, drop 1 found]))
+  Some (write-car (commit-block repo.head) (root repo.tree : append (reverse payloads) below))
 
 -- | An archive of the signed commit alone.
 commit-archive: VerifiedRepo -> Bytes

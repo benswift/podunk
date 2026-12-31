@@ -1,4 +1,6 @@
 -- Reading test inputs, and comparing what the tests get from them.
+import blockset
+import car
 import category/functor ((<$>))
 import category/traversable (traverse)
 import config (read-file)
@@ -10,13 +12,15 @@ import effect/test (Check, assert)
 import effect/test as test
 import raw-json (boolean, items, member, members, object, parse, text, text-field, texts)
 import repo-path
+import restore as restore
 import text/base64 as base64
 import text/json as json
-import tree
+import tree hiding (entries)
+import tree as tree
 
 export load, suite, cases-for, broken, holds, gather
 export list-field, texts-field, bytes-field, bool-field, entries, tree-entries, repo-entries
-export compare-text, canonical, same-json, sorted-cids, root-cid
+export compare-text, canonical, same-json, sorted-cids, root-cid, tree-archive, read-tree
 
 -- | A JSON file, read from the repository root.
 load: String -> [IO] Option Json
@@ -119,3 +123,14 @@ sorted-cids blocks = sort (map (\block -> render-cid (block-cid block)) blocks)
 -- | The root of a new tree over an index.
 root-cid: List (TreeKey, Cid) -> Option Cid
 root-cid index = (\tree -> block-cid (root tree)) <$> plant index
+
+-- | An archive of the tree over an index.
+tree-archive: List (TreeKey, Cid) -> Option Bytes
+tree-archive index = (\tree -> write-car (root tree) (drop 1 (nodes tree))) <$> plant index
+
+-- | Read an archive that contains tree nodes only.
+read-tree: Bytes -> Option (List (TreeKey, Cid))
+read-tree archive = do
+  (top, others) <-? read-car archive
+  (tree, extra) <-? restore/index (block-cid top) (block-set (top : others))
+  if is-empty (block-cids extra) then tree/entries tree else None

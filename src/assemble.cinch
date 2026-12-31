@@ -20,11 +20,11 @@ data Assembled = { public: PublicKey, archive: Bytes }
 assemble: (Bytes -> [IO] Option Signed) -> Did -> Tid -> List (RepoPath, Value) -> [IO] Option Assembled
 assemble sign owner rev records = do
   let blocks = map (\(path, value) -> (path, seal DagCbor (encode value))) records
-  (root, nodes) <-? tree/blocks (map (\(path, block) -> (record-key path, block-cid block)) blocks)
-  let commit = Commit { owner, rev, root = block-cid root }
+  tree <-? plant (map (\(path, block) -> (record-key path, block-cid block)) blocks)
+  let commit = Commit { owner, rev, root = block-cid (root tree) }
   signed <-? sign (signed-bytes commit)
   let payloads = map snd blocks
-  let archive = write-car (seal-commit commit signed.sig) (root : append nodes payloads)
+  let archive = write-car (seal-commit commit signed.sig) (append (nodes tree) payloads)
   Some (Assembled { public = signed.public, archive })
 
 -- | Build a repository signed by the account key, and check it.
