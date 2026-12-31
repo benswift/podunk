@@ -25,7 +25,8 @@ status-fields status = case status of
 
 status: Database -> [IO] Option Status
 status database = do
-  active <-? with-database database (\db -> sqlite/query-one db sql/active ())
+  row <-? with-database database (\db -> sqlite/query-opt db sql/active ())
+  active <-? row
   case active of
     1 -> Some Active
     0 -> Some Deactivated
