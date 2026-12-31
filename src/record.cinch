@@ -1,0 +1,34 @@
+-- One record of a repository, with the block that holds it.
+import cbor (decode, encode)
+import check
+import content
+import model
+import repo-path
+
+export Record, new-record, read-record, record-path, record-members, record-cid, record-block
+
+-- | Only `read-record` makes one, so every record can be read back.
+data Record = { path: RepoPath, members: Members, block: Block }
+
+record-path: Record -> RepoPath
+record-path item = item.path
+
+record-members: Record -> Members
+record-members item = item.members
+
+record-block: Record -> Block
+record-block item = item.block
+
+record-cid: Record -> Cid
+record-cid item = block-cid item.block
+
+read-record: RepoPath -> Block -> Option Record
+read-record path block = do
+  _ <-? ensure (cid-codec (block-cid block) == DagCbor)
+  members <-? decode (block-bytes block)
+  Some (Record { path, members, block })
+
+-- | None for a map past the limits on length and nesting. It could be signed,
+-- but not read back.
+new-record: RepoPath -> Members -> Option Record
+new-record path members = read-record path (seal DagCbor (encode members))

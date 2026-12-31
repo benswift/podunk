@@ -23,6 +23,7 @@ import numbers
 import offline/inputs
 import offline/steps
 import raw-json (field, items, object, text-field)
+import record
 import repo-path
 import repository (VerifiedRepo, verify-repo)
 import repository as repository
@@ -52,7 +53,7 @@ summarise source = object [
   ("did", JStr (render-did (repository/owner source))),
   ("rev", JStr (render-tid (repository/rev source))),
   ("root", JStr (render-cid (repository/head-cid source))),
-  ("records", object (map (\item -> (render-path item.path, to-json (Fields item.value))) (repository/records source)))]
+  ("records", object (map (\item -> (render-path (record-path item), to-json (Fields (record-members item)))) (repository/records source)))]
 
 -- | Split a CAR into its header and the sections after it.
 sections: Bytes -> Nat -> List Bytes -> Option (List Bytes)
@@ -90,7 +91,7 @@ expected: Expectation -> Check
 expected result = assert result.name (is-some result.found == result.valid)
 
 record-cids: Option VerifiedRepo -> List Cid
-record-cids found = maybe [] (\source -> map (.cid) (repository/records source)) found
+record-cids found = maybe [] (\source -> map record-cid (repository/records source)) found
 
 -- | A repeated record is redundant. A repeated commit or tree node is not
 -- part of any record path, and neither is a block from another repository.
@@ -133,9 +134,9 @@ resign: String -> Option VerifiedRepo -> [IO] Option VerifiedRepo
 resign algorithm found = do
   source <-? found
   curve <-? parse-algorithm algorithm
-  own-repo curve (repository/owner source) (repository/rev source) (repository/contents source)
+  own-repo curve (repository/owner source) (repository/rev source) (repository/records source)
 
-own-repo: Curve -> Did -> Tid -> List (RepoPath, Members) -> [IO] Option VerifiedRepo
+own-repo: Curve -> Did -> Tid -> List Record -> [IO] Option VerifiedRepo
 own-repo curve owner rev records = do
   built <-? once-repo curve owner rev records
   verify-repo (Identity { did = owner, key = built.public }) built.archive
@@ -160,10 +161,10 @@ imported = do
 
 -- | Four records whose archive has an exact size in bytes once the last text
 -- is adjusted.
-wide-records: Nat -> Option (List (RepoPath, Members))
+wide-records: Nat -> Option (List Record)
 wide-records size = traverse (\(key, i, length) -> do
     path <-? parse-path (string/concat "app.example.record/" key)
-    Some (path, [("i", Integer i), ("text", Text (string/repeat length "x")), ("$type", Text "app.example.record")]))
+    new-record path [("i", Integer i), ("text", Text (string/repeat length "x")), ("$type", Text "app.example.record")])
   [("0", 0, 500000), ("1", 1, 500000), ("2", 2, 500000), ("3", 3, size)]
 
 -- | The archive size with four texts of 500,000 bytes, and the slice that

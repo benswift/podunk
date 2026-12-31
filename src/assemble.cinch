@@ -1,12 +1,10 @@
 -- Signing a complete repository archive or the next version of one.
 import car
-import cbor (encode)
 import commit
 import content
 import identifiers
 import identity
-import model
-import repo-path
+import record
 import repository (Draft, VerifiedRepo, accept, draft-commit, verify-repo)
 import signatures
 import signer
@@ -17,24 +15,22 @@ export Assembled (..), local-repo, once-repo, next-repo
 -- | A signed archive and the public key that verifies it.
 data Assembled = { public: PublicKey, archive: Bytes }
 
-assemble: (Bytes -> [IO] Option Signed) -> Did -> Tid -> List (RepoPath, Members) -> [IO] Option Assembled
+assemble: (Bytes -> [IO] Option Signed) -> Did -> Tid -> List Record -> [IO] Option Assembled
 assemble sign owner rev records = do
-  let blocks = map (\(path, value) -> (path, seal DagCbor (encode value))) records
-  tree <-? plant (map (\(path, block) -> (record-key path, block-cid block)) blocks)
+  tree <-? plant (map (\item -> (record-key (record-path item), record-cid item)) records)
   let commit = Commit { owner, rev, root = block-cid (root tree) }
   signed <-? sign (signed-bytes commit)
-  let payloads = map snd blocks
-  let archive = write-car (seal-commit commit signed.sig) (append (nodes tree) payloads)
+  let archive = write-car (seal-commit commit signed.sig) (append (nodes tree) (map record-block records))
   Some (Assembled { public = signed.public, archive })
 
 -- | Build a repository signed by the account key, and check it.
-local-repo: Did -> Tid -> List (RepoPath, Members) -> [IO] Option VerifiedRepo
+local-repo: Did -> Tid -> List Record -> [IO] Option VerifiedRepo
 local-repo owner rev records = do
   built <-? assemble sign-local owner rev records
   verify-repo (Identity { did = owner, key = built.public }) built.archive
 
 -- | Build a repository signed by a key that is then discarded.
-once-repo: Curve -> Did -> Tid -> List (RepoPath, Members) -> [IO] Option Assembled
+once-repo: Curve -> Did -> Tid -> List Record -> [IO] Option Assembled
 once-repo curve owner rev records = assemble (sign-once curve) owner rev records
 
 -- | Sign a draft with the account key as the version after a repository.

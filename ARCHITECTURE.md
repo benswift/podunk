@@ -19,7 +19,7 @@ src/sqlite.cinch and src/sqlite are links to the checkout of cinch-sqlite.
 | --- | --- |
 | Helpers | check, strings, numbers, base58, buffer, console, raw-json, jwt |
 | Protocol types | identifiers, address, repo-path, content, model, cbor, formats, language, signatures, identity, scopes |
-| Repository | mst, tree, blockset, car, restore, commit, diff, undo, repository |
+| Repository | mst, tree, blockset, car, restore, commit, record, diff, undo, repository |
 | Lexicon | catalog (generated), graphemes, lexicon |
 | Time and network | clock, loopback, remote |
 | Account directory | config, signer, attestation, assemble, sql, database, account, event, storage, blobs, tickets, credentials, session |
@@ -104,9 +104,10 @@ fail. The reader requires one map and nothing after it. It checks declared
 lengths before copying and rejects adjacent duplicate keys. Encoding the
 result again must reproduce the input, which also rejects unsorted keys,
 other duplicates and longer spellings of an integer. The limits are 64
-nesting steps and 1,024 entries per container. A record write is encoded and
-read back before it is kept, so a record past either limit is an invalid
-request.
+nesting steps and 1,024 entries per container.
+
+A `Record` is a path and a block that was read back, so a record past either
+limit is an invalid request. Only src/record.cinch can make one.
 
 ## Record tree
 

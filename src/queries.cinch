@@ -16,6 +16,7 @@ import identity
 import listing
 import model (Fields, Text, to-json)
 import raw-json (object)
+import record (record-cid)
 import reply
 import repo-path
 import repository (VerifiedRepo)
@@ -42,7 +43,7 @@ get-record source alias request = do
   path <-? result/from-option (invalid "Invalid collection or record key") (repo-path collection key)
   let missing = problem 400 "RecordNotFound" "No matching record"
   item <-? result/from-option missing (repository/lookup-record path source)
-  _ <-? expect (maybe True (_ == render-cid item.cid) (req-query-param request "cid")) missing
+  _ <-? expect (maybe True (_ == render-cid (record-cid item)) (req-query-param request "cid")) missing
   Ok (reply 200 (record-json source item))
 
 -- | The order that the `reverse` parameter asks for. The greatest key comes

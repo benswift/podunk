@@ -7,7 +7,8 @@ import identifiers
 import model (Fields, to-json)
 import numbers
 import raw-json (array, object, strings)
-import repository (Record, VerifiedRepo)
+import record
+import repository (VerifiedRepo)
 import repository as repository
 import strings (distinct)
 
@@ -41,17 +42,17 @@ commit-json source = object [
 
 record-json: VerifiedRepo -> Record -> Json
 record-json source item = object [
-  ("uri", JStr (repository/record-uri source item.path)),
-  ("cid", JStr (render-cid item.cid)),
-  ("value", to-json (Fields item.value))]
+  ("uri", JStr (repository/record-uri source (record-path item))),
+  ("cid", JStr (render-cid (record-cid item))),
+  ("value", to-json (Fields (record-members item)))]
 
 key-of: Record -> String
-key-of item = render-key item.path.key
+key-of item = render-key (record-path item).key
 
 list-records: VerifiedRepo -> Nsid -> Nat -> Order -> Option String -> Json
 list-records source collection limit order cursor =
   let
-    listed = \item -> item.path.collection == collection && after order cursor (key-of item)
+    listed = \item -> (record-path item).collection == collection && after order cursor (key-of item)
     -- The tree yields records in key order.
     found = filter listed (repository/records source)
     page = take limit (case order of
@@ -68,7 +69,7 @@ list-blobs source limit cursor =
 
 -- | Each collection with at least one record.
 collections: VerifiedRepo -> List String
-collections source = distinct (map (\item -> render-nsid item.path.collection) (repository/records source))
+collections source = distinct (map (\item -> render-nsid (record-path item).collection) (repository/records source))
 
 describe-repo: VerifiedRepo -> Handle -> Json -> Json
 describe-repo source name document = object [

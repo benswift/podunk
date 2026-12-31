@@ -22,7 +22,9 @@ import model
 import mst (key-height)
 import offline/inputs
 import raw-json (object)
+import record (record-path)
 import repo-path
+import repository (Clear, Store)
 import tree hiding (entries)
 import undo
 
@@ -251,10 +253,14 @@ follows catalog taken steps = case steps of
       let present = map nat-to-string taken
       outcome <- edits catalog Skip (\path -> elem (render-key path.key) present) [write]
       case (outcome, expected step taken) of
-        (Ok [(path, value)], Some keys) ->
-          if path == write-path write && is-some value == elem (render-key path.key) (map nat-to-string keys)
-            then follows catalog keys rest
-            else False
+        (Ok [edit], Some keys) ->
+          let
+            path = write-path write
+            stays = elem (render-key path.key) (map nat-to-string keys)
+            right = case edit of
+              Store item -> stays && record-path item == path
+              Clear cleared -> not stays && cleared == path
+          in if right then follows catalog keys rest else False
         (Err _, None) -> follows catalog taken rest
         _ -> False
 

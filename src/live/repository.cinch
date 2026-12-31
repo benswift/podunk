@@ -26,6 +26,7 @@ import numbers
 import offline/inputs (gather, load)
 import offline/steps (event-between)
 import raw-json (array, items, members, object, text-field)
+import record
 import repo-path
 import repository (VerifiedRepo, verify-repo)
 import signatures
@@ -163,11 +164,11 @@ sign-sample sample = do
   built <- need "a signed repository" made
   with-fields [("publicKey", JStr (base64/encode (key-point built.public))), ("car", JStr (base64/encode built.archive))] sample
 
-named-record: (String, Json) -> Option (RepoPath, Members)
+named-record: (String, Json) -> Option Record
 named-record (name, json) = do
   path <-? parse-path name
-  record <-? record-from-json json
-  Some (path, record)
+  members <-? record-from-json json
+  new-record path members
 
 signed-sample: String -> List String -> Json -> [IO, Throw String] Unit
 signed-sample root keys sample = do

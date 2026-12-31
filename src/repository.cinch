@@ -4,7 +4,6 @@ import blockset
 import car
 import category/functor ((<$>))
 import category/traversable (traverse)
-import cbor (decode, encode)
 import check
 import commit
 import content
@@ -13,17 +12,15 @@ import data/hash-map as hash-map
 import diff
 import identifiers
 import identity
-import model
+import record
 import repo-path
 import restore as restore
 import tree
 
-export VerifiedRepo, Record (..), verify-repo
-export owner, rev, head-cid, data-root, archive, records, contents
-export has-record, lookup-record, blocks, record-uri, record-proof, commit-archive
-export Draft, draft, draft-commit, draft-changes, draft-records, accept
-
-data Record = { path: RepoPath, cid: Cid, value: Members, block: Block }
+export VerifiedRepo, verify-repo
+export owner, rev, head-cid, data-root, archive, records
+export has-record, cid-at, lookup-record, blocks, record-uri, record-proof, commit-archive
+export Edit (..), Draft, draft, draft-commit, draft-changes, draft-records, accept
 
 -- | A repository whose signature, tree and records have all been checked.
 -- Only `verify-repo` and `accept` construct one. The records are in key order.
@@ -50,25 +47,21 @@ archive repo = build/clone repo.archive
 records: VerifiedRepo -> List Record
 records repo = repo.records
 
--- | Each record as a path and value, ready to sign again.
-contents: VerifiedRepo -> List (RepoPath, Members)
-contents repo = map (\item -> (item.path, item.value)) repo.records
-
 has-record: VerifiedRepo -> RepoPath -> Bool
-has-record repo path = is-some (record-cid repo path)
+has-record repo path = is-some (cid-at repo path)
 
-record-cid: VerifiedRepo -> RepoPath -> Option Cid
-record-cid repo path = case lookup-key (record-key path) repo.tree of
+cid-at: VerifiedRepo -> RepoPath -> Option Cid
+cid-at repo path = case lookup-key (record-key path) repo.tree of
   Found cid -> Some cid
   Missing -> None
   Unknown -> None
 
 lookup-record: RepoPath -> VerifiedRepo -> Option Record
-lookup-record path repo = find (\item -> item.path == path) repo.records
+lookup-record path repo = find (\item -> record-path item == path) repo.records
 
 -- | Every block, indexed for several lookups.
 blocks: VerifiedRepo -> BlockSet
-blocks repo = block-set (commit-block repo.head : append (nodes repo.tree) (map (.block) repo.records))
+blocks repo = block-set (commit-block repo.head : append (nodes repo.tree) (map record-block repo.records))
 
 record-uri: VerifiedRepo -> RepoPath -> String
 record-uri repo path = render-uri (RecordUri (ByDid (owner repo)) path)
@@ -83,17 +76,15 @@ verify-repo expected input = do
   (tree, payloads) <-? restore/index (commit-fields head).root (block-set others)
   listed <-? entries tree
   records <-? traverse (load-record payloads) listed
-  let known = hash-map/from-pairs (map (\item -> (item.cid, True)) records)
+  let known = hash-map/from-pairs (map (\item -> (record-cid item, True)) records)
   _ <-? ensure (all (\cid -> is-some (hash-map/lookup cid known)) (block-cids payloads))
   Some (VerifiedRepo { head, tree, records, archive })
 
 load-record: BlockSet -> (TreeKey, Cid) -> Option Record
 load-record payloads (key, cid) = do
   path <-? parse-path (render-tree-key key)
-  _ <-? ensure (cid-codec cid == DagCbor)
   block <-? find-block cid payloads
-  value <-? decode (block-bytes block)
-  Some (Record { path, cid, value, block })
+  read-record path block
 
 -- Proofs.
 
@@ -102,7 +93,7 @@ load-record payloads (key, cid) = do
 record-proof: VerifiedRepo -> List RepoPath -> Option Bytes
 record-proof repo paths = do
   below <-? prove (map record-key paths) repo.tree
-  let payloads = foldl add-new [] (filter-map (\path -> (.block) <$> lookup-record path repo) paths)
+  let payloads = foldl add-new [] (filter-map (\path -> record-block <$> lookup-record path repo) paths)
   Some (write-car (commit-block repo.head) (root repo.tree : append (reverse payloads) below))
 
 -- | An archive of the signed commit alone.
@@ -113,6 +104,16 @@ add-new: List Block -> Block -> List Block
 add-new seen block = if any (\other -> block-cid other == block-cid block) seen then seen else block : seen
 
 -- The next version.
+
+-- | What to do at one path.
+data Edit
+  | Store Record
+  | Clear RepoPath
+
+edit-path: Edit -> RepoPath
+edit-path edit = case edit of
+  Store item -> record-path item
+  Clear path -> path
 
 -- | The contents of a next version, before its commit is signed. `written`
 -- holds the records that are new or changed.
@@ -132,7 +133,7 @@ draft-commit owner rev next = Commit { owner, rev, root = block-cid (root next.t
 -- entries. An edit that leaves a record as it was is not a change.
 draft: VerifiedRepo -> List Edit -> Option Draft
 draft repo edits = do
-  let sorted = sort-by (comparing (\(path, _) -> render-path path)) edits
+  let sorted = sort-by (comparing (\edit -> render-path (edit-path edit))) edits
   let start = Draft { tree = repo.tree, records = repo.records, changes = [], written = [] }
   next <-? apply-all repo sorted start
   let (gone, kept) = partition is-deletion (reverse next.changes)
@@ -153,34 +154,34 @@ apply-all repo edits next = case edits of
     apply-all repo rest after
 
 apply-edit: VerifiedRepo -> Edit -> Draft -> Option Draft
-apply-edit repo (path, wanted) next =
-  let key = record-key path
-  in case (wanted, record-cid repo path) of
-    (None, None) -> Some next
-    (None, Some old) -> do
-      tree <-? remove key next.tree
+apply-edit repo edit next = case edit of
+  Clear path -> case cid-at repo path of
+    None -> Some next
+    Some old -> do
+      tree <-? remove (record-key path) next.tree
       Some (Draft { ..next, tree, changes = Deleted path old : next.changes })
-    (Some value, before) -> do
-      let block = seal DagCbor (encode value)
-      let cid = block-cid block
-      if before == Some cid then Some next else do
-        tree <-? insert key cid next.tree
-        let change = maybe (Created path cid) (\old -> Updated path old cid) before
-        Some (Draft { ..next, tree, changes = change : next.changes, written = Record { path, cid, value, block } : next.written })
+  Store item -> do
+    let path = record-path item
+    let cid = record-cid item
+    let before = cid-at repo path
+    if before == Some cid then Some next else do
+      tree <-? insert (record-key path) cid next.tree
+      let change = maybe (Created path cid) (\old -> Updated path old cid) before
+      Some (Draft { ..next, tree, changes = change : next.changes, written = item : next.written })
 
 -- | The records after some changes, still in key order.
 revise: List Record -> List Change -> List Record -> List Record
 revise old changed written =
   let
     touched = hash-map/from-pairs (map (\change -> (render-path (changed-path change), True)) changed)
-    kept = filter (\item -> is-none (hash-map/lookup-str (render-path item.path) touched)) old
+    kept = filter (\item -> is-none (hash-map/lookup-str (render-path (record-path item)) touched)) old
   in weave kept written
 
 -- | Join two lists of records that are each in key order.
 weave: List Record -> List Record -> List Record
 weave left right = case (left, right) of
   (first : others, second : rest) ->
-    if render-path first.path < render-path second.path then first : weave others right
+    if render-path (record-path first) < render-path (record-path second) then first : weave others right
     else second : weave left rest
   ([], _) -> right
   (_, []) -> left
@@ -192,5 +193,5 @@ accept expected before next top = do
   head <-? open-commit expected top
   let commit = commit-fields head
   _ <-? ensure (commit.root == block-cid (root next.tree) && commit.rev > rev before)
-  let archive = write-car top (append (nodes next.tree) (map (.block) next.records))
+  let archive = write-car top (append (nodes next.tree) (map record-block next.records))
   Some (VerifiedRepo { head, tree = next.tree, records = next.records, archive })

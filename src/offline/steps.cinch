@@ -6,6 +6,7 @@ import data/hash-map as hash-map
 import diff
 import event
 import identity
+import record
 import repo-path
 import repository (VerifiedRepo)
 import repository as repository
@@ -16,7 +17,7 @@ export Index, changes, slice-between, event-between
 type Index = List (RepoPath, Cid)
 
 index: VerifiedRepo -> Index
-index repo = map (\item -> (item.path, item.cid)) (repository/records repo)
+index repo = map (\item -> (record-path item, record-cid item)) (repository/records repo)
 
 by-path: Index -> HashMap String Cid
 by-path index = hash-map/from-pairs (map (\(path, cid) -> (render-path path, cid)) index)

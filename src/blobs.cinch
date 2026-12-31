@@ -11,6 +11,7 @@ import data/string as string
 import effect/fs as fs
 import effect/random as random
 import model
+import record (record-members)
 import repository (VerifiedRepo)
 import repository as repository
 
@@ -66,7 +67,7 @@ read-blob cid = do
 
 -- | Every blob in a repository, once for each reference to it.
 linked-blobs: VerifiedRepo -> List Blob
-linked-blobs source = concat-map (\item -> references (Fields item.value)) (repository/records source)
+linked-blobs source = concat-map (\item -> references (Fields (record-members item))) (repository/records source)
 
 -- | The type and bytes of an image that a record links to.
 retrieve: VerifiedRepo -> Cid -> [IO] Option (String, Bytes)

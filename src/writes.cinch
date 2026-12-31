@@ -3,7 +3,6 @@
 import assemble
 import batch
 import blobs
-import category/functor ((<$>))
 import check
 import clock
 import config (local-handle)
@@ -20,6 +19,7 @@ import lexicon (Catalog)
 import listing (commit-json)
 import model (Fields)
 import raw-json (array, object, parse)
+import record
 import repository (Draft, VerifiedRepo, draft-changes, draft-records)
 import repository as repository
 import scopes (Action, Permissions, allows, allows-some)
@@ -73,7 +73,7 @@ unchanged request source =
   let
     same-head = maybe True (_ == repository/head-cid source) request.commit
     same-record = case request.changes of
-      One write expected -> holds expected ((.cid) <$> repository/lookup-record (write-path write) source)
+      One write expected -> holds expected (repository/cid-at source (write-path write))
       Many _ -> True
   in same-head && same-record
 
@@ -88,9 +88,9 @@ written: Catalog -> Validation -> VerifiedRepo -> Write -> List (String, Json)
 written catalog validation source write = case repository/lookup-record (write-path write) source of
   None -> []
   Some item ->
-    let status = validation-status catalog validation item.path
-    in ("uri", JStr (repository/record-uri source item.path))
-      : ("cid", JStr (render-cid item.cid))
+    let status = validation-status catalog validation (record-path item)
+    in ("uri", JStr (repository/record-uri source (record-path item)))
+      : ("cid", JStr (render-cid (record-cid item)))
       : maybe [] (\text -> [("validationStatus", JStr text)]) status
 
 result-type: Write -> String
@@ -112,7 +112,7 @@ results catalog request source =
 persist: Database -> Identity -> Head -> Tid -> Draft -> [IO] Result WriteError Head
 persist database identity head rev draft = do
   -- Unchanged records had their blobs checked when they were written.
-  _ <-? map-err (const InvalidWrite) (check-stored (concat-map (\item -> blobs/references (Fields item.value)) (draft-records draft)))
+  _ <-? map-err (const InvalidWrite) (check-stored (concat-map (\item -> blobs/references (Fields (record-members item))) (draft-records draft)))
   let source = verified head
   next <-? result/from-option WriteUnavailable (next-repo identity source rev draft)
   slice <-? result/from-option InvalidWrite (slice-of next (draft-changes draft))
