@@ -17,12 +17,12 @@ data Codec
   | DagCbor
   deriving (Eq)
 
--- | A CIDv1 with a SHA-256 digest. `bytes` stays private to this module
+-- | A CIDv1 with a SHA-256 digest. `digest` stays private to this module
 -- because Bytes is mutable.
-data Cid = { codec: Codec, bytes: Bytes } deriving (Eq)
+data Cid = { codec: Codec, digest: Bytes } deriving (Eq)
 
 instance Hash_Cid: Hash Cid
-  hash cid = hash cid.bytes
+  hash cid = hash cid.digest
 
 -- Version 1, codec, SHA-256, 32-byte digest.
 prefix: Codec -> Bytes
@@ -34,21 +34,21 @@ cid-codec: Cid -> Codec
 cid-codec cid = cid.codec
 
 cid-bytes: Cid -> Bytes
-cid-bytes cid = build/clone cid.bytes
+cid-bytes cid = build/concat [prefix cid.codec, cid.digest]
 
 -- | The content address of a payload.
 identify: Codec -> Bytes -> Cid
-identify codec payload = Cid { codec, bytes = build/concat [prefix codec, sha256-bytes payload] }
+identify codec payload = Cid { codec, digest = sha256-bytes payload }
 
 parse-binary-cid: Bytes -> Option Cid
 parse-binary-cid input = do
   _ <-? ensure (bytes/len input == 36)
-  start <-? try-slice input 0 4
+  (start, digest) <-? split-bytes 4 input
   codec <-? find (\codec -> prefix codec == start) [Raw, DagCbor]
-  Some (Cid { codec, bytes = build/clone input })
+  Some (Cid { codec, digest })
 
 render-cid: Cid -> String
-render-cid cid = string/concat "b" (string-downcase-ascii (base32/raw-encode base32/Standard cid.bytes))
+render-cid cid = string/concat "b" (string-downcase-ascii (base32/raw-encode base32/Standard (cid-bytes cid)))
 
 -- | Only the canonical spelling parses, which excludes stray padding bits.
 parse-cid: String -> Option Cid
