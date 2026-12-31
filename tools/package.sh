@@ -28,6 +28,8 @@ for script in approve copy import init-local init-session init-pq recover; do
 done
 add 644 LICENSE LICENSE
 add 644 .work/cinch/LICENSE CINCH-LICENSE
+# Cinch's library has Unicode tables that were made from Go's.
+add 644 .work/cinch/tooling/data/unicode17-BSD-LICENSE.txt GO-LICENSE
 add 644 vendor/atproto/LICENSE-MIT.txt ATPROTO-LICENSE
 add 644 vendor/atproto/NOTICE ATPROTO-NOTICE
 add 644 vendor/unicode/LICENSE UNICODE-LICENSE
