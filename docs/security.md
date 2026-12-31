@@ -111,17 +111,18 @@ The server handles one request at a time.
 The server verifies the complete repository when the stored bytes change. It
 keeps the result and compares the stored bytes for each later request. In
 hybrid TLS mode it also verifies the repository after each of its own writes.
-`mise run measure` gave these medians on the development host with 100-byte
-records. Each write creates a record.
+`TMPDIR=/dev/shm mise run measure` gave these medians on the development host,
+with the account in memory and 100-byte records. Each write creates a record. On
+the host's disk a write took 5 to 17 ms longer.
 
 | Records | CAR | Read | Write | Peak memory |
 |---:|---:|---:|---:|---:|
-| 1 | 570 B | 0.6 ms | 3 ms | 18 MiB |
-| 200 | 53 kB | 0.6 ms | 4 ms | 19 MiB |
-| 1,000 | 263 kB | 0.7 ms | 7 ms | 22 MiB |
-| 4,000 | 1.0 MB | 1.0 ms | 17 ms | 38 MiB |
-| 8,000 | 2.1 MB | 1.8 ms | 30 ms | 58 MiB |
-| 64 | 3.8 MB | 3.7 ms | 38 ms | 68 MiB |
+| 1 | 570 B | 0.5 ms | 4 ms | 17 MiB |
+| 200 | 53 kB | 0.6 ms | 5 ms | 18 MiB |
+| 1,000 | 263 kB | 0.6 ms | 8 ms | 21 MiB |
+| 4,000 | 1.0 MB | 1.1 ms | 23 ms | 36 MiB |
+| 8,000 | 2.1 MB | 1.9 ms | 41 ms | 54 MiB |
+| 64 | 3.8 MB | 3.8 ms | 41 ms | 66 MiB |
 
 The last row uses 59,000-byte records and ends near the 4 MiB limit on a signed
 archive. A write that would pass the limit fails and leaves the head unchanged.
