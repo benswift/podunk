@@ -1,8 +1,10 @@
 -- Reading test inputs, and comparing what the tests get from them.
+import base58
 import blockset
 import car
 import category/functor ((<$>))
 import category/traversable (traverse)
+import check
 import config (read-file)
 import content
 import data/list (indexed)
@@ -13,6 +15,8 @@ import effect/test as test
 import raw-json (boolean, items, member, members, object, parse, text, text-field, texts)
 import repo-path
 import restore as restore
+import signatures
+import strings (strip-prefix)
 import text/base64 as base64
 import text/json as json
 import tree hiding (entries)
@@ -20,6 +24,7 @@ import tree as tree
 
 export load, suite, cases-for, broken, holds, gather
 export list-field, texts-field, bytes-field, bool-field, entries, tree-entries, repo-entries
+export parse-algorithm, parse-public-key
 export compare-text, canonical, same-json, sorted-cids, root-cid, tree-archive, read-tree
 
 -- | A JSON file, read from the repository root.
@@ -96,6 +101,24 @@ tree-entries json = entries tree/key json
 
 repo-entries: Json -> Option (List (RepoPath, Cid))
 repo-entries json = entries parse-path json
+
+-- | The JOSE name of the only algorithm used with each curve.
+parse-algorithm: String -> Option Curve
+parse-algorithm name = case name of
+  "ES256" -> Some P256
+  "ES256K" -> Some K256
+  _ -> None
+
+-- | A key that a fixture gives as a `did:key`, with its algorithm and the
+-- Base58 of its point.
+parse-public-key: (algorithm: String) -> (did: String) -> (multibase: String) -> Option PublicKey
+parse-public-key algorithm did multibase = do
+  curve <-? parse-algorithm algorithm
+  key <-? parse-did-key did
+  digits <-? strip-prefix "z" multibase
+  point <-? decode-base58 33 digits
+  _ <-? ensure (Some key == public-key curve point)
+  Some key
 
 compare-text: String -> String -> Ordering
 compare-text a b = if a < b then LT else if a == b then EQ else GT

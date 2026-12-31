@@ -23,7 +23,7 @@ import live/local
 import live/web
 import model
 import numbers
-import offline/inputs (gather, load)
+import offline/inputs (gather, load, parse-algorithm)
 import offline/steps (event-between)
 import raw-json (array, items, members, object, text-field)
 import record

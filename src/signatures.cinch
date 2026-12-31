@@ -8,9 +8,8 @@ import data/string as string
 import foreign/managed (with-alive)
 import strings (strip-prefix)
 
-export Curve (..), parse-algorithm, curve-code
-export Point, PublicKey, public-key, key-curve, key-point, parse-did-key, parse-public-key,
-  render-multikey, render-did-key
+export Curve (..), curve-code
+export Point, PublicKey, public-key, key-point, parse-did-key, render-multikey, render-did-key
 export Compact, Signature, compact-signature, parse-signature, signature-bytes
 export Refusal (..), verify
 
@@ -40,9 +39,6 @@ public-key: Curve -> Point -> Option PublicKey
 public-key curve point =
   if compressed point then Some (PublicKey { curve, point = slice point 0 33 }) else None
 
-key-curve: PublicKey -> Curve
-key-curve key = key.curve
-
 key-point: PublicKey -> Bytes
 key-point key = build/clone key.point
 
@@ -54,13 +50,6 @@ parse-signature bytes = if bytes/len bytes == 64 then Some (compact-signature by
 
 signature-bytes: Signature -> Bytes
 signature-bytes (Signature bytes) = build/clone bytes
-
--- | The JOSE name of the only algorithm used with each curve.
-parse-algorithm: String -> Option Curve
-parse-algorithm name = case name of
-  "ES256" -> Some P256
-  "ES256K" -> Some K256
-  _ -> None
 
 multicodec: Curve -> Bytes
 multicodec curve = case curve of
@@ -78,17 +67,6 @@ parse-did-key did = do
   full <-? decode-base58 35 digits
   curve <-? find (\curve -> multicodec curve == slice full 0 2) [P256, K256]
   public-key curve (slice full 2 33)
-
--- | A `did:key` whose algorithm and multibase spelling must both agree.
-parse-public-key: (algorithm: String) -> (did: String) -> (multibase: String) -> Option PublicKey
-parse-public-key algorithm did multibase = do
-  _ <-? ensure (string/byte-length multibase <= 47)
-  curve <-? parse-algorithm algorithm
-  key <-? parse-did-key did
-  digits <-? strip-prefix "z" multibase
-  point <-? decode-base58 33 digits
-  _ <-? ensure (key.curve == curve && key-point key == point)
-  Some key
 
 render-multikey: PublicKey -> String
 render-multikey key = string/concat "z" (encode-base58 (build/concat [multicodec key.curve, key.point]))

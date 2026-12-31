@@ -4,6 +4,7 @@ import category/functor ((<$>))
 import cbor (decode, encode)
 import config (read-file)
 import content
+import data/bytes as bytes
 import data/list (concat, count, indexed, nub)
 import data/option as option
 import data/path as path
@@ -123,10 +124,8 @@ check-did-key name references at item = do
   encoded <-? texts listed
   spelling <-? nth at encoded
   point <-? decode-base64 spelling
-  Some (case parse-did-key did of
-    None -> False
-    Some key -> key-curve key == curve && key-point key == point &&
-      string/concat "did:key:" (render-multikey key) == did)
+  key <-? if bytes/len point == 33 then public-key curve point else None
+  Some (parse-did-key did == Some key && render-did-key key == did)
 
 check-proof: References -> Nat -> Json -> Option Bool
 check-proof references at item = do
