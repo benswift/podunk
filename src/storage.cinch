@@ -56,7 +56,7 @@ attested archive = do
 -- itself. `Stale` means the account already has one. Its
 -- events are numbered from the microsecond of its revision. An import makes a
 -- later revision, so the account continues past every number it has used.
-create-head: VerifiedRepo -> [IO] Result SaveError Snapshot
+create-head: VerifiedRepo -> [IO] Result SaveError Unit
 create-head repo = do
   first <-? result/from-option SaveFailed (nat/checked-to-i64 (tid-micros (repository/rev repo)))
   -- Zero stands for no event.
@@ -64,11 +64,10 @@ create-head repo = do
   snapshot <-? result/from-option SaveFailed (attested (repository/archive repo))
   -- The file is made when there is a head for it.
   database <-? result/from-option SaveFailed create-database
-  _ <-? change database
+  change database
     (\db -> sqlite/exec-count db sql/add-head (raw-bytes snapshot.packed))
     (\db -> sqlite/exec db sql/add-first-events (sql/AddFirstEventsParams {
       first, commit = repository/commit-archive repo }))
-  Ok snapshot
 
 -- | Replace a head if its stored bytes are still those the caller verified,
 -- and keep the event of the new commit.

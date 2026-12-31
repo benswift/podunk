@@ -63,5 +63,4 @@ create-empty: Did -> [IO] Result SaveError Unit
 create-empty did = do
   rev <-? result/from-option SaveFailed revision-now
   built <-? result/from-option SaveFailed (local-repo did rev [])
-  _ <-? create-head built
-  Ok ()
+  create-head built
