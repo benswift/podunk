@@ -14,7 +14,7 @@ import effect/test (Check, Fail, Pass, assert)
 import effect/test as test
 import effect/test/property (
   Gen, PropSeed, gen-element, gen-i64, gen-list, gen-map, gen-nat, gen-one-of, gen-pair, gen-range,
-  gen-run-live, prop-check, prop-failure-choices, prop-seed
+  gen-run-live, prop-check, prop-failure-choices
 )
 import identifiers (render-key)
 import lexicon
@@ -28,7 +28,7 @@ import repository (Clear, Store)
 import tree hiding (entries)
 import undo
 
-export cases, write-cases, passes, trials, distinct-edits
+export cases, passes, trials, distinct-edits
 
 -- | Sizes on both sides of each change in the length of a CBOR head.
 gen-size: Gen Nat
@@ -213,7 +213,8 @@ cases = [
   holds-for "a damaged archive is not a tree" gen-damage damage-shows,
   holds-for "an edited tree has the nodes of a new one" gen-edits edits-agree,
   holds-for "a commit's proof undoes it" gen-edits undoes,
-  full-node]
+  full-node,
+  write-case]
 
 -- | A write to one of a few keys: its kind, key and value.
 type Attempt = (Nat, (Nat, Nat))
@@ -244,23 +245,20 @@ expected (kind, (key, _)) taken =
     _ -> if exists then Some others else None
 
 -- | Whether writes succeed and fail as the model says.
-follows: Catalog -> List Nat -> List Attempt -> [IO] Bool
+follows: Catalog -> List Nat -> List Attempt -> Bool
 follows catalog taken steps = case steps of
   [] -> True
   step : rest -> case write-of step of
     None -> False
-    Some write -> do
-      let present = map nat-to-string taken
-      outcome <- edits catalog Skip (\path -> elem (render-key path.key) present) [write]
-      case (outcome, expected step taken) of
-        (Ok [edit], Some keys) ->
-          let
-            path = write-path write
-            stays = elem (render-key path.key) (map nat-to-string keys)
-            right = case edit of
-              Store item -> stays && record-path item == path
-              Clear cleared -> not stays && cleared == path
-          in if right then follows catalog keys rest else False
+    Some write ->
+      let
+        path = write-path write
+        among = \keys -> elem (render-key path.key) (map nat-to-string keys)
+        right = \keys edit -> case edit of
+          Store item -> among keys && record-path item == path
+          Clear cleared -> not (among keys) && cleared == path
+      in case (edits catalog Skip (\_ -> among taken) [write], expected step taken) of
+        (Ok [edit], Some keys) -> right keys edit && follows catalog keys rest
         (Err _, None) -> follows catalog taken rest
         _ -> False
 
@@ -273,9 +271,7 @@ trials gen holds seed left = if left == 0 then Pass "every trial" else case gen-
     if good then trials gen holds next (left - 1)
       else refuted "every trial" choices
 
-write-cases: [IO] List test/Case
-write-cases = case parse-catalog (object []) of
-  None -> [broken "an empty catalogue"]
-  Some catalog -> do
-    check <- trials gen-steps (follows catalog []) (prop-seed 9) 500
-    [test/Case "writes find the records they name" (\_ -> [check])]
+write-case: test/Case
+write-case = case parse-catalog (object []) of
+  None -> broken "an empty catalogue"
+  Some catalog -> holds-for "writes find the records they name" gen-steps (follows catalog [])

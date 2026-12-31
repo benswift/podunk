@@ -7,10 +7,8 @@ case "$(uname -s)" in
 esac
 clang -Wall -Wextra -Werror -I"$(pkg-config --variable=includedir libcrypto)" -c native/ecdsa.c -o ".work/$1-ecdsa.o"
 clang -Wall -Wextra -Werror -I"$(pkg-config --variable=includedir libcrypto)" -c native/sign.c -o ".work/$1-sign.o"
-clang -Wall -Wextra -Werror -I"$(pkg-config --variable=includedir icu-uc)" -c native/graphemes.c -o ".work/$1-graphemes.o"
 target=$1
 set -- --native-object ".work/$target-ecdsa.o" --native-object ".work/$target-sign.o" --native-object "$(pkg-config --variable=libdir libcrypto)/libcrypto.$extension"
-set -- "$@" --native-object ".work/$target-graphemes.o" --native-object "$(pkg-config --variable=libdir icu-uc)/libicuuc.$extension"
 case "$target" in
     server)
         clang -Wall -Wextra -Werror -pthread -c native/accept.c -o .work/accept.o

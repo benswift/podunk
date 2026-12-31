@@ -151,7 +151,7 @@ check-signature item = do
   expected <-? bool-field "validSignature" item
   agrees expected verdict
 
-check-lexicon: References -> Json -> [IO] Option Bool
+check-lexicon: References -> Json -> Option Bool
 check-lexicon references item = case field "lexicon" item of
   Some document -> Some (is-some (parse-document document))
   None -> do
@@ -161,9 +161,7 @@ check-lexicon references item = case field "lexicon" item of
     let target = do
           name <-? text-field "$type" record
           repo-path name key
-    case target of
-      Some path -> record-ok catalog path record
-      None -> Some False
+    Some (maybe False (\path -> record-ok catalog path record) target)
 
 numbered: (Nat -> Json -> Option Bool) -> List Json -> List Case
 numbered check listed = map (\(at, item) -> (at, status (check at item))) (indexed listed)
@@ -188,13 +186,9 @@ json-cases references name listed = case name of
   "mst/common_prefix.json" -> plain shared-prefix listed
   "mst/key_heights.json" -> plain listed-height listed
   _ ->
-    if string-starts-with "lexicon/" name then lexicon-cases references (string-ends-with "-valid.json" name) listed
+    if string-starts-with "lexicon/" name then
+      plain (\item -> agrees (string-ends-with "-valid.json" name) (check-lexicon references item)) listed
     else map (\(at, _) -> (at, "UNSUPPORTED")) (plain (\_ -> None) listed)
-
-lexicon-cases: References -> Bool -> List Json -> [IO] List Case
-lexicon-cases references valid listed = numbered-io (\item -> do
-  verdict <- check-lexicon references item
-  agrees valid verdict) listed
 
 text-cases: String -> List String -> List Case
 text-cases name lines =

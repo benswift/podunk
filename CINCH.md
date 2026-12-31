@@ -54,7 +54,7 @@ These points add to the guide or say how podunk applies it.
 | JSON instances, derived and written by hand       | `Grant` in src/grants.cinch, `Did` in src/identifiers.cinch            |
 | a linear resource that every path releases        | `Lease` in src/signer.cinch                                            |
 | linear resources in a list                        | `attend` in src/subscribers.cinch                                      |
-| a pure check inside a small effectful function    | `record-ok` in src/lexicon.cinch                                       |
+| a pure check inside a small effectful function    | `parse-commit` and `open-commit` in src/commit.cinch                   |
 | early exit with one error type                    | `write-records` in src/writes.cinch                                    |
 | results from C turned into constructors           | `verify` in src/signatures.cinch                                       |
 | SQL with typed parameters and columns             | src/sql/statements.sql and `load-entry` in src/replay.cinch            |
@@ -366,8 +366,8 @@ unpacked development package.
   `bytesLoadU128`, so a `meta rule` cannot check the bundled Lexicons with
   src/lexicon.cinch. The server parses them at startup instead.
 - `string/length` counts Unicode scalars, and `string/byte-length` bytes.
-  Lexicon `maxGraphemes` needs grapheme boundaries, which native/graphemes.c
-  takes from ICU. The results depend on the installed ICU version.
+  Lexicon `maxGraphemes` needs grapheme boundaries, which `grapheme-count` in
+  the package `terminal-ui` finds with the tables of Unicode 17.
 
 ### Cryptography
 

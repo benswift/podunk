@@ -30,6 +30,7 @@ add 644 LICENSE LICENSE
 add 644 .work/cinch/LICENSE CINCH-LICENSE
 add 644 vendor/atproto/LICENSE-MIT.txt ATPROTO-LICENSE
 add 644 vendor/atproto/NOTICE ATPROTO-NOTICE
+add 644 vendor/unicode/LICENSE UNICODE-LICENSE
 add 644 tools/cinch-revision cinch-revision
 add 644 deploy/README.md README.md
 for file in podunk.service Caddyfile routes.caddy ClientCaddyfile; do

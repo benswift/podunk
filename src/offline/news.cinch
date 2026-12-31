@@ -56,30 +56,29 @@ card-of post name = do
   text-field name external
 
 -- | A post must have this text and pass the Lexicon's own checks.
-says: Catalog -> Json -> String -> [IO] Check
-says catalog json expected = do
-  let post = digest-of json
-  valid <- (do
-    made <-? post
-    path <-? repo-path "app.bsky.feed.post" (render-tid made.key)
-    record-ok catalog path made.record)
-  assert expected (text-of post == Some expected && valid == Some True)
+says: Catalog -> Json -> String -> Check
+says catalog json expected =
+  let
+    post = digest-of json
+    valid = do
+      made <-? post
+      path <-? repo-path "app.bsky.feed.post" (render-tid made.key)
+      Some (record-ok catalog path made.record)
+  in assert expected (text-of post == Some expected && valid == Some True)
 
-digest-checks: Catalog -> Json -> [IO] List Check
-digest-checks catalog saved = do
-  real <- says catalog saved real-digest
-  one <- says catalog (found 1 ["Fix a typo"]) "1 pull request was merged into Cinch on 23 December.\n\n• Fix a typo"
+digest-checks: Catalog -> Json -> List Check
+digest-checks catalog saved = [
+  says catalog saved real-digest,
+  says catalog (found 1 ["Fix a typo"]) "1 pull request was merged into Cinch on 23 December.\n\n• Fix a typo",
   -- A long title gives way to a shorter one after it.
-  long <- says catalog (found 2 [string/repeat 256 "x", "Fix a typo"])
-    "2 pull requests were merged into Cinch on 23 December.\n\n• Fix a typo\nand 1 more"
-  longest <- says catalog (found 1 [string/repeat 256 "x"]) "1 pull request was merged into Cinch on 23 December."
-  -- One grapheme of seven characters, and 25 bytes.
-  let family = "👨‍👩‍👧‍👦"
-  emoji <- says catalog (found 1 [string/repeat 30 family])
-    ("1 pull request was merged into Cinch on 23 December.\n\n• " <> string/repeat 30 family)
-  many <- says catalog (found 500 (replicate 100 "Tidy"))
-    (string/concat-all ["500 pull requests were merged into Cinch on 23 December.\n", string/repeat 32 "\n• Tidy", "\nand 468 more"])
-  [real, one, long, longest, emoji, many]
+  says catalog (found 2 [string/repeat 256 "x", "Fix a typo"])
+    "2 pull requests were merged into Cinch on 23 December.\n\n• Fix a typo\nand 1 more",
+  says catalog (found 1 [string/repeat 256 "x"]) "1 pull request was merged into Cinch on 23 December.",
+  -- Each family is one grapheme of seven characters, and 25 bytes.
+  says catalog (found 1 [string/repeat 30 "👨‍👩‍👧‍👦"])
+    ("1 pull request was merged into Cinch on 23 December.\n\n• " <> string/repeat 30 "👨‍👩‍👧‍👦"),
+  says catalog (found 500 (replicate 100 "Tidy"))
+    (string/concat-all ["500 pull requests were merged into Cinch on 23 December.\n", string/repeat 32 "\n• Tidy", "\nand 468 more"])]
 
 real-digest: String
 real-digest = string/join [
@@ -255,10 +254,9 @@ cases = do
     schemas <-? known
     Some (merged, releases, schemas)) of
       None -> [broken "news"]
-      Some (merged, releases, schemas) -> do
-        digests <- digest-checks schemas merged
-        [test/Case "the day that is due" (\_ -> due-checks),
-          test/Case "digests" (\_ -> digests),
+      Some (merged, releases, schemas) -> [
+          test/Case "the day that is due" (\_ -> due-checks),
+          test/Case "digests" (\_ -> digest-checks schemas merged),
           test/Case "a hostile title" (\_ -> hostile-checks),
           test/Case "releases" (\_ -> release-checks releases),
           test/Case "record keys" (\_ -> key-checks),

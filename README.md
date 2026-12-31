@@ -27,7 +27,7 @@ The [roadmap](ROADMAP.md) tracks completed and planned work; the
 ## Local test account
 
 On x86_64 Linux, install Git, mise, pkg-config, GCC, OpenSSL 3.5 and the
-development libraries for OpenSSL, ICU (libicu-dev) and SQLite.
+development libraries for OpenSSL and SQLite.
 
 ```sh
 mise trust
@@ -59,4 +59,5 @@ Podunk is licensed under the [MIT licence](LICENSE). The
 come from [atproto](vendor/atproto/NOTICE) and
 [write histories](vendor/diamondback/NOTICE) from
 [diamondback](https://github.com/haileyok/diamondback), both used under the MIT
-licence.
+licence. The tables that count graphemes come from Unicode's data, under
+[its licence](vendor/unicode/LICENSE).

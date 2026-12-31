@@ -4,11 +4,9 @@ import category/functor ((<$>))
 import category/traversable (traverse)
 import check
 import data/bytes as bytes
-import data/list (concat)
 import data/option as option
 import data/string as string
 import formats
-import graphemes
 import identifiers
 import language
 import raw-json (
@@ -16,6 +14,7 @@ import raw-json (
 )
 import repo-path
 import strings (cut, decode-base64)
+import terminal-ui/width (grapheme-count)
 
 export Document, parse-document
 export Catalog, parse-catalog, describes, record-ok
@@ -235,34 +234,12 @@ find-definition name (Catalog documents) = do
 describes: Nsid -> Catalog -> Bool
 describes nsid (Catalog documents) = any (\item -> item.id == nsid) documents
 
--- | A string whose graphemes are still to be counted.
-data Count = { text: String, limits: Range }
-
--- | Whether a record and its key fit the schema for their collection. None
--- means that ICU failed.
-record-ok: Catalog -> RepoPath -> Json -> [IO] Option Bool
-record-ok catalog path record = case check-record catalog path record of
-  Some counts -> counts-ok counts
-  None -> Some False
-
--- | What is left to count in a record that otherwise fits its schema.
-check-record: Catalog -> RepoPath -> Json -> Option (List Count)
-check-record catalog path record = do
-  definition <-? find-definition (Reference { document = path.collection, part = "main" }) catalog
-  case definition of
-    Record rule rules -> do
-      _ <-? ensure (key-ok rule path.key)
-      check-object catalog max-depth rules record
-    Data _ -> None
-    Token -> None
-    Interface -> None
-
-counts-ok: List Count -> [IO] Option Bool
-counts-ok counts = case counts of
-  [] -> Some True
-  count : rest -> do
-    n <-? count-graphemes count.text
-    if within count.limits n then counts-ok rest else Some False
+-- | Whether a record and its key fit the schema for their collection.
+record-ok: Catalog -> RepoPath -> Json -> Bool
+record-ok catalog path record =
+  case find-definition (Reference { document = path.collection, part = "main" }) catalog of
+    Some (Record rule rules) -> key-ok rule path.key && object-ok catalog max-depth rules record
+    _ -> False
 
 key-ok: KeyRule -> RecordKey -> Bool
 key-ok rule key = case rule of
@@ -283,54 +260,43 @@ limited range = is-some range.least || is-some range.most
 chosen: forall a. (Eq a) => Option (List a) -> a -> Bool
 chosen choices value = maybe True (elem value) choices
 
--- | A verdict with no graphemes to count.
-settled: Bool -> Option (List Count)
-settled ok = if ok then Some [] else None
+fits: Catalog -> Nat -> Schema -> Json -> Bool
+fits catalog depth schema value = if depth == 0 then False else case (schema, value) of
+  (Boolean choices, JBool flag) -> chosen choices flag
+  (Integer range choices, JNum n) -> in-range range n && chosen choices n
+  (Text rules, JStr text) ->
+    within rules.length (string/byte-length text) && rules.format text && chosen rules.choices text &&
+      (not (limited rules.graphemes) || within rules.graphemes (grapheme-count text))
+  (Binary range, JObj "$bytes" (JStr text) JObjEnd) -> maybe False (\bytes -> within range (bytes/len bytes)) (decode-base64 text)
+  (Link, JObj "$link" (JStr text) JObjEnd) -> looks-like-cid text
+  (Blob rules, _) -> blob-ok rules value
+  (Unknown, _) -> plain-object value
+  (Object rules, _) -> object-ok catalog (depth - 1) rules value
+  (Array range inner, _) -> case items value of
+    Some values -> within range (length-nat values) && all (fits catalog (depth - 1) inner) values
+    None -> False
+  (Ref name, _) -> reference-ok catalog (depth - 1) name value
+  (Union rules, _) -> case text-field "$type" value of
+    None -> False
+    Some tag -> case parse-absolute-reference tag of
+      Some name | elem name rules.variants -> reference-ok catalog (depth - 1) name value
+      _ -> not rules.closed
+  _ -> False
 
--- | Check a value. Counting graphemes needs a foreign call, so those checks
--- are returned for the caller to finish.
-check: Catalog -> Nat -> Schema -> Json -> Option (List Count)
-check catalog depth schema value = if depth == 0 then None else case (schema, value) of
-  (Boolean choices, JBool flag) -> settled (chosen choices flag)
-  (Integer range choices, JNum n) -> settled (in-range range n && chosen choices n)
-  (Text rules, JStr text) -> do
-    _ <-? ensure (within rules.length (string/byte-length text) && rules.format text && chosen rules.choices text)
-    Some (if limited rules.graphemes then [Count { text, limits = rules.graphemes }] else [])
-  (Binary range, JObj "$bytes" (JStr text) JObjEnd) -> do
-    bytes <-? decode-base64 text
-    settled (within range (bytes/len bytes))
-  (Link, JObj "$link" (JStr text) JObjEnd) -> settled (looks-like-cid text)
-  (Blob rules, _) -> settled (blob-ok rules value)
-  (Unknown, _) -> settled (plain-object value)
-  (Object rules, _) -> check-object catalog (depth - 1) rules value
-  (Array range inner, _) -> do
-    values <-? items value
-    _ <-? ensure (within range (length-nat values))
-    concat <$> traverse (check catalog (depth - 1) inner) values
-  (Ref name, _) -> check-reference catalog (depth - 1) name value
-  (Union rules, _) -> do
-    tag <-? text-field "$type" value
-    case parse-absolute-reference tag of
-      Some name | elem name rules.variants -> check-reference catalog (depth - 1) name value
-      _ -> settled (not rules.closed)
-  _ -> None
+object-ok: Catalog -> Nat -> ObjectRules -> Json -> Bool
+object-ok catalog depth rules value = case members value of
+  None -> False
+  Some found -> all (\name -> is-some (lookup name found)) rules.required &&
+    all (\(name, schema) -> case lookup name found of
+      None -> True
+      Some JNull -> elem name rules.nullable
+      Some inner -> fits catalog depth schema inner) rules.properties
 
-check-object: Catalog -> Nat -> ObjectRules -> Json -> Option (List Count)
-check-object catalog depth rules value = do
-  found <-? members value
-  _ <-? ensure (all (\name -> is-some (lookup name found)) rules.required)
-  concat <$> traverse (\(name, schema) -> case lookup name found of
-    None -> Some []
-    Some JNull -> settled (elem name rules.nullable)
-    Some inner -> check catalog depth schema inner) rules.properties
-
-check-reference: Catalog -> Nat -> Reference -> Json -> Option (List Count)
-check-reference catalog depth name value = do
-  definition <-? find-definition name catalog
-  case (definition, value) of
-    (Token, JStr text) -> settled (parse-absolute-reference text == Some name)
-    (Data schema, _) -> check catalog depth schema value
-    _ -> None
+reference-ok: Catalog -> Nat -> Reference -> Json -> Bool
+reference-ok catalog depth name value = case (find-definition name catalog, value) of
+  (Some Token, JStr text) -> parse-absolute-reference text == Some name
+  (Some (Data schema), _) -> fits catalog depth schema value
+  _ -> False
 
 -- | Any CID can stand for the file here, as in the valid fixtures. The data
 -- model is stricter, and `record-from-json` applies it before a write.

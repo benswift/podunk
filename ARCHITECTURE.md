@@ -2,10 +2,9 @@
 
 One process serves one account on one thread. Its working directory is the
 account directory, which holds the keys, settings, images and a SQLite
-database. The protocol logic is Cinch. C covers OpenSSL ECDSA, ICU grapheme
-counting, a pthread that waits for a connection and a check of who can use the
-account directory. SQLite is used through
-[cinch-sqlite](https://github.com/benswift/cinch-sqlite).
+database. The protocol logic is Cinch. C covers OpenSSL ECDSA, a pthread that
+waits for a connection and a check of who can use the account directory.
+SQLite is used through [cinch-sqlite](https://github.com/benswift/cinch-sqlite).
 
 ## Modules
 
@@ -13,14 +12,15 @@ The first lines of each file in src say what it holds. A module imports only
 from its own group or one above it. The compiler looks for imports beside the
 file it is given, so the modules are in one folder. The test cases are in
 subfolders, and `cinch check` reaches them only through their program.
-src/sqlite.cinch and src/sqlite are links to the checkout of cinch-sqlite.
+src/sqlite.cinch and src/sqlite are links to the checkout of cinch-sqlite, and
+src/terminal-ui to a package in the checkout of Cinch.
 
 | Group | Modules |
 | --- | --- |
 | Helpers | check, strings, numbers, base58, buffer, console, raw-json, jwt |
 | Protocol types | identifiers, address, repo-path, content, model, cbor, formats, language, signatures, identity, scopes |
 | Repository | mst, tree, blockset, car, restore, commit, record, diff, undo, repository |
-| Lexicon | catalog (generated), graphemes, lexicon |
+| Lexicon | catalog (generated), lexicon |
 | Time and network | clock, loopback, remote |
 | Account directory | config, signer, attestation, assemble, sql, database, account, event, storage, blobs, tickets, credentials, session |
 | Operations | head, replay, batch, listing, writes, migration, recovery |

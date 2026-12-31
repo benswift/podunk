@@ -29,9 +29,8 @@ all-cases = do
   histories <- histories/cases
   identities <- identities/cases
   news <- news/cases
-  writes <- properties/write-cases
   drafts <- drafts/cases
-  concat [spellings, identities, news, exports, encodings, trees, repositories, proofs, histories, properties/cases, writes, drafts]
+  concat [spellings, identities, news, exports, encodings, trees, repositories, proofs, histories, properties/cases, drafts]
 
 main: [IO] Int
 main = case process/args of

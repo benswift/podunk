@@ -170,15 +170,13 @@ parse-write rev position item = do
     _ -> None
 
 -- | Run the Lexicon checks that the client asked for.
-validate: Catalog -> Validation -> RepoPath -> Json -> [IO] Result WriteError Unit
-validate catalog validation path record = do
+validate: Catalog -> Validation -> RepoPath -> Json -> Result WriteError Unit
+validate catalog validation path record =
   let wanted = case validation of
         Skip -> False
         KnownOnly -> describes path.collection catalog
         Required -> True
-  if not wanted then Ok () else do
-    fits <-? result/from-option WriteUnavailable (record-ok catalog path record)
-    expect fits InvalidWrite
+  in expect (not wanted || record-ok catalog path record) InvalidWrite
 
 -- | What a response says about the Lexicon checks on a record it wrote.
 validation-status: Catalog -> Validation -> RepoPath -> Option String
@@ -187,7 +185,7 @@ validation-status catalog validation path =
   else Some (if describes path.collection catalog then "valid" else "unknown")
 
 -- | The record in a write, if it suits its collection.
-accept: Catalog -> Validation -> RepoPath -> Json -> [IO] Result WriteError Record
+accept: Catalog -> Validation -> RepoPath -> Json -> Result WriteError Record
 accept catalog validation path json = do
   _ <-? expect (text-field "$type" json == Some (render-nsid path.collection)) InvalidWrite
   _ <-? validate catalog validation path json
@@ -196,7 +194,7 @@ accept catalog validation path json = do
     new-record path members)
 
 -- | The edit for one write, given whether its path has a record.
-edit-for: Catalog -> Validation -> Bool -> Write -> [IO] Result WriteError Edit
+edit-for: Catalog -> Validation -> Bool -> Write -> Result WriteError Edit
 edit-for catalog validation taken write =
   let
     path = write-path write
@@ -214,10 +212,5 @@ edit-for catalog validation taken write =
       Ok (Clear path)
 
 -- | Turn writes to different paths into edits, or reject them all.
-edits: Catalog -> Validation -> (RepoPath -> Bool) -> List Write -> [IO] Result WriteError (List Edit)
-edits catalog validation taken writes = case writes of
-  [] -> Ok []
-  write : rest -> do
-    first <-? edit-for catalog validation (taken (write-path write)) write
-    others <-? edits catalog validation taken rest
-    Ok (first : others)
+edits: Catalog -> Validation -> (RepoPath -> Bool) -> List Write -> Result WriteError (List Edit)
+edits catalog validation taken writes = traverse (\write -> edit-for catalog validation (taken (write-path write)) write) writes
