@@ -14,6 +14,7 @@ import model
 import record (record-members)
 import repository (VerifiedRepo)
 import repository as repository
+import session (Owner)
 
 export references, linked-blobs
 export UploadError (..), upload, retrieve, check-stored
@@ -36,8 +37,8 @@ filename: Cid -> String
 filename cid = string/concat "blobs/" (render-cid cid)
 
 -- | Store an image under its CID. The rename publishes it whole.
-upload: String -> Bytes -> [IO] Result UploadError Blob
-upload declared body = do
+upload: Owner -> String -> Bytes -> [IO] Result UploadError Blob
+upload _ declared body = do
   _ <-? expect (bytes/len body <= max-image-bytes) UnsupportedImage
   mime <-? result/from-option UnsupportedImage (media-type body)
   _ <-? expect (elem declared [mime, "application/octet-stream", "*/*"]) UnsupportedImage

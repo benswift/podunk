@@ -8,6 +8,7 @@ import identifiers
 import jwt
 import loopback as loopback
 import raw-json (object)
+import session (LiveSession)
 import signatures (signature-bytes)
 import signer (sign-local)
 import text/http (WireResponse, resp-body, resp-status)
@@ -46,9 +47,10 @@ service-token owner audience method = do
   signed <-? sign-local (string/to-bytes input)
   Some (attach input (signature-bytes signed.sig))
 
--- | Forward a query to the configured AppView with a fresh service token.
-view-query: Did -> ViewMethod -> String -> [IO] Option WireResponse
-view-query owner method query = do
+-- | Forward a signed-in client's query to the configured AppView with a fresh
+-- service token.
+view-query: LiveSession -> Did -> ViewMethod -> String -> [IO] Option WireResponse
+view-query _ owner method query = do
   service <-? appview
   token <-? service-token owner service.did method
   upstream <-? loopback/get service.port (string/concat-all ["/xrpc/", method-name method, "?", query]) (Some (string/concat "Bearer " token))

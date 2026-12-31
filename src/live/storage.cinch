@@ -24,13 +24,14 @@ import live/web (text-at)
 import raw-json (parse)
 import repository as repository
 import session (
-  InvalidToken, Login, Logout, Parties, Refresh, SessionAction, SessionError, check-live, perform
+  ByOperator, InvalidToken, Login, Logout, Parties, Refresh, SessionAction, SessionError,
+  check-live, perform
 )
 import storage (Stale, clear-restored-grants, create-head, load-stored)
 import text/json as json
 import tickets (Table)
 import tickets as tickets
-import writes (ByOperator, write-records)
+import writes (ByOwner, write-records)
 
 export cases
 
@@ -111,7 +112,7 @@ write database identity head key = do
   schemas <- need "the Lexicons" (parse (string/to-bytes catalog/text))
   known <- need "a catalog" (parse-catalog schemas)
   let body = string/to-bytes (json/print (note key "text"))
-  outcome <- write-records database known identity head (ByOperator who) PutRecord body
+  outcome <- write-records database known identity head (ByOwner (ByOperator who)) PutRecord body
   case outcome of
     Ok (_, next) -> Ok next
     Err problem -> Err problem

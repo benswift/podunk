@@ -157,8 +157,8 @@ unauthenticated message = problem 401 "AuthenticationRequired" message
 
 view-response: Account -> ViewMethod -> WireRequest -> [IO] Answer
 view-response account method request = do
-  _ <-? live-session account.database request "Session required"
-  result/from-option (problem 502 "UpstreamFailure" "AppView unavailable") (view-query account.identity.did method (req-raw-query request))
+  session <-? live-session account.database request "Session required"
+  result/from-option (problem 502 "UpstreamFailure" "AppView unavailable") (view-query session account.identity.did method (req-raw-query request))
 
 session-response: Database -> Parties -> SessionAction -> WireRequest -> [IO] Answer
 session-response database parties action request = do
@@ -195,22 +195,21 @@ authority server account request =
       permissions <-? granted account.database origin account.identity.did request
       Ok (ByGrant permissions)
     _ -> case operator presented of
-      Some who -> Ok (ByOperator who)
+      Some who -> Ok (ByOwner (ByOperator who))
       None -> do
         session <-? live-session account.database request "Expected access token"
-        Ok (BySession session)
+        Ok (ByOwner (BySession session))
 
 outside-grant: WireResponse
 outside-grant = problem 403 "insufficient_scope" "The granted permissions do not cover this"
 
 upload-response: Authority -> WireRequest -> [IO] Answer
 upload-response allowed request = do
-  _ <-? case allowed of
-    ByOperator _ -> Ok ()
-    BySession _ -> Ok ()
+  owner <-? case allowed of
+    ByOwner owner -> Ok owner
     ByGrant _ -> Err outside-grant
   mime <-? result/from-option (invalid "Expected media type") (req-header request "Content-Type")
-  blob <-? map-err upload-problem (upload mime (req-body request))
+  blob <-? map-err upload-problem (upload owner mime (req-body request))
   Ok (reply 200 (object [("blob", to-json (blob-value blob))]))
 
 upload-problem: UploadError -> WireResponse
