@@ -1,5 +1,6 @@
 -- Write requests: how they are read and what they do to a list of records.
 import category/functor ((<$>))
+import category/monad ((>>=))
 import category/traversable (traverse)
 import check
 import content
@@ -77,9 +78,7 @@ holds expected actual = case expected of
   Exactly cid -> actual == Some cid
 
 cid-text: Json -> Option Cid
-cid-text json = do
-  value <-? text json
-  parse-cid value
+cid-text json = text json >>= parse-cid
 
 -- | What `putRecord` expects to replace. Only it can say that there should
 -- be no record yet, with a null.
@@ -100,8 +99,7 @@ parse-validation input = case field "validate" input of
 -- supplies keys for new records without one.
 parse-request: Procedure -> Tid -> Json -> Option Request
 parse-request procedure rev input = do
-  name <-? text-field "repo" input
-  actor <-? parse-identifier name
+  actor <-? text-field "repo" input >>= parse-identifier
   validation <-? parse-validation input
   commit <-? optional "swapCommit" cid-text input
   changes <-? case procedure of
@@ -113,16 +111,13 @@ parse-request procedure rev input = do
       write <-? parse-delete input
       previous <-? optional "swapRecord" cid-text input
       Some (One write (maybe Anything Exactly previous))
-    ApplyWrites -> do
-      listed <-? field "writes" input
-      Many <$> parse-writes rev listed
+    ApplyWrites -> Many <$> (field "writes" input >>= parse-writes rev)
   Some (Request { actor, validation, commit, changes })
 
 -- The record is called `record` in a single write and `value` in a batch.
 parse-create: Tid -> Nat -> String -> Json -> Option Write
 parse-create rev position member item = do
-  name <-? text-field "collection" item
-  collection <-? parse-nsid name
+  collection <-? text-field "collection" item >>= parse-nsid
   chosen <-? optional "rkey" text item
   key <-? maybe (new-key rev position) parse-key chosen
   Create (RepoPath { collection, key }) <$> field member item

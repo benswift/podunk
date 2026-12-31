@@ -1,5 +1,6 @@
 -- Building and taking apart raw JSON. Records use the types in `model`.
 import category/functor ((<$>))
+import category/monad ((>>=))
 import category/traversable (traverse)
 import data/string as string
 import text/json (parse-json)
@@ -48,9 +49,7 @@ items json = case json of
 
 -- | The items of an array of strings.
 texts: Json -> Option (List String)
-texts json = do
-  values <-? items json
-  traverse text values
+texts json = items json >>= traverse text
 
 text: Json -> Option String
 text json = case json of
@@ -75,9 +74,7 @@ field key json = case json of
 
 -- | A member that must be there, read with a parser.
 member: forall a. String -> (Json -> Option a) -> Json -> Option a
-member key read json = do
-  value <-? field key json
-  read value
+member key read json = field key json >>= read
 
 text-field: String -> Json -> Option String
 text-field key json = member key text json

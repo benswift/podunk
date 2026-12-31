@@ -1,6 +1,7 @@
 -- Lexicon schemas (https://atproto.com/specs/lexicon). A catalogue is parsed
 -- once, and records are then checked against its types.
 import category/functor ((<$>))
+import category/monad ((>>=))
 import category/traversable (traverse)
 import check
 import data/bytes as bytes
@@ -85,10 +86,8 @@ parse-catalog json = do
 parse-document: Json -> Option Document
 parse-document json = case field "lexicon" json of
   Some (JNum 1) -> do
-    name <-? text-field "id" json
-    id <-? parse-nsid name
-    listed <-? field "defs" json
-    definitions <-? members-with (parse-definition id) listed
+    id <-? text-field "id" json >>= parse-nsid
+    definitions <-? field "defs" json >>= members-with (parse-definition id)
     Some (Document { id, definitions })
   _ -> None
 
@@ -108,10 +107,8 @@ parse-definition home part json = do
 
 parse-record: Nsid -> Json -> Option Definition
 parse-record home json = do
-  rule <-? text-field "key" json
-  key <-? parse-key-rule rule
-  record <-? field "record" json
-  schema <-? parse-schema home max-depth record
+  key <-? text-field "key" json >>= parse-key-rule
+  schema <-? field "record" json >>= parse-schema home max-depth
   case schema of
     Object rules -> Some (Record key rules)
     _ -> None
@@ -153,13 +150,9 @@ parse-schema home depth json = if depth == 0 then None else do
       range <-? parse-range "minLength" "maxLength" json
       inner <-? field "items" json
       Array range <$> parse-schema home (depth - 1) inner
-    "ref" -> do
-      name <-? text-field "ref" json
-      Ref <$> parse-reference home name
+    "ref" -> Ref <$> (text-field "ref" json >>= parse-reference home)
     "union" -> do
-      listed <-? field "refs" json
-      names <-? texts listed
-      variants <-? traverse (parse-reference home) names
+      variants <-? field "refs" json >>= texts >>= traverse (parse-reference home)
       closed <-? optional "closed" boolean json
       Some (Union (UnionRules { variants, closed = option/from False closed }))
     _ -> None
