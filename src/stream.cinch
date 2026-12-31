@@ -26,7 +26,7 @@ export Service (..), serve-local, http-limits
 data Service = {
   listener: Listener,
   address: Address,
-  respond: Option Head -> WireRequest -> [IO] (WireResponse, Option Head),
+  respond: Head -> WireRequest -> [IO] (WireResponse, Head),
   database: Database,
   identity: Identity}
 
@@ -93,7 +93,7 @@ before database start = case start of
   After seq -> Some seq
 
 -- | Answer an ordinary request, or find that it is a subscription.
-dispatch: Service -> Socket -> Option Head -> WireRequest -> [IO] (Option Subscription, Option Head)
+dispatch: Service -> Socket -> Head -> WireRequest -> [IO] (Option Subscription, Head)
 dispatch service sock held request =
   if req-path request == "/xrpc/com.atproto.sync.subscribeRepos" then do
       subscription <- subscribe service sock request
@@ -126,7 +126,7 @@ incoming sock = do
   receive sock deadline (bytes/new 0)
 
 -- | Handle one request.
-request-once: Service -> Socket -> Option Head -> [IO] (Option Subscription, Option Head)
+request-once: Service -> Socket -> Head -> [IO] (Option Subscription, Head)
 request-once service sock held = do
   found <- incoming sock
   case found of
@@ -146,11 +146,11 @@ settle sock wanted subscribers = case wanted of
       None -> subscribers
 
 -- | Serve requests and subscribers until the listener fails.
-serve-local: Service -> Option Head -> [IO] Unit
+serve-local: Service -> Head -> [IO] Unit
 serve-local service held = serve service held 0 []
 
 #[diverges]
-serve: Service -> Option Head -> (turn: Nat) -> List Subscriber %1 -> [IO] Unit
+serve: Service -> Head -> (turn: Nat) -> List Subscriber %1 -> [IO] Unit
 serve service held turn subscribers = do
   (wait, present) <- attend service.database service.identity turn subscribers
   case accept service.listener wait of

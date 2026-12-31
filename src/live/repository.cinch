@@ -549,6 +549,27 @@ writes = with-account (\account -> do
   tampered account program
   serve account (\address -> pruned address account token))
 
+-- | Over TLS, each request sees what the one before it wrote.
+tls-writes: [IO, Throw String] Unit
+tls-writes = with-account (\account -> do
+  token <- token-of account
+  launch <- launch-local account ["secure", test-did]
+  with-server launch (\address -> do
+    let ask path options = (do
+          raw <- output-of "curl" (append ["--silent", "--show-error", "--fail", "--cacert", account <> "/tls.crt",
+            "--curves", "X25519MLKEM768", address <> "/xrpc/com.atproto." <> path] options) ""
+          read-json path raw)
+    let head _ = (do
+          latest <- ask ("sync.getLatestCommit?did=" <> test-did) []
+          at ["cid"] latest)
+    each (\text -> do
+      before <- head ()
+      receipt <- ask "repo.putRecord" ["--header", "Authorization: Bearer " <> token,
+        "--json", json/print (with-fields [("swapCommit", before)] (note "self" text))]
+      written <- at ["commit", "cid"] receipt
+      after <- head ()
+      same "the head after a write over TLS" after written) ["one", "two"]))
+
 -- | Run the official client against a new account, with a restart between phases.
 client: Subject -> [IO, Throw String] Unit
 client subject = with-subject subject (\account -> each (\phase ->
@@ -609,6 +630,7 @@ cases = scenarios [
   ("serving signed repositories", \_ -> snapshots),
   ("TypeScript reads repositories signed in Cinch", \_ -> exported),
   ("writes, rollback, events and TLS", \_ -> writes),
+  ("writes over TLS", \_ -> tls-writes),
   ("the official client", \_ -> client web-subject),
   ("the official client with a did:plc account", \_ -> client plc-subject),
   ("discovery on a server with a public name", \_ -> discovery),

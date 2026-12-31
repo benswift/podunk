@@ -110,7 +110,7 @@ The server handles one request at a time.
 
 The server verifies the complete repository when the stored bytes change. It
 keeps the result and compares the stored bytes for each later request. In
-hybrid TLS mode it verifies the repository for every request.
+hybrid TLS mode it also verifies the repository after each of its own writes.
 `mise run measure` gave these medians on the development host with 100-byte
 records. Each write creates a record.
 

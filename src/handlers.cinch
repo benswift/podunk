@@ -28,44 +28,35 @@ import text/http (WireRequest, WireResponse, req-body, req-header, req-raw-query
 import text/http as http
 import writes
 
-export Transport (..), Account (..), Site (..), Server (..), respond
+export Transport (..), Account (..), respond, read-only
 
 data Transport
   | Plain
   -- | TLS with a post-quantum key exchange.
   | Hybrid
 
+-- | The writable account in the working directory.
 data Account = { database: Database, identity: Identity, transport: Transport, catalog: Catalog }
 
--- | What a server process answers for.
-data Site
-  -- | One verified archive, or nothing but the server's own description.
-  | ReadOnly (Option VerifiedRepo)
-  -- | The writable account in the working directory.
-  | Local Account
-
-data Server = { address: Address, site: Site }
-
--- | Answer a request, given the last head that verified. Gives back the one
+-- | Answer for an account, given the last head that verified. Gives back the one
 -- to use for the next request.
-respond: Server -> Option Head -> WireRequest -> [IO] (WireResponse, Option Head)
-respond server held request = case server.site of
-  ReadOnly source -> (settle (read-only server source request), held)
-  Local account -> do
-    admitted <- admit account.database server.address request
-    case admitted of
-      Err refusal -> (refusal, held)
-      Ok (status, route) -> do
-        (answer, next) <- account-response server account status route held request
-        (settle answer, next)
+respond: Address -> Account -> Head -> WireRequest -> [IO] (WireResponse, Head)
+respond address account held request = do
+  admitted <- admit account.database address request
+  case admitted of
+    Err refusal -> (refusal, held)
+    Ok (status, route) -> do
+      (answer, next) <- account-response address account status route held request
+      (settle answer, next)
 
-read-only: Server -> Option VerifiedRepo -> WireRequest -> Answer
-read-only server source request = do
+-- | Answer for one verified archive, or for nothing but the server itself.
+read-only: Address -> Option VerifiedRepo -> WireRequest -> WireResponse
+read-only address source request = settle (do
   route <-? parse-route request
   case (route, source) of
-    (DescribeServer, _) -> Ok (describe-server server.address)
+    (DescribeServer, _) -> Ok (describe-server address)
     (Read query, Some repo) -> repository-query query repo None request
-    _ -> Err unknown-method
+    _ -> Err unknown-method)
 
 -- | The checks that come before any route's own.
 admit: Database -> Address -> WireRequest -> [IO] Result WireResponse (Status, Route)
@@ -78,8 +69,8 @@ admit database address request = do
   _ <-? expect (status == Active || stays-open route) (problem 400 "RepoDeactivated" "Account is deactivated")
   Ok (status, route)
 
-account-response: Server -> Account -> Status -> Route -> Option Head -> WireRequest -> [IO] (Answer, Option Head)
-account-response server account status route held request =
+account-response: Address -> Account -> Status -> Route -> Head -> WireRequest -> [IO] (Answer, Head)
+account-response address account status route held request =
   let
     identity = account.identity
     owner = identity.did
@@ -88,52 +79,52 @@ account-response server account status route held request =
     GetAttestation -> reading (\head ->
       Ok (http/response-bytes 200 "application/octet-stream" (attestation head)))
     GetBlob -> reading (\head -> blob-query (verified head) request)
-    DescribeRepo -> reading (\head -> description-query server.address identity (verified head) request)
+    DescribeRepo -> reading (\head -> description-query address identity (verified head) request)
     Read query -> reading (\head -> do
       alias <- local-handle
       repository-query query (verified head) alias request)
     WriteRecords procedure -> do
-      written <- write-response server account procedure held request
+      written <- write-response address account procedure held request
       case written of
-        Ok (response, head) -> (Ok response, Some head)
+        Ok (response, head) -> (Ok response, head)
         Err refusal -> (Err refusal, held)
-    DescribeServer -> keep held (Ok (describe-server server.address))
+    DescribeServer -> keep held (Ok (describe-server address))
     GetRepoStatus -> keep held (status-query owner status request)
-    Resolve lookup -> keep held (identity-query lookup server.address identity request)
+    Resolve lookup -> keep held (identity-query lookup address identity request)
     View method -> keep held (view-response account method request)
-    Session action -> keep held (session-response account.database (Parties { service = service-did server.address, owner }) action request)
+    Session action -> keep held (session-response account.database (Parties { service = service-did address, owner }) action request)
     OAuth endpoint -> keep held (do
-      origin <-? result/from-option (invalid "Loopback OAuth only") (oauth-origin server account)
+      origin <-? result/from-option (invalid "Loopback OAuth only") (oauth-origin address account)
       Ok (oauth/respond account.database origin owner endpoint request))
     UploadBlob -> keep held (do
-      allowed <-? authority server account request
+      allowed <-? authority address account request
       upload-response allowed request)
     ChangeStatus wanted -> keep held (change-status account held wanted request)
 
 -- | The origin for OAuth, which works over plain HTTP on this machine only.
-oauth-origin: Server -> Account -> Option String
-oauth-origin server account = case (server.address, account.transport) of
-  (Loopback _, Plain) -> Some (base-url server.address)
+oauth-origin: Address -> Account -> Option String
+oauth-origin address account = case (address, account.transport) of
+  (Loopback _, Plain) -> Some (base-url address)
   _ -> None
 
 -- | An answer that leaves the held head as it was.
-keep: Option Head -> ([IO] Answer) -> [IO] (Answer, Option Head)
+keep: Head -> ([IO] Answer) -> [IO] (Answer, Head)
 keep held action = do
   answer <- action
   (answer, held)
 
 -- | Answer from the stored head.
-with-head: Account -> Option Head -> (Head -> [IO] Answer) -> [IO] (Answer, Option Head)
+with-head: Account -> Head -> (Head -> [IO] Answer) -> [IO] (Answer, Head)
 with-head account held action = do
   found <- stored account held
   case found of
     Err refusal -> (Err refusal, held)
     Ok head -> do
       answer <- action head
-      (answer, Some head)
+      (answer, head)
 
 -- | The stored repository, verified again if it is not the one held.
-stored: Account -> Option Head -> [IO] Result WireResponse Head
+stored: Account -> Head -> [IO] Result WireResponse Head
 stored account held = result/from-option (internal "Cannot verify stored repository") (current account.database account.identity held)
 
 charge: Database -> Option Budget -> [IO] Result WireResponse Unit
@@ -186,12 +177,12 @@ live-session database request message = case check-live database (credential req
   Err _ -> Err (unauthenticated message)
 
 -- | What the caller's credentials allow.
-authority: Server -> Account -> WireRequest -> [IO] Result WireResponse Authority
-authority server account request =
+authority: Address -> Account -> WireRequest -> [IO] Result WireResponse Authority
+authority address account request =
   let presented = credential request
   in case presented of
     DPoP _ -> do
-      origin <-? result/from-option (problem 401 "InvalidToken" "Loopback OAuth only") (oauth-origin server account)
+      origin <-? result/from-option (problem 401 "InvalidToken" "Loopback OAuth only") (oauth-origin address account)
       permissions <-? granted account.database origin account.identity.did request
       Ok (ByGrant permissions)
     _ -> case operator presented of
@@ -217,9 +208,9 @@ upload-problem error = case error of
   UnsupportedImage -> invalid "Expected a supported image up to 2000000 bytes"
   StorageFailed -> internal "Cannot store image"
 
-write-response: Server -> Account -> Procedure -> Option Head -> WireRequest -> [IO] Result WireResponse (WireResponse, Head)
-write-response server account procedure held request = do
-  allowed <-? authority server account request
+write-response: Address -> Account -> Procedure -> Head -> WireRequest -> [IO] Result WireResponse (WireResponse, Head)
+write-response address account procedure held request = do
+  allowed <-? authority address account request
   _ <-? expect (may-call allowed procedure) outside-grant
   _ <-? expect (json-input request) (invalid "Expected JSON")
   head <-? stored account held
@@ -234,7 +225,7 @@ write-problem error = case error of
   WriteUnavailable -> internal "Cannot commit repository"
 
 -- | Activate or deactivate the account.
-change-status: Account -> Option Head -> Status -> WireRequest -> [IO] Answer
+change-status: Account -> Head -> Status -> WireRequest -> [IO] Answer
 change-status account held wanted request = do
   who <-? result/from-option (unauthenticated "Operator token required") (operator (credential request))
   let body = req-body request

@@ -132,7 +132,7 @@ stale-write = with-account (\account -> inside account (do
   next <- need "the first write" (to-option first)
   second <- write database identity head "second"
   expect "a write to an old version fails" (is-conflict second)
-  found <- current database identity None
+  found <- current database identity head
   kept <- need "the head" found
   expect "the first write is kept" (repository/head-cid (verified kept) == repository/head-cid (verified next))
   gives "SELECT group_concat(kind) FROM event_v1" "identity,active,sync,commit"))

@@ -4,6 +4,7 @@ import catalog
 import config (read-file, settings)
 import content
 import crypto/tls as tls
+import data/option as option
 import data/path as path
 import data/result as result
 import data/string as string
@@ -22,7 +23,7 @@ import migration
 import queries (public-document)
 import raw-json (parse)
 import recovery
-import repository (verify-repo)
+import repository (VerifiedRepo, verify-repo)
 import signatures (render-did-key)
 import signer (local-public)
 import storage
@@ -66,16 +67,19 @@ exit-code failure = case failure of
 -- standard TLS accept loop sets no socket timeouts, so one silent connection
 -- would stop the server.
 #[diverges]
-accept-tls: tls/Config -> Listener -> server/Handler -> [IO] Unit
-accept-tls tls listener hdl = case net/accept listener of
+accept-tls: tls/Config -> Listener -> Address -> Account -> Head -> [IO] Unit
+accept-tls tls listener address account held = case net/accept listener of
   Err _ -> ()
   Ok sock -> do
+    let hdl = server/handler-func (\request -> fst (respond address account held request))
     _ <- (do
       _ <-? to-option (net/set-read-timeout sock 5000)
       _ <-? to-option (net/set-write-timeout sock 5000)
       to-option (server/serve-tls-with http-limits tls sock hdl))
     _ <- ignore (net/close sock)
-    accept-tls tls listener hdl
+    -- The handler can't give back the head that a write leaves.
+    latest <- current account.database account.identity held
+    accept-tls tls listener address account (option/from held latest)
 
 load-tls: [IO] Option tls/Config
 load-tls = do
@@ -102,39 +106,42 @@ refresh-identity address account = do
     None -> Some ()
     Some document -> announce account.database document
 
-serve: Site -> Option Hostname -> Option Head -> Listener -> [IO] Result Failure Unit
-serve site host first listener = do
+-- | What a server process answers for.
+data Site
+  -- | One verified archive, or nothing but the server's own description.
+  | ReadOnly (Option VerifiedRepo)
+  -- | An account, with its head and the server's public name if it has one.
+  | Local Account Head (Option Hostname)
+
+serve: Site -> Listener -> [IO] Result Failure Unit
+serve site listener = do
   bound <-? map-err (const NetworkFailed) (net/listener-addr listener)
   port <-? result/from-option NetworkFailed (bound-port bound)
-  let address = maybe (Loopback port) Public host
-  let server = Server { address, site }
-  -- These loops serve one handler and cannot hold a head between requests.
-  let hdl = server/handler-func (\request -> fst (respond server None request))
   case site of
-    ReadOnly _ -> do
+    ReadOnly source -> do
       print-url "http" bound
+      let hdl = server/handler-pure (read-only (Loopback port) source)
       _ <-? map-err (const NetworkFailed) (server/serve-listener-n http-limits listener 0 hdl)
       Ok ()
-    Local account -> do
+    Local account first host -> do
+      let address = maybe (Loopback port) Public host
       _ <-? result/from-option InvalidData (refresh-identity address account)
       case account.transport of
         Plain -> do
           print-url "http" bound
-          let answer = respond server
-          serve-local (Service { listener, address, respond = answer, database = account.database, identity = account.identity }) first
+          serve-local (Service { listener, address, respond = respond address account, database = account.database, identity = account.identity }) first
           Err NetworkFailed
         Hybrid -> do
           tls <-? result/from-option TlsUnavailable load-tls
           print-url "https" bound
-          accept-tls tls listener hdl
+          accept-tls tls listener address account first
           Err NetworkFailed
 
--- | Serve a site on a loopback port, and under a public name if there is one.
--- Port zero takes any free port.
-listen: Site -> Option Hostname -> Option Head -> U64 -> [IO] Result Failure Unit
-listen site host first port = do
+-- | Serve a site on a loopback port. Port zero takes any free port.
+listen: Site -> U64 -> [IO] Result Failure Unit
+listen site port = do
   listener <-? map-err (const NetworkFailed) (net/listen "127.0.0.1" port)
-  served <- serve site host first listener
+  served <- serve site listener
   _ <-? map-err (const NetworkFailed) (net/listener-close listener)
   served
 
@@ -153,7 +160,7 @@ run-local transport did port = do
   (identity, first) <-? result/from-option InvalidData (startup database owner)
   schemas <-? result/from-option InvalidData (parse (string/to-bytes catalog/text))
   catalog <-? result/from-option InvalidData (parse-catalog schemas)
-  listen (Local (Account { database, identity, transport, catalog })) chosen.host (Some first) port
+  listen (Local (Account { database, identity, transport, catalog }) first chosen.host) port
 
 -- | Print the did:key of the account's signing key.
 run-key: [IO] Result Failure Unit
@@ -189,11 +196,11 @@ run-fixture did did-key file = do
   identity <-? result/from-option BadArguments (parse-identity did did-key)
   archive <-? read-archive file
   source <-? result/from-option InvalidData (verify-repo identity archive)
-  listen (ReadOnly (Some source)) None None 0
+  listen (ReadOnly (Some source)) 0
 
 run: List String -> [IO] Result Failure Unit
 run args = case args of
-  [] -> listen (ReadOnly None) None None 0
+  [] -> listen (ReadOnly None) 0
   ["recover", did, head, pin-file] -> run-recover did head pin-file
   ["import", did, key, head, file] -> run-import did key head file
   ["key"] -> run-key

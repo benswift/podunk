@@ -150,7 +150,9 @@ archive is the latest.
 
 The serving loop passes the last verified head from one request to the next.
 `current` in src/head.cinch reuses it only while SQLite holds the same bytes.
-Storage that changes under a running server is verified again.
+Storage that changes under a running server is verified again. The library's TLS
+handler can't give back the head that a write leaves, so that loop calls
+`current` after each connection.
 
 ## Signatures
 
