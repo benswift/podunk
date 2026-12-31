@@ -1,12 +1,12 @@
 -- OAuth for atproto clients (https://atproto.com/specs/oauth): metadata,
 -- routing and the response to each kind of failure.
 import authorize
-import clock
 import config (local-handle)
 import data/option as option
 import data/result as result
 import data/string as string
 import database (Database)
+import effect/time (now)
 import forms
 import grants
 import identifiers
@@ -31,13 +31,12 @@ data Endpoint
   | Profile
 
 respond: Database -> String -> Did -> Endpoint -> WireRequest -> [IO] WireResponse
-respond database origin owner endpoint request = case now-seconds of
-  None -> unavailable
-  Some now ->
-    let context = Context { database, origin, owner, now }
-    in case handle-endpoint context endpoint request of
-      Ok response -> response
-      Err failure -> failure-response context failure
+respond database origin owner endpoint request = do
+  present <- now
+  let context = Context { database, origin, owner, now = present }
+  case handle-endpoint context endpoint request of
+    Ok response -> response
+    Err failure -> failure-response context failure
 
 handle-endpoint: Context -> Endpoint -> WireRequest -> [IO] Result Failure WireResponse
 handle-endpoint context endpoint request = case (req-method request, endpoint) of
@@ -72,8 +71,8 @@ signed-form context request = do
 -- | What a request's access token allows.
 granted: Database -> String -> Did -> WireRequest -> [IO] Result WireResponse Permissions
 granted database origin owner request = do
-  now <-? result/from-option unavailable now-seconds
-  let context = Context { database, origin, owner, now }
+  present <- now
+  let context = Context { database, origin, owner, now = present }
   found <- granted-permissions context request
   case found of
     Ok permissions -> Ok permissions

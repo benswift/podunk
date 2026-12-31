@@ -1,12 +1,14 @@
 -- DPoP proofs signed by jose, and ML-DSA signatures made by OpenSSL.
 import attestation
 import buffer
+import category/monad ((>>=))
 import config (read-file)
 import data/bytes as bytes
-import data/nat as nat
+import data/int as int
 import data/option as option
 import data/path as path
 import data/string as string
+import data/time/timestamp (from-unix-seconds)
 import dpop
 import effect/process (command)
 import effect/process as process
@@ -22,12 +24,11 @@ possession-check: Json -> Json -> Option Check
 possession-check fixture item = do
   url <-? text-field "url" fixture
   nonce <-? text-field "nonce" fixture
-  stamp <-? field "now" fixture
-  now <-? integer stamp
+  now <-? field "now" fixture >>= integer >>= int/checked-to-i64 >>= from-unix-seconds
   thumbprint <-? text-field "thumbprint" fixture
   jwt <-? text-field "jwt" item
   valid <-? bool-field "valid" item
-  let expected = Expected { method = "POST", url, now = if 0 <= now then nat/from-int now else 0, access = text-field "access" item }
+  let expected = Expected { method = "POST", url, now, access = text-field "access" item }
   let found = case verify-proof expected jwt of
         Some verified | verified.nonce == nonce -> Some (render-thumbprint verified.key)
         _ -> None

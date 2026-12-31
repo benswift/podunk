@@ -2,9 +2,10 @@
 -- ticket's name, never the name itself.
 import check
 import data/bytes as bytes
-import data/nat as nat
 import data/result as result
 import data/string as string
+import data/time/duration (Duration)
+import data/time/timestamp (Timestamp, saturating-add, to-unix-seconds)
 import database
 import sql as sql
 import sqlite as sqlite
@@ -12,9 +13,8 @@ import text/json/types (FromJSON, ToJSON, either-decode-string, encode-string)
 
 export Table (..), TicketError (..), issue, peek, consume, consume-pair
 
--- | A kind of ticket. The parameter is the type that it holds, and the
--- lifetime is in seconds.
-data Table a = { prefix: String, lifetime: Nat }
+-- | A kind of ticket. The parameter is the type that it holds.
+data Table a = { prefix: String, lifetime: Duration }
 
 data TicketError
   -- | No unexpired ticket has this name.
@@ -30,35 +30,29 @@ max-value-bytes = 4096
 digest: forall a. Table a -> String -> Bytes
 digest table name = sha256-bytes (string/to-bytes (string/concat table.prefix name))
 
-time: Nat -> Result TicketError I64
-time seconds = result/from-option StoreFailed (nat/checked-to-i64 seconds)
-
 -- | Store a value under a new name.
-issue: forall a. (ToJSON a) => Database -> Table a -> String -> a -> Nat -> [IO] Result TicketError Unit
-issue database table name content instant = do
+issue: forall a. (ToJSON a) => Database -> Table a -> String -> a -> Timestamp -> [IO] Result TicketError Unit
+issue database table name content now = do
   let value = string/to-bytes (encode-string content)
+  let expires = to-unix-seconds (saturating-add now table.lifetime)
   _ <-? expect (bytes/len value <= max-value-bytes) StoreFailed
-  now <-? time instant
-  expires <-? time (instant + table.lifetime)
   added <-? result/from-option StoreFailed (with-database database (\db -> do
-    _ <-? sqlite/exec db sql/expire-tickets now
+    _ <-? sqlite/exec db sql/expire-tickets (to-unix-seconds now)
     sqlite/exec-count db sql/add-ticket (sql/AddTicketParams { id = digest table name, value, expires })))
   expect (added > 0) NotStored
 
 -- | Read a ticket and leave it in place.
-peek: forall a. (FromJSON a) => Database -> Table a -> String -> Nat -> [IO] Result TicketError a
-peek database table name instant = do
-  now <-? time instant
+peek: forall a. (FromJSON a) => Database -> Table a -> String -> Timestamp -> [IO] Result TicketError a
+peek database table name now = do
   found <- with-database database (\db ->
-    sqlite/query-opt db sql/stored-ticket (sql/StoredTicketParams { id = digest table name, now }))
+    sqlite/query-opt db sql/stored-ticket (sql/StoredTicketParams { id = digest table name, now = to-unix-seconds now }))
   parse-value found
 
 -- | Read and delete in one statement, so only one caller can succeed.
-consume: forall a. (FromJSON a) => Database -> Table a -> String -> Nat -> [IO] Result TicketError a
-consume database table name instant = do
-  now <-? time instant
+consume: forall a. (FromJSON a) => Database -> Table a -> String -> Timestamp -> [IO] Result TicketError a
+consume database table name now = do
   taken <- with-database database (\db ->
-    sqlite/query-opt db sql/take-ticket (sql/TakeTicketParams { id = digest table name, now }))
+    sqlite/query-opt db sql/take-ticket (sql/TakeTicketParams { id = digest table name, now = to-unix-seconds now }))
   parse-value taken
 
 parse-value: forall a. (FromJSON a) => Option (Option Bytes) -> Result TicketError a
@@ -69,9 +63,8 @@ parse-value found = do
   map-err (const StoreFailed) (either-decode-string text)
 
 -- | Delete a ticket and the other one that holds the same value.
-consume-pair: forall a. Database -> Table a -> String -> Nat -> [IO] Result TicketError Unit
-consume-pair database table name instant = do
-  now <-? time instant
+consume-pair: forall a. Database -> Table a -> String -> Timestamp -> [IO] Result TicketError Unit
+consume-pair database table name now = do
   taken <-? result/from-option StoreFailed (with-database database (\db ->
-    sqlite/exec-count db sql/take-pair (sql/TakePairParams { id = digest table name, now })))
+    sqlite/exec-count db sql/take-pair (sql/TakePairParams { id = digest table name, now = to-unix-seconds now })))
   expect (taken > 0) Missing

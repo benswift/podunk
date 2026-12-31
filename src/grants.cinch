@@ -1,6 +1,9 @@
 -- What OAuth remembers between requests, and the ways a request can fail.
 import check
 import clients
+import data/int as int
+import data/time/duration (from-hours, from-minutes, from-seconds, saturating-to-seconds)
+import data/time/timestamp (Timestamp)
 import database
 import dpop (Thumbprint)
 import identifiers
@@ -10,10 +13,10 @@ import tickets
 
 export Context (..), Failure (..), Role (..)
 export Pending (..), Approved (..), Grant (..), requests, approvals, codes, accesses, refreshes
-export ticket-failure, store, find-issued
+export expires-in, ticket-failure, store, find-issued
 
 -- | What every OAuth endpoint needs to know.
-data Context = { database: Database, origin: String, owner: Did, now: Nat }
+data Context = { database: Database, origin: String, owner: Did, now: Timestamp }
 
 -- | The two parts this server plays. They ask for a new proof differently.
 data Role
@@ -49,21 +52,25 @@ data Grant deriving (ToJSON, FromJSON) = {
 
 -- | Pushed requests, by request URI.
 requests: Table Pending
-requests = Table { prefix = "par:", lifetime = 90 }
+requests = Table { prefix = "par:", lifetime = from-seconds 90 }
 
 -- | One-time approval codes, each for the request with this URI.
 approvals: Table String
-approvals = Table { prefix = "consent:", lifetime = 60 }
+approvals = Table { prefix = "consent:", lifetime = from-minutes 1 }
 
 codes: Table Approved
-codes = Table { prefix = "code-v2:", lifetime = 60 }
+codes = Table { prefix = "code-v2:", lifetime = from-minutes 1 }
 
 -- | Grants by the hash of their access token.
 accesses: Table Grant
-accesses = Table { prefix = "access-v2:", lifetime = 300 }
+accesses = Table { prefix = "access-v2:", lifetime = from-minutes 5 }
 
 refreshes: Table Grant
-refreshes = Table { prefix = "refresh-v2:", lifetime = 3600 }
+refreshes = Table { prefix = "refresh-v2:", lifetime = from-hours 1 }
+
+-- | How long a ticket lasts, as a member of the response that gives it out.
+expires-in: forall a. Table a -> (String, Json)
+expires-in table = ("expires_in", JNum (int/from-i64 (saturating-to-seconds table.lifetime)))
 
 -- | What a ticket error means for a request, given the failure for a ticket
 -- that cannot be used. A client throws away a grant that it hears is

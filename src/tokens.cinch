@@ -33,7 +33,7 @@ mint context client scope from = do
     ("refresh_token", JStr refresh),
     ("sub", JStr (render-did context.owner)),
     ("scope", JStr (render-permissions scope)),
-    ("expires_in", JNum (to-int accesses.lifetime))]))
+    expires-in accesses]))
 
 exchange: Context -> Sender -> url/Values -> [IO] Result Failure WireResponse
 exchange context from form = do

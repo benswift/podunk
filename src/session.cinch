@@ -2,16 +2,17 @@
 -- of each one that can still be used.
 import category/functor ((<$>))
 import check
-import clock
 import config (local-handle, read-file)
 import credentials
 import crypto/hmac as hmac
 import data/bytes as bytes
-import data/nat as nat
 import data/result as result
 import data/string as string
+import data/time/duration (Duration, from-hours)
+import data/time/timestamp (Timestamp, saturating-add, to-unix-seconds)
 import database
 import effect/random as random
+import effect/time (now)
 import identifiers
 import jwt
 import raw-json (object, parse, text-field)
@@ -40,10 +41,11 @@ data TokenKind
   | AccessToken
   | RefreshToken
 
-lifetime: TokenKind -> Nat
+lifetime: TokenKind -> Duration
 lifetime kind = case kind of
-  AccessToken -> 7200
-  RefreshToken -> 7776000
+  AccessToken -> from-hours 2
+  -- 90 days.
+  RefreshToken -> from-hours 2160
 
 -- | SHA-256 of a token.
 data Digest
@@ -66,12 +68,11 @@ hash: Digest -> Bytes
 hash (Digest bytes) = bytes
 
 -- | Run a statement that has to find or change a session.
-run: Database -> Statement -> Nat -> [IO] Result SessionError Unit
-run database statement instant = do
-  let time = \n -> result/from-option SessionUnavailable (nat/checked-to-i64 n)
-  now <-? time instant
-  access-exp <-? time (instant + lifetime AccessToken)
-  refresh-exp <-? time (instant + lifetime RefreshToken)
+run: Database -> Statement -> Timestamp -> [IO] Result SessionError Unit
+run database statement present = do
+  let now = to-unix-seconds present
+  let access-exp = to-unix-seconds (saturating-add present (lifetime AccessToken))
+  let refresh-exp = to-unix-seconds (saturating-add present (lifetime RefreshToken))
   count <-? result/from-option SessionUnavailable (with-database database (\db -> case statement of
     FindAccess token -> sqlite/query-one db sql/count-session (sql/CountSessionParams { access = hash token, now })
     Remove token -> sqlite/exec-count db sql/remove-session (sql/RemoveSessionParams { refresh = hash token, now })
@@ -98,8 +99,8 @@ data LiveSession
 check-live: Database -> Credential -> [IO] Result SessionError LiveSession
 check-live database presented = do
   token <-? presented-digest presented
-  now <-? result/from-option SessionUnavailable now-seconds
-  _ <-? run database (FindAccess token) now
+  present <- now
+  _ <-? run database (FindAccess token) present
   Ok LiveSession
 
 -- | Evidence that the account's owner sent a request. Each case holds what only
@@ -111,8 +112,8 @@ data Owner
 profile: Did -> Handle -> List (String, Json)
 profile owner name = [("did", JStr (render-did owner)), ("handle", JStr (render-handle name))]
 
-mint: Bytes -> Parties -> Nat -> TokenKind -> [IO] String
-mint secret parties now kind = do
+mint: Bytes -> Parties -> Timestamp -> TokenKind -> [IO] String
+mint secret parties present kind = do
   nonce <- random/hex 16
   let (typ, scope) = case kind of
         AccessToken -> ("at+jwt", "com.atproto.access")
@@ -123,19 +124,19 @@ mint secret parties now kind = do
         ("jti", JStr nonce),
         ("sub", JStr (render-did parties.owner)),
         ("aud", JStr (render-service parties.service)),
-        ("iat", JNum (to-int now)),
-        ("exp", JNum (to-int (now + lifetime kind)))]
+        ("iat", numeric-date present),
+        ("exp", numeric-date (saturating-add present (lifetime kind)))]
   let input = signing-input header claims
   attach input (hmac/sha256-once secret (string/to-bytes input))
 
 -- | Mint a token pair and store it with the given statement.
-issue: Database -> Parties -> Handle -> Nat -> (Pair -> Statement) -> [IO] Result SessionError Json
-issue database parties name now store = do
+issue: Database -> Parties -> Handle -> Timestamp -> (Pair -> Statement) -> [IO] Result SessionError Json
+issue database parties name present store = do
   secret <-? result/from-option SessionUnavailable (read-file "session.key")
   _ <-? expect (bytes/len secret == 32) SessionUnavailable
-  access <- mint secret parties now AccessToken
-  refresh <- mint secret parties now RefreshToken
-  _ <-? run database (store (Pair { access = digest access, refresh = digest refresh })) now
+  access <- mint secret parties present AccessToken
+  refresh <- mint secret parties present RefreshToken
+  _ <-? run database (store (Pair { access = digest access, refresh = digest refresh })) present
   Ok (object (("accessJwt", JStr access) : ("refreshJwt", JStr refresh) : profile parties.owner name))
 
 -- | The longest login body.
@@ -156,19 +157,19 @@ check-login owner name body = do
 perform: Database -> Parties -> SessionAction -> Credential -> Bytes -> [IO] Result SessionError (Option Json)
 perform database parties action presented body = do
   name <-? result/from-option SessionUnavailable local-handle
-  now <-? result/from-option SessionUnavailable now-seconds
+  present <- now
   case action of
     Login -> do
       _ <-? check-login parties.owner name body
-      Some <$> issue database parties name now Open
+      Some <$> issue database parties name present Open
     Refresh -> do
       previous <-? presented-digest presented
-      Some <$> issue database parties name now (Rotate previous)
+      Some <$> issue database parties name present (Rotate previous)
     Inspect -> do
       token <-? presented-digest presented
-      _ <-? run database (FindAccess token) now
+      _ <-? run database (FindAccess token) present
       Ok (Some (object (profile parties.owner name)))
     Logout -> do
       token <-? presented-digest presented
-      _ <-? run database (Remove token) now
+      _ <-? run database (Remove token) present
       Ok None

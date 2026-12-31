@@ -1,9 +1,9 @@
 -- The account status and the request budgets, both kept in SQLite.
 import check
-import clock
 import credentials (Operator)
-import data/nat as nat
+import data/time/timestamp (to-unix-seconds)
 import database
+import effect/time (now)
 import model
 import repository (VerifiedRepo, commit-archive)
 import sql as sql
@@ -80,11 +80,9 @@ window budget = case budget of
 spend: Database -> Budget -> [IO] Allowance
 spend database budget = do
   let (bucket, most) = window budget
-  counted <- (do
-    seconds <-? now-seconds
-    now <-? nat/checked-to-i64 seconds
-    with-database database (\db ->
-      sqlite/exec-count db sql/count-request (sql/CountRequestParams { bucket, now, most })))
+  present <- now
+  counted <- with-database database (\db ->
+    sqlite/exec-count db sql/count-request (sql/CountRequestParams { bucket, now = to-unix-seconds present, most }))
   case counted of
     None -> BudgetUnavailable
     Some 0 -> Exhausted

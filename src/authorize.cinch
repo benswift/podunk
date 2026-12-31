@@ -32,7 +32,7 @@ push context from form = do
   random <- random/hex 24
   let uri = string/concat "urn:ietf:params:oauth:request_uri:" random
   _ <-? store context requests uri item
-  Ok (private-reply 201 (object [("request_uri", JStr uri), ("expires_in", JNum (to-int requests.lifetime))]))
+  Ok (private-reply 201 (object [("request_uri", JStr uri), expires-in requests]))
 
 parse-pushed: Context -> Sender -> url/Values -> Option Pending
 parse-pushed context from form = do

@@ -1,16 +1,9 @@
--- Wall-clock time in the units the protocol uses, and deadlines for sockets.
-import data/nat as nat
+-- Revisions from the wall clock, and deadlines for sockets.
 import data/time/monotonic (to-raw-nanos)
-import data/time/timestamp (to-unix-seconds)
 import effect/time (Deadline, deadline-instant, now)
 import identifiers
 
-export now-seconds, revision-now, revision-after, nanoseconds
-
-now-seconds: [IO] Option Nat
-now-seconds = do
-  present <- now
-  nat/checked-from-i64 (to-unix-seconds present)
+export revision-now, revision-after, nanoseconds
 
 -- | A TID for the current microsecond with clock identifier zero.
 revision-now: [IO] Option Tid

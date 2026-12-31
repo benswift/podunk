@@ -4,7 +4,9 @@ import crypto/ecdsa as ecdsa
 import crypto/p256 as p256
 import data/bytes as bytes
 import data/bytes/build as build
+import data/int as int
 import data/string as string
+import data/time/timestamp (Timestamp, to-unix-seconds)
 import jwt (url-hash)
 import raw-json (field, from-text, integer, object, parse, text-field)
 import strings (cut, decode-base64url)
@@ -14,7 +16,7 @@ import text/json/types (FromJSON, ToJSON, string-value)
 export Thumbprint, render-thumbprint, Expected (..), Proof (..), verify-proof
 
 -- | What a proof must be bound to.
-data Expected = { method: String, url: String, now: Nat, access: Option String }
+data Expected = { method: String, url: String, now: Timestamp, access: Option String }
 
 -- | The RFC 7638 name of a client's key.
 data Thumbprint
@@ -101,7 +103,7 @@ verify-proof expected jwt = do
   _ <-? ensure (id /= "" && string/byte-length id <= 256)
   stamp <-? field "iat" parts.claims
   issued <-? integer stamp
-  let now = to-int expected.now
+  let now = int/from-i64 (to-unix-seconds expected.now)
   _ <-? ensure (issued >= now - max-age && issued <= now + max-skew)
   jwk <-? field "jwk" parts.header
   (public, key) <-? public-jwk jwk

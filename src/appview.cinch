@@ -1,9 +1,11 @@
 -- Read queries that are forwarded to an AppView with a service token.
 import check
-import clock
 import config
 import data/string as string
+import data/time/duration (from-minutes)
+import data/time/timestamp (saturating-add)
 import effect/random as random
+import effect/time (now)
 import identifiers
 import jwt
 import loopback as loopback
@@ -33,7 +35,7 @@ method-name method = case method of
 -- | A token that lets the AppView answer one method for one minute.
 service-token: Did -> ServiceDid -> ViewMethod -> [IO] Option String
 service-token owner audience method = do
-  now <-? now-seconds
+  present <- now
   nonce <- random/hex 16
   let header = object [("alg", JStr "ES256"), ("typ", JStr "JWT")]
   let claims = object [
@@ -41,8 +43,8 @@ service-token owner audience method = do
         ("aud", JStr (render-service audience)),
         ("lxm", JStr (method-name method)),
         ("jti", JStr nonce),
-        ("iat", JNum (to-int now)),
-        ("exp", JNum (to-int (now + 60)))]
+        ("iat", numeric-date present),
+        ("exp", numeric-date (saturating-add present (from-minutes 1)))]
   let input = signing-input header claims
   signed <-? sign-local (string/to-bytes input)
   Some (attach input (signature-bytes signed.sig))

@@ -312,10 +312,10 @@ ignores Host and forwarding headers when it checks DPoP targets.
 | Exchange | tokens | the same client, callback and key, with the PKCE verifier |
 | Use a token | tokens, possession | the method, URL, access token and key |
 
-src/grants.cinch holds what is stored between steps and its lifetime in
-seconds. src/tickets.cinch stores each value under a SHA-256 digest of its
-name and kind, and one DELETE RETURNING statement spends a ticket. Issuing
-one deletes expired tickets, and the table holds at most 4,096.
+src/grants.cinch holds what is stored between steps, and for how long.
+src/tickets.cinch stores each value under a SHA-256 digest of its name and
+kind, and one DELETE RETURNING statement spends a ticket. Issuing one deletes
+expired tickets, and the table holds at most 4,096.
 
 An access token and its refresh token share a grant that includes the hash of
 the access token. On refresh or revocation, one DELETE takes an unexpired

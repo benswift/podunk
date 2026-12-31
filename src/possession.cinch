@@ -3,6 +3,7 @@
 import check
 import data/result as result
 import data/string as string
+import data/time/duration (from-minutes)
 import dpop
 import effect/random as random
 import grants
@@ -15,11 +16,11 @@ export Sender, sender-key, sender, challenge
 
 -- | Nonces this server gave out, with the origin they are for.
 nonces: Table String
-nonces = Table { prefix = "nonce:", lifetime = 120 }
+nonces = Table { prefix = "nonce:", lifetime = from-minutes 2 }
 
 -- | Proofs already seen, by key and ID. This outlasts the longest-lived proof.
 replays: Table String
-replays = Table { prefix = "jti:", lifetime = 120 }
+replays = Table { prefix = "jti:", lifetime = from-minutes 2 }
 
 -- | Evidence that whoever sent a request holds this key. Only `sender` makes one.
 data Sender

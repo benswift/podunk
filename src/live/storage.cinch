@@ -9,6 +9,8 @@ import credentials (Anonymous, Bearer, Operator, operator)
 import data/bytes as bytes
 import data/path as path
 import data/string as string
+import data/time/duration (from-seconds)
+import data/time/timestamp (Timestamp, epoch, saturating-add)
 import database (Database, open-database)
 import effect/file (fs-chdir, fs-getwd)
 import effect/test as test
@@ -137,7 +139,11 @@ stale-write = with-account (\account -> inside account (do
 
 -- | Tickets that last ten seconds.
 short: Table String
-short = Table { prefix = "test:", lifetime = 10 }
+short = Table { prefix = "test:", lifetime = from-seconds 10 }
+
+-- | A time some seconds after 1970 began.
+at: I64 -> Timestamp
+at seconds = saturating-add epoch (from-seconds seconds)
 
 expiring-tickets: [IO, Throw String] Unit
 expiring-tickets = with-account (\account -> inside account (do
@@ -145,28 +151,28 @@ expiring-tickets = with-account (\account -> inside account (do
   let stores = \name value now -> (do
         stored <- tickets/issue database short name value now
         expect ("a ticket is stored: " <> name) (is-some (to-option stored)))
-  stores "a" "one" 100
-  taken <- tickets/issue database short "a" "two" 100
+  stores "a" "one" (at 100)
+  taken <- tickets/issue database short "a" "two" (at 100)
   expect "its name is taken" (case taken of
     Err tickets/NotStored -> True
     _ -> False)
-  seen <- tickets/peek database short "a" 109
+  seen <- tickets/peek database short "a" (at 109)
   expect "it can be read until it expires" (to-option seen == Some "one")
-  late <- tickets/consume database short "a" 110
+  late <- tickets/consume database short "a" (at 110)
   expect "it can't be used after that" (is-missing late)
-  stores "a" "two" 110
-  used <- tickets/consume database short "a" 111
+  stores "a" "two" (at 110)
+  used <- tickets/consume database short "a" (at 111)
   expect "it can be used" (to-option used == Some "two")
-  twice <- tickets/consume database short "a" 111
+  twice <- tickets/consume database short "a" (at 111)
   expect "it can be used once" (is-missing twice)
   -- Two tickets with one value go together, by the name of either.
-  stores "a" "pair" 120
-  stores "b" "pair" 125
-  stores "c" "other" 125
-  expired <- tickets/consume-pair database short "a" 130
+  stores "a" "pair" (at 120)
+  stores "b" "pair" (at 125)
+  stores "c" "other" (at 125)
+  expired <- tickets/consume-pair database short "a" (at 130)
   expect "an expired ticket takes nothing" (is-missing expired)
   gives "SELECT count(*) FROM ticket_v1" "3"
-  both <- tickets/consume-pair database short "b" 130
+  both <- tickets/consume-pair database short "b" (at 130)
   expect "a ticket takes the other one with it" (is-some (to-option both))
   gives "SELECT value FROM ticket_v1" "\"other\""))
 
@@ -233,7 +239,7 @@ transitions = with-account (\account -> inside account (do
   (database, identity, head) <- opened
   who <- the-operator
   before <- row "SELECT max(seq) FROM event_v1"
-  granted <- tickets/issue database short "a" "one" 100
+  granted <- tickets/issue database short "a" "one" (at 100)
   expect "an active account gives grants" (is-some (to-option granted))
   let moves = \transition -> (do
         moved <- set-status database who transition
@@ -243,7 +249,7 @@ transitions = with-account (\account -> inside account (do
   moves Deactivate
   gives events "1deactivated"
   gives "SELECT count(*) FROM ticket_v1" "0"
-  refused <- tickets/issue database short "a" "one" 100
+  refused <- tickets/issue database short "a" "one" (at 100)
   expect "a deactivated account gives no grants" (is-none (to-option refused))
   hidden <- write database identity head "hidden"
   expect "nor does it take writes" (is-conflict hidden)
