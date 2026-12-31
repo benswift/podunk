@@ -184,7 +184,10 @@ undoes (index, edits) = option/from False (do
     found <-? prove (map (\change -> record-key (changed-path change)) done) edited
     let before = block-cid (root tree)
     let after = block-cid (root edited)
-    Some (inverts before after done (block-set found) && not (inverts before after (drop 1 done) (block-set found))))
+    -- A missing block must not hide a missing change.
+    let given = found : map (\(n, _) -> delete-at n found) (indexed found)
+    Some (inverts before after done (block-set found) &&
+      not (any (\blocks -> inverts before after (drop 1 done) (block-set blocks)) given)))
 
 -- | Keys that all belong in the lowest node.
 #[diverges]
