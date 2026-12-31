@@ -324,12 +324,13 @@ The consent page checks Host and Origin. It never receives the operator's
 token. The [pinned metadata proxy](docs/decisions/004-client-metadata.md)
 separates HTTPS transport from checks on the client and callback.
 
-src/scopes.cinch parses a scope string into `Permissions`: the account's
-identity, and the actions allowed on records in named collections or in all of
-them. Every scope in a request must be known. src/writes.cinch checks each
-write in a request against the grant, and OAuth writes always keep the Lexicon
-checks on. `putRecord` needs both `create` and `update`, because the repository
-decides which one it is. No scope allows uploads.
+src/scopes.cinch parses a scope string into `Permissions`: the actions allowed
+on records in named collections or in all of them. A request must include
+`atproto`, the scope for the account's identity, and every scope in it must be
+known. src/writes.cinch checks each write in a request against the grant, and
+OAuth writes always keep the Lexicon checks on. `putRecord` needs both `create`
+and `update`, because the repository decides which one it is. No scope allows
+uploads.
 
 ## The news bot
 
