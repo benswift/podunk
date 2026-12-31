@@ -12,7 +12,7 @@ import data/path as path
 import data/string as string
 import data/time/duration (from-seconds)
 import data/time/timestamp (Timestamp, epoch, saturating-add)
-import database (Database, open-database)
+import database (Database, Stale, open-database)
 import effect/file (fs-chdir, fs-getwd)
 import effect/test as test
 import effect/throw (Throw, try-throw)
@@ -30,7 +30,7 @@ import session (
   ByOperator, InvalidToken, Login, Logout, Parties, Refresh, SessionAction, SessionError,
   check-live, perform
 )
-import storage (Stale, clear-restored-grants, create-head, load-stored)
+import storage (clear-restored-grants, create-head, load-stored)
 import text/json as json
 import tickets (Table)
 import tickets as tickets

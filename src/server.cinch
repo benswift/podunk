@@ -12,7 +12,7 @@ import data/option as option
 import data/path as path
 import data/result as result
 import data/string as string
-import database (Database, open-database)
+import database (Database, SaveError, SaveFailed, Stale, open-database)
 import effect/fs as fs
 import effect/http/server as server
 import effect/net (Listener)
@@ -100,9 +100,9 @@ bound-port bound = strip-prefix "127.0.0.1:" bound >>= parse-port
 
 -- | Make relays read the DID document again if it has changed since the server
 -- last ran.
-refresh-identity: Address -> Account -> [IO] Option Unit
+refresh-identity: Address -> Account -> [IO] Result SaveError Unit
 refresh-identity address account = case public-document address account.identity account.settings.name of
-  None -> Some ()
+  None -> Ok ()
   Some document -> announce account.database document
 
 -- | What a server process answers for.
@@ -124,7 +124,7 @@ serve site listener = do
       Ok ()
     Local account first -> do
       let address = maybe (Loopback port) Public account.settings.host
-      _ <-? result/from-option InvalidData (refresh-identity address account)
+      _ <-? map-err (const InvalidData) (refresh-identity address account)
       case account.transport of
         Plain -> do
           print-url "http" bound

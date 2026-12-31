@@ -1,11 +1,14 @@
 -- The account's database, `repo.sqlite` in the working directory. The modules that need it
 -- run their statements in `with-database`.
+import check
 import data/list as list
+import data/result as result
 import sql as sql
 import sqlite (Conn, Error, Mode, ReadWrite)
 import sqlite as sqlite
 
-export Database, open-database, create-database, with-database, change
+export Database, open-database, create-database, with-database
+export SaveError (..), change
 
 -- | A database with the tables that this program was built for. Only this module makes one.
 data Database
@@ -32,17 +35,25 @@ create-database = do
 with-database: forall a. Database -> (Ref (Conn ReadWrite) -> [IO] Result Error a) -> [IO] Option a
 with-database _ act = use sqlite/existing act
 
--- | Make a change that counts its rows and then another, both or neither. The second only
--- runs if the first changed something. Gives whether it did.
+-- | Why a change was not made.
+data SaveError
+  -- | The database doesn't hold what the change starts from.
+  | Stale
+  | SaveFailed
+
+-- | Make a change that counts its rows and then another, both or neither. It's `Stale` if
+-- the first finds nothing to change, and the second doesn't run then.
 change: Database
   -> (Ref (Conn ReadWrite) -> [IO] Result Error I64)
   -> (Ref (Conn ReadWrite) -> [IO] Result Error Unit)
-  -> [IO] Option Bool
-change database first second = with-database database (\db -> sqlite/transaction db (\_ -> do
-  count <-? first db
-  if count == 0 then Ok False else do
-    _ <-? second db
-    Ok True))
+  -> [IO] Result SaveError Unit
+change database first second = do
+  found <-? result/from-option SaveFailed (with-database database (\db -> sqlite/transaction db (\_ -> do
+    count <-? first db
+    if count == 0 then Ok False else do
+      _ <-? second db
+      Ok True)))
+  expect found Stale
 
 -- Opening the file
 

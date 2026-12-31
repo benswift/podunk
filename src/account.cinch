@@ -1,6 +1,5 @@
 -- An account and what a server needs for it. Its status and the request budgets
 -- are kept in SQLite.
-import check
 import config (Settings, settings)
 import credentials (Operator)
 import data/time/timestamp (to-unix-seconds)
@@ -14,7 +13,7 @@ import sql as sql
 import sqlite as sqlite
 
 export Account (..), Transport (..), refreshed
-export Status (..), Transition (..), StatusError (..), status, set-status, status-fields
+export Status (..), Transition (..), status, set-status, status-fields
 export Budget (..), Allowance (..), spend
 
 data Transport
@@ -59,13 +58,10 @@ data Transition
   | Activate VerifiedRepo
   | Deactivate
 
-data StatusError
-  | StatusNotStored
-
 -- | Record a transition and its events, or nothing if the account has that
 -- status already. A deactivated account keeps its head. Its sessions, its
 -- grants and the events up to now all go.
-set-status: Database -> Operator -> Transition -> [IO] Result StatusError Unit
+set-status: Database -> Operator -> Transition -> [IO] Result SaveError Unit
 set-status database _ transition = do
   changed <- case transition of
     Activate repo -> change database
@@ -78,7 +74,10 @@ set-status database _ transition = do
         _ <-? sqlite/exec db sql/clear-tickets ()
         _ <-? sqlite/exec db sql/clear-events ()
         sqlite/exec db sql/add-deactivated-event ())
-  expect (is-some changed) StatusNotStored
+  case changed of
+    -- The account has that status already.
+    Err Stale -> Ok ()
+    _ -> changed
 
 -- | Independent 60-second request windows.
 data Budget

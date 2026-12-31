@@ -9,6 +9,7 @@ import clock
 import content
 import data/bytes as bytes
 import data/result as result
+import database (SaveFailed, Stale)
 import event (commit-event, slice-of)
 import head
 import identifiers
@@ -22,7 +23,6 @@ import repository as repository
 import scopes (Action, Permissions, allows, allows-some)
 import scopes as scopes
 import session (Owner)
-import storage
 
 export Authority (..), may-call, write-records
 

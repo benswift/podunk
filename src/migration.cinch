@@ -6,6 +6,7 @@ import clock
 import content
 import data/bytes as bytes
 import data/result as result
+import database (SaveFailed, Stale)
 import identity
 import repository (verify-repo)
 import repository as repository
