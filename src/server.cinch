@@ -32,7 +32,6 @@ import signer (local-public)
 import storage
 import stream (Service, http-limits, serve-local)
 import strings (strip-prefix)
-import text/strconv (parse-uint)
 
 -- | Why a command stopped.
 data Failure
@@ -95,10 +94,10 @@ load-tls = do
 print-url: String -> String -> [IO] Unit
 print-url scheme address = ioWrite (string/to-bytes (string/concat-all [scheme, "://", address, "\n"]))
 
-bound-port: String -> Option U64
+bound-port: String -> Option Port
 bound-port bound = do
   port <-? strip-prefix "127.0.0.1:" bound
-  to-option (parse-uint port 10 16)
+  parse-port port
 
 -- | Make relays read the DID document again if it has changed since the server
 -- last ran.
@@ -138,19 +137,16 @@ serve site listener = do
           accept-tls tls listener address account first
           Err NetworkFailed
 
--- | Serve a site on a loopback port. Port zero takes any free port.
-listen: Site -> U64 -> [IO] Result Failure Unit
+-- | Serve a site on a loopback port, or on any free one.
+listen: Site -> Option Port -> [IO] Result Failure Unit
 listen site port = do
-  listener <-? map-err (const NetworkFailed) (net/listen "127.0.0.1" port)
+  listener <-? map-err (const NetworkFailed) (net/listen "127.0.0.1" (maybe 0 port-number port))
   served <- serve site listener
   _ <-? map-err (const NetworkFailed) (net/listener-close listener)
   served
 
 parse-owner: String -> Result Failure Did
 parse-owner text = result/from-option BadArguments (parse-did text)
-
-parse-listen-port: String -> Result Failure U64
-parse-listen-port text = map-err (const BadArguments) (parse-uint text 10 16)
 
 -- | The settings to start with, unless a file can't be used. Each such file is
 -- named.
@@ -161,7 +157,7 @@ starting-settings = do
     complain ("Cannot use " <> string/join broken ", ")
     Err InvalidData
 
-run-local: Transport -> String -> U64 -> [IO] Result Failure Unit
+run-local: Transport -> String -> Option Port -> [IO] Result Failure Unit
 run-local transport did port = do
   owner <-? parse-owner did
   settings <-? starting-settings
@@ -171,6 +167,11 @@ run-local transport did port = do
   schemas <-? result/from-option InvalidData (parse (string/to-bytes catalog/text))
   catalog <-? result/from-option InvalidData (parse-catalog schemas)
   listen (Local (Account { database, identity, transport, catalog, settings }) first) port
+
+run-at: Transport -> (did: String) -> (port: String) -> [IO] Result Failure Unit
+run-at transport did text = do
+  port <-? result/from-option BadArguments (parse-port text)
+  run-local transport did (Some port)
 
 -- | Print the did:key of the account's signing key.
 run-key: [IO] Result Failure Unit
@@ -206,23 +207,19 @@ run-fixture did did-key file = do
   identity <-? result/from-option BadArguments (parse-identity did did-key)
   archive <-? read-archive file
   source <-? result/from-option InvalidData (verify-repo identity archive)
-  listen (ReadOnly (Some source)) 0
+  listen (ReadOnly (Some source)) None
 
 run: List String -> [IO] Result Failure Unit
 run args = case args of
-  [] -> listen (ReadOnly None) 0
+  [] -> listen (ReadOnly None) None
   ["recover", did, head, pin-file] -> run-recover did head pin-file
   ["import", did, key, head, file] -> run-import did key head file
   ["key"] -> run-key
   ["create", did] -> run-create did
-  ["local", did] -> run-local Plain did 0
-  ["secure", did] -> run-local Hybrid did 0
-  ["local", did, text] -> do
-    port <-? parse-listen-port text
-    run-local Plain did port
-  ["secure", did, text] -> do
-    port <-? parse-listen-port text
-    run-local Hybrid did port
+  ["local", did] -> run-local Plain did None
+  ["secure", did] -> run-local Hybrid did None
+  ["local", did, text] -> run-at Plain did text
+  ["secure", did, text] -> run-at Hybrid did text
   [did, key, file] -> run-fixture did key file
   _ -> Err BadArguments
 

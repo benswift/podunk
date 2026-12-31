@@ -18,7 +18,7 @@ export Network, network-of
 -- 127.0.0.1 either way, and a proxy ends TLS for a public name.
 service-did: Address -> ServiceDid
 service-did address = case address of
-  Loopback port -> loopback-service port
+  Loopback port -> loopback-service (port-number port)
   Public host -> public-service host
 
 -- | A page on another site can point its own hostname at 127.0.0.1. Only

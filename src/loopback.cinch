@@ -1,4 +1,5 @@
 -- Requests to other services on this host.
+import address (Port, port-number)
 import check
 import clock (nanoseconds)
 import data/bytes as bytes
@@ -11,19 +12,8 @@ import effect/time (Deadline, deadline-after)
 import text/http (WireRequest, WireResponse, req-with-header, req-with-host)
 import text/http as http
 import text/json as json
-import text/strconv (parse-uint)
 
-export Port, parse-port, get, post
-
--- | A TCP port that something can listen on, so never zero.
-data Port
-  | Port U64
-
-parse-port: String -> Option Port
-parse-port text = do
-  number <-? to-option (parse-uint text 10 16)
-  _ <-? ensure (number > 0)
-  Some (Port number)
+export get, post
 
 max-header-bytes: Nat
 max-header-bytes = 16384
@@ -54,12 +44,13 @@ exchange sock deadline request = do
 -- | Send a request to a port on this host. The token, if any, becomes the
 -- Authorization header.
 send: Port -> Duration -> WireRequest -> Option String -> [IO] Option WireResponse
-send (Port port) limit request token = do
+send port limit request token = do
   deadline <- deadline-after limit
-  let host = string/concat "127.0.0.1:" (string/from-u64 port)
+  let number = port-number port
+  let host = string/concat "127.0.0.1:" (string/from-u64 number)
   let addressed = req-with-header (req-with-host request host) "Connection" "close"
   let authorised = maybe addressed (req-with-header addressed "Authorization") token
-  sock <-? to-option (net/connect-deadline "127.0.0.1" port (nanoseconds deadline))
+  sock <-? to-option (net/connect-deadline "127.0.0.1" number (nanoseconds deadline))
   response <- exchange sock deadline (http/render-request authorised)
   _ <- ignore (net/close sock)
   response

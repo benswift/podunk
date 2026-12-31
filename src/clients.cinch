@@ -1,11 +1,11 @@
 -- OAuth clients: who they are, what they can ask for and which ones this
 -- server accepts.
+import address (parse-port)
 import check
 import config (OAuthClient)
 import data/bytes as bytes
 import data/string as string
 import identifiers
-import loopback (parse-port)
 import loopback as loopback
 import model (record-from-json)
 import raw-json (field, from-text, parse, text-field, texts)

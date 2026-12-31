@@ -209,7 +209,7 @@ credential directly. Reads are public to other processes on the host.
 ## Local identity test
 
 Choose the same host for the handle and did:web identifier. The optional
-last argument sets the loopback port (default 0 selects a free port).
+last argument sets the loopback port. Without it, the server takes a free one.
 
 ```sh
 sh tools/init-local.sh .work/identity repository.test

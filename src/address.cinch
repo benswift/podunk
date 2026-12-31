@@ -1,6 +1,7 @@
 -- Where to reach a server.
 import algebra/semigroup ((<>))
 import category/functor ((<$>))
+import check
 import data/string as string
 import identifiers
 import raw-json (from-text)
@@ -8,11 +9,25 @@ import strings (strip-prefix)
 import text/json/types (FromJSON)
 import text/strconv (parse-uint)
 
+export Port, parse-port, port-number
 export Address (..), parse-address, base-url
+
+-- | A TCP port that something can listen on, so never zero.
+data Port
+  | Port U64
+
+parse-port: String -> Option Port
+parse-port text = do
+  number <-? to-option (parse-uint text 10 16)
+  _ <-? ensure (number > 0)
+  Some (Port number)
+
+port-number: Port -> U64
+port-number (Port number) = number
 
 data Address
   -- | A port on this machine, over plain HTTP.
-  | Loopback U64
+  | Loopback Port
   -- | A public name, over HTTPS.
   | Public Hostname
 
@@ -22,10 +37,10 @@ instance FromJSON_Address: FromJSON Address
 parse-address: String -> Option Address
 parse-address text = case (strip-prefix "https://" text, strip-prefix "http://127.0.0.1:" text) of
   (Some host, _) -> Public <$> parse-hostname host
-  (_, Some port) -> Loopback <$> to-option (parse-uint port 10 16)
+  (_, Some port) -> Loopback <$> parse-port port
   _ -> None
 
 base-url: Address -> String
 base-url address = case address of
-  Loopback port -> "http://127.0.0.1:" <> string/from-u64 port
+  Loopback port -> "http://127.0.0.1:" <> string/from-u64 (port-number port)
   Public host -> "https://" <> render-hostname host

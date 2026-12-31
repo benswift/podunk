@@ -1,12 +1,12 @@
 -- Settings and secrets, one to a file. The working directory is the
 -- operator's private account directory.
+import address (Port, parse-port)
 import algebra/semigroup ((<>))
 import category/monad ((>>=))
 import data/path as path
 import data/string as string
 import effect/fs as fs
 import identifiers
-import loopback (Port, parse-port)
 
 export read-file, AppView (..), OAuthClient (..), Settings (..), settings
 

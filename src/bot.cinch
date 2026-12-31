@@ -16,7 +16,6 @@ import effect/http as http
 import effect/process as process
 import effect/time (now)
 import identifiers
-import loopback (Port, parse-port)
 import loopback as loopback
 import news
 import raw-json (object, parse, text-field)
