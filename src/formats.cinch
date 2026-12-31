@@ -1,33 +1,20 @@
--- Lexicon string formats that are not identifiers. Each type keeps the exact
--- input text.
+-- Lexicon string formats that are not identifiers.
 import check
+import data/option as option
 import data/string as string
 import strings (strip-prefix)
 import text/time/iso (timestamp-from-string, timestamp-to-string)
 import text/uri as uri
 
 export Datetime, parse-datetime, render-datetime
-export AbsoluteUri, parse-absolute, render-absolute
-export CidCandidate, parse-candidate, render-candidate
+export is-absolute-uri, looks-like-cid
 
+-- | Keeps the exact text.
 data Datetime
   | Datetime String
 
-data AbsoluteUri
-  | AbsoluteUri String
-
--- | Lexical pass-through only. AT data links must also pass `parse-cid`.
-data CidCandidate
-  | CidCandidate String
-
 render-datetime: Datetime -> String
 render-datetime (Datetime text) = text
-
-render-absolute: AbsoluteUri -> String
-render-absolute (AbsoluteUri text) = text
-
-render-candidate: CidCandidate -> String
-render-candidate (CidCandidate text) = text
 
 zone-ok: List Char -> Bool
 zone-ok zone = case zone of
@@ -65,20 +52,20 @@ parse-datetime text = do
 uri-symbol: Char -> Bool
 uri-symbol c = is-ascii-alpha-numeric c || elem c (unpack "-._~:/?#[]@!$&'()*+,;=%")
 
-parse-absolute: String -> Option AbsoluteUri
-parse-absolute text = do
+-- | Whether a text is a URI with a scheme and something after it.
+is-absolute-uri: String -> Bool
+is-absolute-uri text = option/from False (do
   _ <-? ensure (string/byte-length text <= 8192 && all uri-symbol (unpack text))
   uri <-? to-option (uri/parse text)
   scheme <-? uri/scheme uri
-  _ <-? ensure (string/byte-length text > string/byte-length scheme + 1)
-  Some (AbsoluteUri text)
+  Some (string/byte-length text > string/byte-length scheme + 1))
 
 candidate-symbol: Char -> Bool
 candidate-symbol c = is-ascii-alpha-numeric c || c == '+' || c == '='
 
-parse-candidate: String -> Option CidCandidate
-parse-candidate text = do
+-- | Whether a text has the characters and the length of some CID. A link in
+-- AT data must also pass `parse-cid`.
+looks-like-cid: String -> Bool
+looks-like-cid text =
   let size = string/byte-length text
-  _ <-? ensure (size >= 8 && size <= 256)
-  _ <-? ensure (not (string/has-prefix "Qm" text) && all candidate-symbol (unpack text))
-  Some (CidCandidate text)
+  in size >= 8 && size <= 256 && not (string/has-prefix "Qm" text) && all candidate-symbol (unpack text)

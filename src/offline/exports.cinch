@@ -25,6 +25,7 @@ sealed = [
   ("database", ["Database"]),
   ("dpop", ["Thumbprint"]),
   ("event", ["CheckedEvent"]),
+  ("formats", ["Datetime"]),
   ("genesis", ["SignedGenesis"]),
   ("head", ["Head"]),
   ("identifiers", ["RecordKey", "Tid", "Did", "ServiceDid", "Handle", "Hostname", "Nsid"]),

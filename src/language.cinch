@@ -1,13 +1,7 @@
 -- BCP 47 language tags (RFC 5646).
 import strings (split)
 
-export Language, parse-language, render-language
-
-data Language
-  | Language String
-
-render-language: Language -> String
-render-language (Language text) = text
+export is-language
 
 sized: Int -> (Char -> Bool) -> List Char -> Bool
 sized size matches part = length part == size && all matches part
@@ -75,7 +69,7 @@ valid parts = case parts of
     else (sized 2 is-ascii-lower primary || sized 3 is-ascii-lower primary) &&
       suffix Variants [] (skip region (skip script (extlangs 3 rest)))
 
-parse-language: String -> Option Language
-parse-language text =
+is-language: String -> Bool
+is-language text =
   let parts = split '-' text
-  in if all part-ok parts && (irregular text || valid parts) then Some (Language text) else None
+  in all part-ok parts && (irregular text || valid parts)

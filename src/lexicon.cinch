@@ -184,10 +184,10 @@ parse-format name = case name of
   "at-identifier" -> Some (accepts parse-identifier)
   "nsid" -> Some (accepts parse-nsid)
   "at-uri" -> Some (accepts parse-uri)
-  "cid" -> Some (accepts parse-candidate)
+  "cid" -> Some looks-like-cid
   "datetime" -> Some (accepts parse-datetime)
-  "language" -> Some (accepts parse-language)
-  "uri" -> Some (accepts parse-absolute)
+  "language" -> Some is-language
+  "uri" -> Some is-absolute-uri
   "tid" -> Some (accepts parse-tid)
   "record-key" -> Some (accepts parse-key)
   _ -> None
@@ -299,7 +299,7 @@ check catalog depth schema value = if depth == 0 then None else case (schema, va
   (Binary range, JObj "$bytes" (JStr text) JObjEnd) -> do
     bytes <-? decode-base64 text
     settled (within range (bytes/len bytes))
-  (Link, JObj "$link" (JStr text) JObjEnd) -> settled (accepts parse-candidate text)
+  (Link, JObj "$link" (JStr text) JObjEnd) -> settled (looks-like-cid text)
   (Blob rules, _) -> settled (blob-ok rules value)
   (Unknown, _) -> settled (plain-object value)
   (Object rules, _) -> check-object catalog (depth - 1) rules value
@@ -337,7 +337,7 @@ check-reference catalog depth name value = do
 blob-ok: BlobRules -> Json -> Bool
 blob-ok rules value = case (field "mimeType" value, field "size" value, field "ref" value) of
   (Some (JStr mime), Some (JNum size), Some (JObj "$link" (JStr cid) JObjEnd)) ->
-    text-field "$type" value == Some "blob" && accepts parse-candidate cid &&
+    text-field "$type" value == Some "blob" && looks-like-cid cid &&
       size >= 0 && in-range rules.size size && maybe True (mime-ok mime) rules.accept
   _ -> False
 
