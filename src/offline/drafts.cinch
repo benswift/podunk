@@ -1,0 +1,95 @@
+-- The version that a draft becomes, over generated edits.
+import assemble
+import category/functor ((<$>))
+import category/traversable (traverse)
+import cbor (encode)
+import check
+import commit
+import content
+import diff
+import effect/test as test
+import effect/test/property (
+  Gen, gen-element, gen-list, gen-map, gen-nat, gen-one-of, gen-pair, prop-seed
+)
+import identifiers
+import identity
+import model
+import offline/properties (distinct-edits, trials)
+import offline/steps (changes-between)
+import record
+import repo-path
+import repository
+import signatures
+import signer
+
+export cases
+
+-- | A record by its number, and its new content or None to delete it.
+type Numbered = (Nat, Option Nat)
+
+gen-numbered: Gen (List Numbered)
+gen-numbered = gen-map distinct-edits (gen-list 12 (gen-pair (gen-nat 16) (gen-one-of [
+  gen-element [None], gen-map (\n -> Some n) (gen-nat 3)])))
+
+edit-of: Numbered -> Option Edit
+edit-of (n, wanted) = do
+  path <-? repo-path "a.b.c" (nat-to-string n)
+  case wanted of
+    None -> Some (Clear path)
+    Some content -> Store <$> new-record path [("n", Text (nat-to-string content))]
+
+-- | Edit a repository and sign the result with a key that is then discarded.
+-- None if the draft didn't say what the edits change.
+edited: VerifiedRepo -> Tid -> List Numbered -> [IO] Option (Identity, VerifiedRepo)
+edited before rev numbered = do
+  edits <-? traverse edit-of numbered
+  next <-? draft before edits
+  let did = owner before
+  let commit = draft-commit did rev next
+  signed <-? sign-once P256 (signed-bytes commit)
+  let identity = Identity { did, key = signed.public }
+  after <-? accept identity before next (seal-commit commit signed.sig)
+  _ <-? ensure (tells before after next)
+  Some (identity, after)
+
+describe: Record -> (String, String)
+describe item = (render-path (record-path item), render-cid (record-cid item))
+
+-- | Whether a draft's changes and records are those between two versions.
+tells: (before: VerifiedRepo) -> (after: VerifiedRepo) -> Draft -> Bool
+tells before after next =
+  let
+    by-path = sort-by (comparing (\change -> render-path (changed-path change)))
+    listed = \changes -> encode [("ops", operations (by-path changes))]
+    old = map describe (records before)
+  in listed (draft-changes next) == listed (changes-between before after) &&
+    map describe (draft-records next) == filter (\item -> not (elem item old)) (map describe (records after))
+
+-- | Two rounds of edits leave the records that they name. A reader finds the
+-- same ones in the archive.
+reopens: (List Numbered, List Numbered) -> [IO] Option Bool
+reopens (first, second) = do
+  did <-? parse-did "did:web:repository.test"
+  one <-? parse-tid "3jzfcijpj2z2a"
+  two <-? parse-tid "3jzfcijpj2z2b"
+  three <-? parse-tid "3jzfcijpj2z2c"
+  made <-? once-repo P256 did one []
+  empty <-? verify-repo (Identity { did, key = made.public }) made.archive
+  (_, middle) <-? edited empty two first
+  (identity, after) <-? edited middle three second
+  again <-? verify-repo identity (archive after)
+  left <-? traverse edit-of (distinct-edits (append second first))
+  let expected = sort-by (comparing fst) (filter-map stays left)
+  Some (map describe (records after) == expected && map describe (records again) == expected)
+
+stays: Edit -> Option (String, String)
+stays edit = case edit of
+  Store item -> Some (describe item)
+  Clear _ -> None
+
+cases: [IO] List test/Case
+cases = do
+  check <- trials (gen-pair gen-numbered gen-numbered) (\drawn -> do
+    found <- reopens drawn
+    found == Some True) (prop-seed 11) 200
+  [test/Case "a draft becomes the version that its archive holds" (\_ -> [check])]

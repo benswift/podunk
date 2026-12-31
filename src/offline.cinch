@@ -6,6 +6,7 @@ import effect/process as process
 import effect/test (render-report, report-ok, run-suite)
 import effect/test as test
 import offline/conformance as conformance
+import offline/drafts as drafts
 import offline/encodings as encodings
 import offline/exports as exports
 import offline/histories as histories
@@ -29,7 +30,8 @@ all-cases = do
   identities <- identities/cases
   news <- news/cases
   writes <- properties/write-cases
-  concat [spellings, identities, news, exports, encodings, trees, repositories, proofs, histories, properties/cases, writes]
+  drafts <- drafts/cases
+  concat [spellings, identities, news, exports, encodings, trees, repositories, proofs, histories, properties/cases, writes, drafts]
 
 main: [IO] Int
 main = case process/args of

@@ -11,7 +11,7 @@ import repo-path
 import repository (VerifiedRepo)
 import repository as repository
 
-export Index, changes, slice-between, event-between
+export Index, changes, changes-between, slice-between, event-between
 
 -- | Record CIDs by repository path.
 type Index = List (RepoPath, Cid)
@@ -35,8 +35,11 @@ changes before after =
       if is-some (hash-map/lookup-str (render-path path) new) then None else Some (Deleted path cid)
   in append (filter-map written after) (filter-map removed before)
 
+changes-between: (before: VerifiedRepo) -> (after: VerifiedRepo) -> List Change
+changes-between before after = changes (index before) (index after)
+
 slice-between: (before: VerifiedRepo) -> (after: VerifiedRepo) -> Option Slice
-slice-between before after = slice-of after (changes (index before) (index after))
+slice-between before after = slice-of after (changes-between before after)
 
 event-between: Identity -> (before: VerifiedRepo) -> (after: VerifiedRepo) -> [IO] Option CheckedEvent
 event-between identity before after = do

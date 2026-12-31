@@ -28,7 +28,7 @@ import repository (Clear, Store)
 import tree hiding (entries)
 import undo
 
-export cases, write-cases, passes
+export cases, write-cases, passes, trials, distinct-edits
 
 -- | Sizes on both sides of each change in the length of a CBOR head.
 gen-size: Gen Nat
