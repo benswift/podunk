@@ -68,9 +68,13 @@ boundary size valid = [
   judge "path" (string/concat (authority size) ".x/self") valid,
   judge "aturi" (string/concat-all ["at://abc.test/", authority size, ".x/self"]) valid]
 
--- | A scope and its one canonical spelling.
-respelt: String -> String -> Check
-respelt text canonical = holds text ((\found -> render-permissions found == string/concat "atproto " canonical) <$> parse-permissions (string/concat "atproto " text))
+-- | A scope and its one canonical spelling. A grant is stored with that text, so it
+-- has to read back as the same permissions.
+respelt: (text: String) -> (canonical: String) -> Check
+respelt text canonical = holds text (do
+  found <-? parse-permissions (string/concat "atproto " text)
+  let stored = render-permissions found
+  Some (stored == string/concat "atproto " canonical && parse-permissions stored == Some found))
 
 refused: String -> Check
 refused text = assert (string/concat "refused: " text) (is-none (parse-permissions text))
