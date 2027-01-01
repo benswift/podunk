@@ -20,7 +20,7 @@ add() {
     fi
     install -p -m "$1" "$2" "$stage/$name/$3"
 }
-add 755 .work/server bin/server
+add 755 .work/server-release bin/server
 add 755 .work/pq bin/pq
 add 755 .work/plc bin/plc
 for script in approve copy import init-local init-session init-pq recover; do

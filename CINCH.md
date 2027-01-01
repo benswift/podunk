@@ -248,10 +248,11 @@ import can bring this on or make it go away. With `CINCH_BASE_ARTIFACT=0` the
 seed compiles the library into the program, which takes as long.
 tools/build-native.sh does that for the live tests.
 
-The server is built at the default optimisation level. With
-`CINCH_BASE_ARTIFACT=0` and `--opt-level 3`, a write to a small account takes
-1.7 ms instead of 4 to 5, and a clean build takes 161 seconds instead of 72.
-`mise run test:integration` passes with either.
+`mise run package` builds the server again, with `CINCH_BASE_ARTIFACT=0` and
+`--opt-level 3`, so that the optimiser can inline the library. The server's own
+work for a write to a small account then takes about 2 ms instead of 4. That
+build takes twice as long as one at the default level, which the other tasks
+use. `test:package` and `test:fly` test the result.
 
 Every build has `--no-specialise-arguments`. Without it the seed can read a
 closure with the wrong layout. At the default level that happens when a record
@@ -264,14 +265,12 @@ it frees, and keeps it. A later use of that memory ends the program with status
 program they start, except when they measure memory.
 
 Setup builds the seed in release mode, because a debug seed is several times
-slower. These are times in seconds on the development host with a warm base
-library. The six checks and builds ran at the same time.
-
-| Program | Check | Clean build | Build after editing its entry file |
-| ------- | ----: | ----------: | ---------------------------------: |
-| server  |    39 |          66 |                                 12 |
-| live    |    34 |          62 |                                 13 |
-| offline |    28 |          51 |                                  7 |
+slower. On the development host, with a warm base library, offline takes about
+40 seconds to build, and the server and live take 70 or more, depending on what
+else is running. `cinch check` takes about 30 seconds for offline and 55 or more
+for the others. A build after a change to the code takes as long as a clean one,
+because the whole program is compiled again. After a change to a comment, it
+takes 8 to 14 seconds.
 
 A program reserves 1 GiB for its stack. On a Linux machine with less memory and
 swap than that, it ends with `cinch: exhausted: threads` before its first line.

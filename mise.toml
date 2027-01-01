@@ -49,7 +49,7 @@ run = "node tools/reference/catalog.mjs"
 run = "node tools/appview/dpop.mjs"
 
 [tasks.clean]
-run = "rm -rf src/build probes/build .work/*.o .work/offline .work/offline.ll* .work/server .work/server.ll* .work/plc .work/plc.ll* .work/bot .work/bot.ll* .work/pq .work/pq.ll* .work/live .work/live.ll*"
+run = "rm -rf src/build probes/build .work/*.o .work/offline .work/offline.ll* .work/server .work/server.ll* .work/server-release .work/server-release.ll* .work/plc .work/plc.ll* .work/bot .work/bot.ll* .work/pq .work/pq.ll* .work/live .work/live.ll*"
 
 [tasks."test:integration"]
 depends = ["server-build", "live-build"]
@@ -91,12 +91,18 @@ run = ".work/server"
 run = ["npm ci --prefix tools/pds --ignore-scripts --no-audit --no-fund", "npm rebuild --prefix tools/pds better-sqlite3"]
 
 [tasks.pq-build]
-run = "cinch build src/pq.cinch -o .work/pq"
+run = ["cinch build src/pq.cinch -o .work/pq", "touch .work/pq"]
 sources = ["src/*.cinch", "tools/cinch-revision"]
 outputs = [".work/pq"]
 
+# The server in the package. See "Building" in CINCH.md.
+[tasks.release-build]
+run = "sh tools/build-native.sh server release"
+sources = ["src/*.cinch", "src/sql.json", "native/*.c", "tools/build-native.sh", "tools/cinch-revision", "tools/cinch-sqlite-revision"]
+outputs = [".work/server-release"]
+
 [tasks.package]
-depends = ["server-build", "plc-build"]
+depends = ["release-build", "pq-build", "plc-build"]
 run = "sh tools/package.sh"
 
 [tasks.fly-image]
