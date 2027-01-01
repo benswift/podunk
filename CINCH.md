@@ -45,25 +45,25 @@ These points add to the guide or say how podunk applies it.
 
 ### Worked examples
 
-| To see                                            | Read                                                                   |
-| ------------------------------------------------- | ---------------------------------------------------------------------- |
-| a type that only its parser can make              | `Nsid` in src/identifiers.cinch                                        |
-| a check that gives its caller evidence            | `sender` in src/possession.cinch, `mint` in src/tokens.cinch           |
-| a length or a limit proved in a type              | `slice` in src/buffer.cinch, `ClockId` in src/identifiers.cinch        |
-| a type parameter that exists only for the checker | `Table` in src/tickets.cinch                                           |
-| JSON instances, derived and written by hand       | `Grant` in src/grants.cinch, `Did` in src/identifiers.cinch            |
-| a linear resource that every path releases        | `Lease` in src/signer.cinch                                            |
-| linear resources in a list                        | `attend` in src/subscribers.cinch                                      |
-| a pure check inside a small effectful function    | `parse-commit` and `open-commit` in src/commit.cinch                   |
-| early exit with one error type                    | `write-records` in src/writes.cinch                                    |
-| results from C turned into constructors           | `verify` in src/signatures.cinch                                       |
-| SQL with typed parameters and columns             | src/sql/statements.sql and `load-entry` in src/replay.cinch            |
-| changes to a database that happen together        | `change` in src/database.cinch                                         |
-| a type that ties a result to an argument          | `Next` in src/replay.cinch                                             |
-| facts that must agree, all made from one value    | `Address` in src/address.cinch                                         |
-| a position that lets a parser recurse             | `read-frame` in src/car.cinch                                          |
-| recursion that the termination checker accepts    | `digits` in src/base58.cinch, `below` in src/tree.cinch                |
-| one table from requests to a type                 | `parse-route` in src/routes.cinch                                      |
+| To see                                            | Read                                                            |
+| ------------------------------------------------- | --------------------------------------------------------------- |
+| a type that only its parser can make              | `Nsid` in src/identifiers.cinch                                 |
+| a check that gives its caller evidence            | `sender` in src/possession.cinch, `mint` in src/tokens.cinch    |
+| a length or a limit proved in a type              | `slice` in src/buffer.cinch, `ClockId` in src/identifiers.cinch |
+| a type parameter that exists only for the checker | `Table` in src/tickets.cinch                                    |
+| JSON instances, derived and written by hand       | `Grant` in src/grants.cinch, `Did` in src/identifiers.cinch     |
+| a linear resource that every path releases        | `Lease` in src/signer.cinch                                     |
+| linear resources in a list                        | `attend` in src/subscribers.cinch                               |
+| a pure check inside a small effectful function    | `parse-commit` and `open-commit` in src/commit.cinch            |
+| early exit with one error type                    | `write-records` in src/writes.cinch                             |
+| results from C turned into constructors           | `verify` in src/signatures.cinch                                |
+| SQL with typed parameters and columns             | src/sql/statements.sql and `load-entry` in src/replay.cinch     |
+| changes to a database that happen together        | `change` in src/database.cinch                                  |
+| a type that ties a result to an argument          | `Next` in src/replay.cinch                                      |
+| facts that must agree, all made from one value    | `Address` in src/address.cinch                                  |
+| a position that lets a parser recurse             | `read-frame` in src/car.cinch                                   |
+| recursion that the termination checker accepts    | `digits` in src/base58.cinch, `below` in src/tree.cinch         |
+| one table from requests to a type                 | `parse-route` in src/routes.cinch                               |
 
 ## Syntax that differs from the guides
 
@@ -274,8 +274,8 @@ library. The six checks and builds ran at the same time.
 | offline |    28 |          51 |                                  7 |
 
 A program reserves 1 GiB for its stack. On a Linux machine with less memory and
-swap than that, it ends with `cinch: exhausted: threads` before its first line. Set
-`CINCH_STACK_SIZE` there, as deploy/podunk.service does. See
+swap than that, it ends with `cinch: exhausted: threads` before its first line.
+Set `CINCH_STACK_SIZE` there, as deploy/podunk.service does. See
 [issue 13](https://github.com/benswift/podunk/issues/13).
 
 `cinch check` finds type errors only, so build before trusting a change. For the
