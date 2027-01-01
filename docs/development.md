@@ -503,9 +503,11 @@ later. The JSON approval API still supports direct operator approval of
 identity-only requests.
 
 Run `mise run test:consent-browser` with agent-browser and Chromium installed to
-exercise the loopback callback. The regular OAuth suite tests the form over HTTP
-and verifies the HTTPS client's callback location without following it. Both
-tests use disposable credentials.
+exercise the loopback callback. If Chromium reports "No usable sandbox", as on
+Ubuntu, set `AGENT_BROWSER_ARGS=--no-sandbox` for the test, which only opens
+podunk's own pages. The regular OAuth suite tests the form over HTTP and
+verifies the HTTPS client's callback location without following it. Both tests
+use disposable credentials.
 
 ### Pinned public client
 
