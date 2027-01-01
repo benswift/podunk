@@ -48,12 +48,20 @@ change: Database
   -> (Ref (Conn ReadWrite) -> [IO] Result Error Unit)
   -> [IO] Result SaveError Unit
 change database first second = do
-  found <-? result/from-option SaveFailed (with-database database (\db -> sqlite/transaction db (\_ -> do
-    count <-? first db
-    if count == 0 then Ok False else do
-      _ <-? second db
-      Ok True)))
+  found <-? result/from-option SaveFailed (with-database database (one-after-the-other first second))
   expect found Stale
+
+-- | Make both changes, unless the first finds nothing to change.
+one-after-the-other:
+  (Ref (Conn ReadWrite) -> [IO] Result Error I64)
+  -> (Ref (Conn ReadWrite) -> [IO] Result Error Unit)
+  -> Ref (Conn ReadWrite)
+  -> [IO] Result Error Bool
+one-after-the-other first second db = sqlite/transaction db (\_ -> do
+  count <-? first db
+  if count == 0 then Ok False else do
+    _ <-? second db
+    Ok True)
 
 -- Opening the file
 

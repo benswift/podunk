@@ -15,6 +15,7 @@ import identifiers (tid-micros)
 import repository (VerifiedRepo)
 import repository as repository
 import sql as sql
+import sqlite (Conn, Error, ReadWrite)
 import sqlite as sqlite
 import text/json as json
 
@@ -93,9 +94,12 @@ announce: Database -> Json -> [IO] Result SaveError Unit
 announce database document = do
   let text = string/to-bytes (json/print document)
   _ <-? expect (bytes/len text <= max-document-bytes) SaveFailed
-  result/from-option SaveFailed (with-database database (\db -> sqlite/transaction db (\_ -> do
-    _ <-? sqlite/exec db sql/add-identity-event text
-    sqlite/exec db sql/keep-document text)))
+  result/from-option SaveFailed (with-database database (keep-document text))
+
+keep-document: Bytes -> Ref (Conn ReadWrite) -> [IO] Result Error Unit
+keep-document text db = sqlite/transaction db (\_ -> do
+  _ <-? sqlite/exec db sql/add-identity-event text
+  sqlite/exec db sql/keep-document text)
 
 -- | The stored bytes, before any check.
 load-stored: Database -> [IO] Option Stored
