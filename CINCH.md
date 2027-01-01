@@ -248,17 +248,10 @@ import can bring this on or make it go away. With `CINCH_BASE_ARTIFACT=0` the
 seed compiles the library into the program, which takes as long.
 tools/build-native.sh does that for the live tests.
 
-Build at the default optimisation level. With `--opt-level 1` or higher, the
-seed can free a value twice. If a function calls only the precompiled library,
-the seed tells LLVM that it has no side effects, and LLVM then merges two calls
-that should each return a value of their own. A program that looks up two
-characters in the `alphabet` of src/base58.cinch gets a wrong answer this way.
-`CINCH_BASE_ARTIFACT=0` avoids it at any level. With that setting,
-`--opt-level 3` and `--no-specialise-arguments`, a write to a small account
-takes 2.8 ms instead of 4.1 to 4.7, and the server builds in 122 seconds instead
-of 71. But it also lets a program crash when it updates a record that was made
-of constants alone. Try these settings again once the pin has fixes for these
-bugs.
+The server is built at the default optimisation level. With
+`CINCH_BASE_ARTIFACT=0` and `--opt-level 3`, a write to a small account takes
+1.7 ms instead of 4 to 5, and a clean build takes 161 seconds instead of 72.
+`mise run test:integration` passes with either.
 
 Every build has `--no-specialise-arguments`. Without it the seed can read a
 closure with the wrong layout. At the default level that happens when a record

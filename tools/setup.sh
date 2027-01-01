@@ -33,6 +33,9 @@ if [ -e "$shared/build/ready" ]; then
     # `ln` would put the link inside a folder that's there.
     [ -L .work/cinch ] || rm -rf .work/cinch
     ln -sfn "$shared" .work/cinch
+    # Stage 3's links need lld, and this Clang uses it.
+    lld=${shared%/*}/llvm/lto/clang
+    [ ! -x "$lld" ] || ln -sfn "$lld" .work/bin/clang
 else
     # Never build through the link, in the folder that others use.
     [ ! -L .work/cinch ] || rm .work/cinch
