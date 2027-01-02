@@ -1,27 +1,42 @@
 import data/string as string
-import effect/net (Listener)
+import effect/channel (Channel)
+import effect/channel as channel
+import effect/net (Listener, Socket)
 import effect/net as net
 
-worker: Listener -> [IO] Result net/Error Int
-worker listener = case net/accept listener of
-  Err e -> Err e
+-- Only this task accepts. Two tasks that wait in `net/accept` on one listener
+-- can hang.
+-- workaround: four-tasks-that-accept
+pass-on: forall r. Nat -> Listener -> Channel Socket -> [Cancel r, Channel, IO] Result Unit Unit
+pass-on n listener sockets =
+  if n == 0 then Ok () else case net/accept listener of
+    Err _ -> Err ()
+    Ok sock -> case channel/send-or-cancel sockets sock of
+      Err _ -> Err ()
+      Ok _ -> pass-on (n - 1) listener sockets
+
+worker: forall r. Channel Socket -> [Cancel r, Channel, IO] Result Unit Unit
+worker sockets = case channel/recv-or-cancel sockets of
+  Err _ -> Err ()
   Ok sock -> do
     input <- net/read sock 1
     output <- net/write sock (string/to-bytes "ok")
     closed <- net/close sock
-    Ok 1
+    Ok ()
 
-main: forall r. [Async r, Cancel r, IO] Int
+main: forall r. [Async r, Cancel r, Channel, IO] Int
 main = case net/listen "127.0.0.1" 0 of
   Err _ -> 1
   Ok listener -> case net/listener-addr listener of
     Err _ -> 2
     Ok address -> do
       ioWrite (string/to-bytes (string/concat address "\n"))
+      sockets <- channel/new 2
       result <- withScope (\s -> do
-        first <- spawn s (worker listener)
-        second <- spawn s (worker listener)
-        joinAllOrCancel s first second)
+        accepting <- spawn s (pass-on 2 listener sockets)
+        first <- spawn s (worker sockets)
+        second <- spawn s (worker sockets)
+        joinAllOrCancel s accepting first second)
       closed <- net/listener-close listener
       case result of
         Ok _ -> 0

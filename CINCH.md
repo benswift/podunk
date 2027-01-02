@@ -384,12 +384,15 @@ convention when moving the pin.
 
 ## Concurrency
 
-The server runs on one thread. probes/workers.cinch uses two scoped workers with
-a common listener, and probes/stall.cinch shows that they accept in parallel.
+The server runs on one thread. In probes/workers.cinch, one task accepts and
+passes the sockets through a channel to two scoped workers, and
+probes/stall.cinch shows that a stalled connection doesn't hold up the other.
 These rules matter for moving the server to that design.
 
-- The entry point needs `forall r. [Async r, Cancel r, IO]`. With only `[IO]` it
-  reports an effect row mismatch at the scope.
+- Only one task may wait in `net/accept`. If several wait on one listener, they
+  keep a processor busy, and one of them can hang even after it's cancelled.
+- The entry point needs `forall r. [Async r, Cancel r, Channel, IO]`. With only
+  `[IO]` it reports an effect row mismatch at the scope.
 - Passing an opaque callback to both workers needs a `Concurrent` effect row.
 - A callback cannot capture a `PublicKey`, which holds mutable `Bytes`. Pass the
   multikey string and parse it inside the callback.
